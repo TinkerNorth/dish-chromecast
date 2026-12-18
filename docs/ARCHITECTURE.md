@@ -85,6 +85,7 @@ src/
 │   ├── guards.ts            # Run-time checks for elements and contexts
 │   ├── platform.ts          # identity, screen, frameRate, webGl, audio, apis
 │   ├── media.ts             # webCodecs, mediaSource, decodingInfo, video
+│   ├── opusHead.ts          # Opus identification header for the 5.1 Opus question
 │   ├── webrtc.ts            # webRtc
 │   ├── runProbe.ts          # Runs the sections in order, each bounded in time
 │   ├── encodeReport.ts      # zlib and base64url for the report URL

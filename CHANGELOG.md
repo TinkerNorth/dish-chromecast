@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-18
+
+### Fixed
+
+- **Opus 5.1 decoding question**: The probe now sends the Opus identification header (channel mapping family 1, four streams, two coupled) with its 5.1 Opus WebCodecs question. Without it WebCodecs refuses the configuration outright, so 0.1.0 reported an error instead of an answer.
+- **VP9 smoothness questions**: The media capabilities questions for VP9 now name the full codec string (`vp09.00.41.08` at 1080p60, `vp09.00.51.08` at 2160p60) instead of the bare `vp9`, which a device may answer as unsupported.
+
 ## [0.1.0] - 2026-12-18
 
 ### Added

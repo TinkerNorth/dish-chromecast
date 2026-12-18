@@ -31,6 +31,36 @@ describe('collectWebCodecs', () => {
         });
     });
 
+    test('sends the Opus header with the 5.1 Opus question only', async () => {
+        const asked: AudioDecoderConfig[] = [];
+        const scope = createFakeScope({
+            AudioDecoder: {
+                isConfigSupported: (config) => {
+                    asked.push(config);
+
+                    return Promise.resolve({ supported: true });
+                }
+            }
+        });
+
+        await collectWebCodecs(scope);
+
+        expect(
+            asked.map((config) => [
+                config.codec,
+                config.numberOfChannels,
+                config.description === undefined
+                    ? null
+                    : config.description.byteLength
+            ])
+        ).toEqual([
+            ['mp4a.40.2', 2, null],
+            ['mp4a.40.2', 6, null],
+            ['opus', 2, null],
+            ['opus', 6, 27]
+        ]);
+    });
+
     test('reports a failed question as its error and a missing AudioDecoder as null', async () => {
         const scope = createFakeScope({
             AudioDecoder: undefined,
@@ -164,7 +194,13 @@ describe('collectDecodingInfo', () => {
                 width: 1920
             }
         });
+        expect(asked[2]?.video?.contentType).toBe(
+            'video/webm; codecs="vp09.00.41.08"'
+        );
         expect(asked[4]?.video?.width).toBe(3840);
+        expect(asked[5]?.video?.contentType).toBe(
+            'video/webm; codecs="vp09.00.51.08"'
+        );
         expect(result).toMatchObject({
             available: true,
             results: {

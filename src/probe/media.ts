@@ -1,5 +1,6 @@
 import { describeError, type JsonValue } from '../domain/report';
 import { isVideoElement } from './guards';
+import { buildOpusHead, OPUS_SURROUND_5_1 } from './opusHead';
 import type {
     AudioDecoderStatic,
     MediaCapabilitiesLike,
@@ -16,12 +17,24 @@ const VIDEO_CODECS = [
     ['av1', 'av01.0.08M.08']
 ] as const;
 
-const AUDIO_CODECS = [
-    ['aacStereo', 'mp4a.40.2', 2],
-    ['aacSurround', 'mp4a.40.2', 6],
-    ['opusStereo', 'opus', 2],
-    ['opusSurround', 'opus', 6]
-] as const;
+interface AudioCase {
+    readonly codec: string;
+    readonly description?: Uint8Array<ArrayBuffer>;
+    readonly name: string;
+    readonly numberOfChannels: number;
+}
+
+const AUDIO_CODECS: readonly AudioCase[] = [
+    { codec: 'mp4a.40.2', name: 'aacStereo', numberOfChannels: 2 },
+    { codec: 'mp4a.40.2', name: 'aacSurround', numberOfChannels: 6 },
+    { codec: 'opus', name: 'opusStereo', numberOfChannels: 2 },
+    {
+        codec: 'opus',
+        description: buildOpusHead(OPUS_SURROUND_5_1),
+        name: 'opusSurround',
+        numberOfChannels: 6
+    }
+];
 
 const MSE_TYPES = [
     ['h264High', 'video/mp4; codecs="avc1.640028"'],
@@ -46,7 +59,12 @@ const DECODING_CASES = [
         'video/mp4; codecs="hvc1.1.6.L120.90"',
         HD
     ],
-    ['mseVp9_1080p60', 'media-source', 'video/webm; codecs="vp9"', HD],
+    [
+        'mseVp9_1080p60',
+        'media-source',
+        'video/webm; codecs="vp09.00.41.08"',
+        HD
+    ],
     ['mseAv1_1080p60', 'media-source', 'video/mp4; codecs="av01.0.08M.08"', HD],
     [
         'mseHevc_2160p60',
@@ -54,7 +72,12 @@ const DECODING_CASES = [
         'video/mp4; codecs="hvc1.1.6.L153.90"',
         UHD
     ],
-    ['mseVp9_2160p60', 'media-source', 'video/webm; codecs="vp9"', UHD],
+    [
+        'mseVp9_2160p60',
+        'media-source',
+        'video/webm; codecs="vp09.00.51.08"',
+        UHD
+    ],
     [
         'mseAv1_2160p60',
         'media-source',
@@ -104,20 +127,21 @@ async function videoSupport(
 /**
  * Ask whether an audio decoder configuration is supported.
  * @param decoder - The AudioDecoder class.
- * @param codec - WebCodecs codec string.
- * @param numberOfChannels - Channel count.
+ * @param audioCase - Codec, channel count and, where the codec needs it, its header.
  * @returns True or false, or the error text when the question itself failed.
  */
 async function audioSupport(
     decoder: AudioDecoderStatic,
-    codec: string,
-    numberOfChannels: number
+    audioCase: AudioCase
 ): Promise<JsonValue> {
+    const { codec, description, numberOfChannels } = audioCase;
+
     try {
         const support = await decoder.isConfigSupported({
             codec,
             numberOfChannels,
-            sampleRate: 48_000
+            sampleRate: 48_000,
+            ...(description === undefined ? {} : { description })
         });
 
         return support.supported === true;
@@ -155,8 +179,8 @@ export async function collectWebCodecs(scope: ProbeScope): Promise<JsonValue> {
     const audio: Record<string, JsonValue> = {};
 
     if (AudioDecoder !== undefined) {
-        for (const [name, codec, channels] of AUDIO_CODECS) {
-            audio[name] = await audioSupport(AudioDecoder, codec, channels);
+        for (const audioCase of AUDIO_CODECS) {
+            audio[audioCase.name] = await audioSupport(AudioDecoder, audioCase);
         }
     }
 
