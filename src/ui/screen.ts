@@ -1,0 +1,59 @@
+export interface ScreenRenderer {
+    readonly addRow: (label: string, text: string) => void;
+    readonly clearRows: () => void;
+    readonly setStatus: (text: string) => void;
+    readonly setVersion: (text: string) => void;
+}
+
+/**
+ * Find an element the page must have.
+ * @param doc - The page document.
+ * @param id - Element id.
+ * @returns The element.
+ */
+function requireElement(doc: Document, id: string): HTMLElement {
+    const element = doc.getElementById(id);
+
+    if (element === null) {
+        throw new Error(`the page has no #${id} element`);
+    }
+
+    return element;
+}
+
+/**
+ * Create the renderer for the receiver and probe screens. Text is only ever
+ * set through textContent.
+ * @param doc - The page document.
+ * @returns Frozen ScreenRenderer.
+ */
+export function createScreenRenderer(doc: Document): ScreenRenderer {
+    const status = requireElement(doc, 'status');
+    const rows = requireElement(doc, 'rows');
+    const version = requireElement(doc, 'version');
+
+    return Object.freeze({
+        addRow: (label: string, text: string): void => {
+            const row = doc.createElement('li');
+            const labelCell = doc.createElement('span');
+            const textCell = doc.createElement('span');
+
+            row.className = 'row';
+            labelCell.className = 'rowLabel';
+            labelCell.textContent = label;
+            textCell.className = 'rowText';
+            textCell.textContent = text;
+            row.replaceChildren(labelCell, textCell);
+            rows.append(row);
+        },
+        clearRows: (): void => {
+            rows.replaceChildren();
+        },
+        setStatus: (text: string): void => {
+            status.textContent = text;
+        },
+        setVersion: (text: string): void => {
+            version.textContent = text;
+        }
+    });
+}
