@@ -1,4 +1,5 @@
 import type {
+    StreamAudioHandle,
     StreamCanvasHandle,
     StreamStagePort,
     StreamVideoHandle,
@@ -96,6 +97,32 @@ function wrapVideoElement(video: HTMLVideoElement): StreamVideoHandle {
 }
 
 /**
+ * Wrap an HTMLAudioElement in a minimal frozen StreamAudioHandle.
+ * @param audio - Mounted hidden HTMLAudioElement.
+ * @returns Frozen StreamAudioHandle.
+ */
+function wrapAudioElement(audio: HTMLAudioElement): StreamAudioHandle {
+    return Object.freeze({
+        pause: (): void => {
+            audio.pause();
+        },
+        play: async (): Promise<void> => {
+            try {
+                await audio.play();
+            } catch {
+                return;
+            }
+        },
+        setSrcObject: (stream: unknown): void => {
+            Reflect.set(audio, 'srcObject', stream);
+        },
+        unmount: (): void => {
+            audio.remove();
+        }
+    });
+}
+
+/**
  * Wrap an HTMLCanvasElement in a minimal frozen StreamCanvasHandle.
  * @param canvas - Mounted HTMLCanvasElement.
  * @returns Frozen StreamCanvasHandle.
@@ -143,6 +170,16 @@ export function createDomStreamStage(
         clear: (): void => {
             stage.replaceChildren();
             stage.hidden = true;
+        },
+        mountAudio: (): StreamAudioHandle => {
+            const audio = doc.createElement('audio');
+
+            audio.autoplay = true;
+            audio.hidden = true;
+            audio.muted = false;
+            stage.append(audio);
+
+            return wrapAudioElement(audio);
         },
         mountCanvas: (): StreamCanvasHandle => {
             const canvas = doc.createElement('canvas');

@@ -1,18 +1,31 @@
 import { describe, expect, test } from 'vitest';
 import {
+    buildAacLcAudioSpecificConfig,
     chunkNlwcFrame,
     computePercentiles,
     createClockSync,
     createFrameReassembler,
     createSampleWindow,
     decodeClockPacket,
+    decodeNlwaPacket,
     decodeNlwcChunk,
     encodeClockPacket,
+    encodeNlwaPacket,
     encodeNlwcChunk,
+    isAdtsFrame,
+    lookupNlwaCodec,
     lookupNlwcCodec,
     NLPP_KIND_PING,
     NLPP_KIND_PONG,
     NLPP_PACKET_BYTES,
+    NLWA_CODEC_ID,
+    NLWA_FLAG,
+    NLWA_HEADER_BYTES,
+    NLWA_MAGIC_0,
+    NLWA_MAGIC_1,
+    NLWA_MAGIC_2,
+    NLWA_MAGIC_3,
+    NLWA_MAX_PAYLOAD_BYTES,
     NLWC_CODEC_ID,
     NLWC_FLAG,
     NLWC_HEADER_BYTES,
@@ -488,5 +501,219 @@ describe('computePercentiles and createSampleWindow', () => {
 
         win.reset();
         expect(win.percentiles().count).toBe(0);
+    });
+});
+
+describe('NLWA audio framing, ADTS detection and AAC-LC AudioSpecificConfig', () => {
+    test('looks up supported NLWA audio codecs and returns null for unknown ids', () => {
+        expect(lookupNlwaCodec(NLWA_CODEC_ID.OPUS)).toEqual({
+            codec: 'opus',
+            id: 1,
+            name: 'opus'
+        });
+        expect(lookupNlwaCodec(NLWA_CODEC_ID.AAC)).toEqual({
+            codec: 'mp4a.40.2',
+            id: 2,
+            name: 'aac'
+        });
+        expect(lookupNlwaCodec(0)).toBeNull();
+        expect(lookupNlwaCodec(99)).toBeNull();
+        expect(Object.isFrozen(lookupNlwaCodec(NLWA_CODEC_ID.OPUS))).toBe(true);
+        expect([
+            NLWA_MAGIC_0,
+            NLWA_MAGIC_1,
+            NLWA_MAGIC_2,
+            NLWA_MAGIC_3
+        ]).toEqual([0x4e, 0x4c, 0x57, 0x41]);
+    });
+
+    test('round-trips 24-byte NLWA packets for Opus and AAC across stereo and 5.1', () => {
+        const cases = [
+            {
+                channels: 2 as const,
+                codec: NLWA_CODEC_ID.OPUS,
+                flags: NLWA_FLAG.KEY,
+                frameId: 0,
+                hostCaptureMs: 1234.5,
+                payload: new Uint8Array([0xfc, 0x01, 0x02]),
+                sampleRate: 48_000
+            },
+            {
+                channels: 6 as const,
+                codec: NLWA_CODEC_ID.OPUS,
+                flags: NLWA_FLAG.DESC,
+                frameId: 1,
+                hostCaptureMs: 2345.25,
+                payload: new Uint8Array([0x4f, 0x70, 0x75, 0x73]),
+                sampleRate: 48_000
+            },
+            {
+                channels: 2 as const,
+                codec: NLWA_CODEC_ID.AAC,
+                flags: NLWA_FLAG.KEY,
+                frameId: 42,
+                hostCaptureMs: 3456.75,
+                payload: new Uint8Array([0x21, 0x00, 0x49]),
+                sampleRate: 44_100
+            },
+            {
+                channels: 6 as const,
+                codec: NLWA_CODEC_ID.AAC,
+                flags: NLWA_FLAG.DESC,
+                frameId: 99,
+                hostCaptureMs: 4567.125,
+                payload: new Uint8Array([0x11, 0xb0]),
+                sampleRate: 48_000
+            }
+        ];
+
+        for (const item of cases) {
+            const encoded = encodeNlwaPacket(
+                {
+                    channels: item.channels,
+                    codec: item.codec,
+                    flags: item.flags,
+                    frameId: item.frameId,
+                    hostCaptureMs: item.hostCaptureMs,
+                    sampleRate: item.sampleRate
+                },
+                item.payload
+            );
+
+            expect(encoded.byteLength).toBe(
+                NLWA_HEADER_BYTES + item.payload.byteLength
+            );
+            expect(encoded[7]).toBe(0);
+
+            const fromView = decodeNlwaPacket(encoded);
+            const fromBuffer = decodeNlwaPacket(encoded.buffer);
+
+            expect(fromView).not.toBeNull();
+            expect(Object.isFrozen(fromView)).toBe(true);
+            expect(fromView?.codec).toBe(item.codec);
+            expect(fromView?.flags).toBe(item.flags);
+            expect(fromView?.channels).toBe(item.channels);
+            expect(fromView?.sampleRate).toBe(item.sampleRate);
+            expect(fromView?.payloadLen).toBe(item.payload.byteLength);
+            expect(fromView?.frameId).toBe(item.frameId);
+            expect(fromView?.hostCaptureMs).toBe(item.hostCaptureMs);
+            expect([...(fromView?.payload ?? [])]).toEqual([...item.payload]);
+            expect(fromBuffer?.frameId).toBe(item.frameId);
+        }
+    });
+
+    test('throws RangeError when encoding NLWA payload above 65535 bytes', () => {
+        expect(() =>
+            encodeNlwaPacket(
+                {
+                    channels: 2,
+                    codec: NLWA_CODEC_ID.OPUS,
+                    flags: NLWA_FLAG.KEY,
+                    frameId: 1,
+                    hostCaptureMs: 10,
+                    sampleRate: 48_000
+                },
+                new Uint8Array(NLWA_MAX_PAYLOAD_BYTES + 1)
+            )
+        ).toThrow(RangeError);
+    });
+
+    test('rejects malformed, bad-magic, invalid-channel, out-of-range-rate, truncated and non-finite NLWA packets', () => {
+        expect(
+            decodeNlwaPacket(new Uint8Array(NLWA_HEADER_BYTES - 1))
+        ).toBeNull();
+
+        const valid = encodeNlwaPacket(
+            {
+                channels: 2,
+                codec: NLWA_CODEC_ID.OPUS,
+                flags: NLWA_FLAG.KEY,
+                frameId: 5,
+                hostCaptureMs: 100.5,
+                sampleRate: 48_000
+            },
+            new Uint8Array([1, 2, 3])
+        );
+
+        for (let magicIdx = 0; magicIdx < 4; magicIdx += 1) {
+            const badMagic = new Uint8Array(valid);
+
+            badMagic[magicIdx] = 0x00;
+            expect(decodeNlwaPacket(badMagic)).toBeNull();
+        }
+
+        for (const badChannels of [0, 1, 4, 8]) {
+            const mutated = new Uint8Array(valid);
+
+            mutated[6] = badChannels;
+            expect(decodeNlwaPacket(mutated)).toBeNull();
+        }
+
+        for (const badRate of [0, 7999, 48_001]) {
+            const mutated = new Uint8Array(valid);
+
+            new DataView(mutated.buffer).setUint16(8, badRate, true);
+            expect(decodeNlwaPacket(mutated)).toBeNull();
+        }
+
+        const truncated = new Uint8Array(valid);
+
+        new DataView(truncated.buffer).setUint16(10, 50, true);
+        expect(decodeNlwaPacket(truncated)).toBeNull();
+
+        const nanCapture = encodeNlwaPacket(
+            {
+                channels: 2,
+                codec: NLWA_CODEC_ID.OPUS,
+                flags: 0,
+                frameId: 6,
+                hostCaptureMs: Number.NaN,
+                sampleRate: 48_000
+            },
+            new Uint8Array([1])
+        );
+
+        expect(decodeNlwaPacket(nanCapture)).toBeNull();
+    });
+
+    test('detects ADTS syncwords and builds 2-byte AAC-LC AudioSpecificConfig for standard rates', () => {
+        expect(isAdtsFrame(new Uint8Array([]))).toBe(false);
+        expect(isAdtsFrame(new Uint8Array([0xff]))).toBe(false);
+        expect(isAdtsFrame(new Uint8Array([0x00, 0xf1]))).toBe(false);
+        expect(isAdtsFrame(new Uint8Array([0xff, 0xe0]))).toBe(false);
+        expect(isAdtsFrame(new Uint8Array([0xff, 0xf1, 0x50]))).toBe(true);
+        expect(isAdtsFrame(new Uint8Array([0xff, 0xf9, 0x4c]))).toBe(true);
+
+        expect([...(buildAacLcAudioSpecificConfig(48_000, 2) ?? [])]).toEqual([
+            0x11, 0x90
+        ]);
+        expect([...(buildAacLcAudioSpecificConfig(44_100, 2) ?? [])]).toEqual([
+            0x12, 0x10
+        ]);
+        expect([...(buildAacLcAudioSpecificConfig(48_000, 6) ?? [])]).toEqual([
+            0x11, 0xb0
+        ]);
+        expect([...(buildAacLcAudioSpecificConfig(32_000, 2) ?? [])]).toEqual([
+            0x12, 0x90
+        ]);
+        expect([...(buildAacLcAudioSpecificConfig(24_000, 2) ?? [])]).toEqual([
+            0x13, 0x10
+        ]);
+        expect([...(buildAacLcAudioSpecificConfig(22_050, 2) ?? [])]).toEqual([
+            0x13, 0x90
+        ]);
+        expect([...(buildAacLcAudioSpecificConfig(16_000, 2) ?? [])]).toEqual([
+            0x14, 0x10
+        ]);
+        expect([...(buildAacLcAudioSpecificConfig(12_000, 2) ?? [])]).toEqual([
+            0x14, 0x90
+        ]);
+        expect([...(buildAacLcAudioSpecificConfig(11_025, 2) ?? [])]).toEqual([
+            0x15, 0x10
+        ]);
+        expect([...(buildAacLcAudioSpecificConfig(8000, 2) ?? [])]).toEqual([
+            0x15, 0x90
+        ]);
+        expect(buildAacLcAudioSpecificConfig(25_000, 2)).toBeNull();
     });
 });

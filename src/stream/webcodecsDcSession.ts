@@ -3,6 +3,7 @@ import {
     createFrameReassembler,
     createSampleWindow,
     decodeClockPacket,
+    decodeNlwaPacket,
     decodeNlwcChunk,
     encodeClockPacket,
     lookupNlwcCodec,
@@ -16,7 +17,11 @@ import {
     isWebCodecsRenderMode,
     type WebCodecsDcMetrics
 } from '../domain/protocol';
-import { deepFreeze, expectDefined } from '../domain/report';
+import { deepFreeze, describeError, expectDefined } from '../domain/report';
+import {
+    createWebCodecsAudioPipeline,
+    type WebCodecsAudioPipeline
+} from './audioRenderers';
 import {
     isEncodedVideoChunkCtor,
     isPeerConnectionCtor,
@@ -126,6 +131,22 @@ export async function startWebCodecsDcSession(
     const presentE2eWindow = createSampleWindow(METRIC_WINDOW_SIZE);
     const rafTracker = createRafTracker(scope);
     const reassembler = createFrameReassembler(REASSEMBLER_MAX_PENDING);
+
+    let audioInitError: string | null = null;
+    let audioPipeline: WebCodecsAudioPipeline | null = null;
+
+    if (request.audio) {
+        try {
+            audioPipeline = createWebCodecsAudioPipeline(
+                request.audioRender,
+                scope,
+                stage,
+                clockSync
+            );
+        } catch (error) {
+            audioInitError = describeError(error);
+        }
+    }
 
     let configuring = false;
     let decoderConfiguredCodec = 0;
@@ -274,6 +295,7 @@ export async function startWebCodecsDcSession(
             // Ignore close races during shutdown.
         }
 
+        audioPipeline?.destroy();
         renderer.destroy();
     };
 
@@ -566,10 +588,39 @@ export async function startWebCodecsDcSession(
         }
     };
 
+    const attachAudioChannel = (channel: StreamDataChannelLike): void => {
+        channels.add(channel);
+        channel.binaryType = 'arraybuffer';
+        channel.onmessage = (event): void => {
+            if (stopped || audioPipeline === null) {
+                return;
+            }
+
+            const arrivalMs = scope.performance.now();
+            const bytes = toBinaryBytes(event.data);
+
+            if (bytes === null) {
+                return;
+            }
+
+            const packet = decodeNlwaPacket(bytes);
+
+            if (packet !== null) {
+                audioPipeline.pushPacket(packet, arrivalMs);
+            }
+        };
+    };
+
     attachVideoChannel(pc.createDataChannel('video', { ordered: true }));
     attachClockChannel(
         pc.createDataChannel('clock', { maxRetransmits: 0, ordered: false })
     );
+
+    if (request.audio) {
+        attachAudioChannel(
+            pc.createDataChannel('audio', { maxRetransmits: 0, ordered: false })
+        );
+    }
 
     pc.ondatachannel = (event): void => {
         if (stopped) {
@@ -580,6 +631,8 @@ export async function startWebCodecsDcSession(
             attachVideoChannel(event.channel);
         } else if (event.channel.label === 'clock') {
             attachClockChannel(event.channel);
+        } else if (event.channel.label === 'audio' && request.audio) {
+            attachAudioChannel(event.channel);
         }
     };
 
@@ -635,8 +688,28 @@ export async function startWebCodecsDcSession(
             const decodeStats = decodeWindow.percentiles();
             const drawStats = drawWindow.percentiles();
             const presentStats = presentE2eWindow.percentiles();
+            const audioMetrics = audioPipeline?.getMetrics() ?? {
+                audioArrivalE2eP50Ms: null,
+                audioChannels: null,
+                audioCodec: null,
+                audioDecodeP50Ms: null,
+                audioError: audioInitError,
+                audioFramesDecoded: 0,
+                audioFramesDropped: 0,
+                audioOutputLatencyMs: null,
+                audioRender: null
+            };
             const metrics: WebCodecsDcMetrics = {
                 arrivalE2eP50Ms: arrivalE2eWindow.percentiles().p50,
+                audioArrivalE2eP50Ms: audioMetrics.audioArrivalE2eP50Ms,
+                audioChannels: audioMetrics.audioChannels,
+                audioCodec: audioMetrics.audioCodec,
+                audioDecodeP50Ms: audioMetrics.audioDecodeP50Ms,
+                audioError: audioMetrics.audioError,
+                audioFramesDecoded: audioMetrics.audioFramesDecoded,
+                audioFramesDropped: audioMetrics.audioFramesDropped,
+                audioOutputLatencyMs: audioMetrics.audioOutputLatencyMs,
+                audioRender: audioMetrics.audioRender,
                 codec: lookupNlwcCodec(decoderConfiguredCodec)?.name ?? null,
                 decodeP50Ms: decodeStats.p50,
                 decodeP95Ms: decodeStats.p95,

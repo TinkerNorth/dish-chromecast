@@ -32,6 +32,7 @@ describe('createStreamEngine', () => {
 
         const offer1 = await engine.start({
             audio: false,
+            audioRender: 'auto',
             hintMs: null,
             mode: 'webrtc-media',
             onIceCandidate: () => undefined,
@@ -62,6 +63,7 @@ describe('createStreamEngine', () => {
 
         const offer2 = await engine.start({
             audio: false,
+            audioRender: 'auto',
             hintMs: null,
             mode: 'webcodecs-dc',
             onIceCandidate: () => undefined,
@@ -106,6 +108,7 @@ describe('createStreamEngine', () => {
         const engine = createStreamEngine(env.scope, stage.port);
         const startPromise = engine.start({
             audio: false,
+            audioRender: 'auto',
             hintMs: null,
             mode: 'webcodecs-dc',
             onIceCandidate: () => undefined,

@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'vitest';
+import { buildOpusHead, OPUS_SURROUND_5_1 } from '../../domain/opusHead';
 import { createFakeScope } from '../../test/fakeScope';
 import {
     collectDecodingInfo,
@@ -6,7 +7,6 @@ import {
     collectVideo,
     collectWebCodecs
 } from '../media';
-import { buildOpusHead, OPUS_SURROUND_5_1 } from '../opusHead';
 import { createProbeCancelController } from '../runProbe';
 
 const refuse = (): Promise<never> =>

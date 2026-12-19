@@ -1,7 +1,11 @@
 import type { StreamState, WebGpuAdapterInfo } from '../domain/protocol';
 import { describeError } from '../domain/report';
 import type {
+    StreamAudioContextCtor,
+    StreamAudioDecoderStatic,
+    StreamAudioMstgCtor,
     StreamCanvas2dContextLike,
+    StreamEncodedAudioChunkCtor,
     StreamEncodedVideoChunkCtor,
     StreamGpuAdapterLike,
     StreamGpuLike,
@@ -120,6 +124,51 @@ export function isEncodedVideoChunkCtor(
  * @returns True when callable.
  */
 export function isMstgCtor(value: unknown): value is StreamMstgCtor {
+    return typeof value === 'function';
+}
+
+/**
+ * Narrow an unknown value to the WebCodecs AudioDecoder static constructor.
+ * @param value - Candidate scope property.
+ * @returns True when callable and exposes isConfigSupported.
+ */
+export function isAudioDecoderStatic(
+    value: unknown
+): value is StreamAudioDecoderStatic {
+    return (
+        typeof value === 'function' &&
+        typeof Reflect.get(value, 'isConfigSupported') === 'function'
+    );
+}
+
+/**
+ * Narrow an unknown value to the WebCodecs EncodedAudioChunk constructor.
+ * @param value - Candidate scope property.
+ * @returns True when callable.
+ */
+export function isEncodedAudioChunkCtor(
+    value: unknown
+): value is StreamEncodedAudioChunkCtor {
+    return typeof value === 'function';
+}
+
+/**
+ * Narrow an unknown value to the Web Audio AudioContext constructor.
+ * @param value - Candidate scope property.
+ * @returns True when callable.
+ */
+export function isAudioContextCtor(
+    value: unknown
+): value is StreamAudioContextCtor {
+    return typeof value === 'function';
+}
+
+/**
+ * Narrow an unknown value to the audio MediaStreamTrackGenerator constructor.
+ * @param value - Candidate scope property.
+ * @returns True when callable.
+ */
+export function isAudioMstgCtor(value: unknown): value is StreamAudioMstgCtor {
     return typeof value === 'function';
 }
 

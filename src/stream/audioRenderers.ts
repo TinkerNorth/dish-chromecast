@@ -1,0 +1,752 @@
+import {
+    buildAacLcAudioSpecificConfig,
+    createSampleWindow,
+    isAdtsFrame,
+    lookupNlwaCodec,
+    NLWA_CODEC_ID,
+    NLWA_FLAG,
+    roundOrNull,
+    type ClockSyncTracker,
+    type NlwaPacket
+} from '../domain/nlwc';
+import { buildOpusHead, OPUS_SURROUND_5_1 } from '../domain/opusHead';
+import type {
+    ResolvedAudioRenderMode,
+    WebCodecsAudioRenderMode
+} from '../domain/protocol';
+import { describeError, expectDefined } from '../domain/report';
+import {
+    isAudioContextCtor,
+    isAudioDecoderStatic,
+    isAudioMstgCtor,
+    isEncodedAudioChunkCtor,
+    isMediaStreamCtor
+} from './guards';
+import type {
+    StreamAudioBufferSourceNodeLike,
+    StreamAudioDataLike,
+    StreamAudioDecoderConfigLike,
+    StreamAudioMstgWriterLike,
+    StreamAudioSink,
+    StreamScope,
+    StreamStagePort
+} from './types';
+
+export type { StreamAudioSink };
+
+const AUDIO_FRAME_STEP_US = 20_000;
+const AUDIO_METRIC_WINDOW_SIZE = 256;
+const MAX_IN_FLIGHT_AUDIO_DECODE = 120;
+const MAX_MSTG_IN_FLIGHT_WRITES = 8;
+const MAX_PENDING_AUDIO_DURING_CONFIG = 16;
+const WEBAUDIO_MAX_ACTIVE_SOURCES = 16;
+const WEBAUDIO_MAX_LEAD_SEC = 0.12;
+const WEBAUDIO_MIN_LEAD_SEC = 0.005;
+const WEBAUDIO_TARGET_LEAD_SEC = 0.025;
+
+export interface WebCodecsAudioMetrics {
+    readonly audioArrivalE2eP50Ms: number | null;
+    readonly audioChannels: number | null;
+    readonly audioCodec: string | null;
+    readonly audioDecodeP50Ms: number | null;
+    readonly audioError: string | null;
+    readonly audioFramesDecoded: number;
+    readonly audioFramesDropped: number;
+    readonly audioOutputLatencyMs: number | null;
+    readonly audioRender: ResolvedAudioRenderMode | null;
+}
+
+export interface WebCodecsAudioPipeline {
+    readonly destroy: () => void;
+    readonly getMetrics: () => WebCodecsAudioMetrics;
+    readonly pushPacket: (packet: NlwaPacket, arrivalMs: number) => void;
+}
+
+interface InFlightAudioMeta {
+    readonly arrivalMs: number;
+    readonly decodeStartMs: number;
+    readonly hostCaptureMs: number;
+}
+
+interface PendingAudioPacket {
+    readonly arrivalMs: number;
+    readonly packet: NlwaPacket;
+}
+
+/**
+ * Compare an optional configured description against an incoming description.
+ * @param configured - Currently configured description bytes, or null.
+ * @param incoming - Newly received description bytes.
+ * @returns True when configured is non-null and byte-identical to incoming.
+ */
+function descriptionEquals(
+    configured: Uint8Array | null,
+    incoming: Uint8Array
+): boolean {
+    if (configured?.byteLength !== incoming.byteLength) {
+        return false;
+    }
+
+    for (let index = 0; index < configured.byteLength; index += 1) {
+        if (configured[index] !== incoming[index]) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+/**
+ * Close an audio MSTG writer cleanly, swallowing close races during teardown.
+ * @param writer - MediaStreamTrackGenerator writable stream writer.
+ */
+async function closeAudioMstgWriter(
+    writer: StreamAudioMstgWriterLike
+): Promise<void> {
+    try {
+        await writer.close();
+    } catch {
+        return;
+    }
+}
+
+/**
+ * Build a stable string key identifying an AudioDecoder configuration tuple.
+ * @param codec - Wire codec id.
+ * @param channels - Channel count.
+ * @param sampleRate - Sample rate in Hz.
+ * @returns Config key string.
+ */
+function makeConfigKey(
+    codec: number,
+    channels: number,
+    sampleRate: number
+): string {
+    return `${codec}:${channels}:${sampleRate}`;
+}
+
+/**
+ * Create a MediaStreamTrackGenerator audio sink feeding a hidden audio element
+ * so multichannel PCM bypasses AudioContext.destination.maxChannelCount.
+ * @param scope - Injected browser scope.
+ * @param stage - Stage container port.
+ * @returns Frozen StreamAudioSink backed by MSTG.
+ */
+export function createMstgAudioSink(
+    scope: StreamScope,
+    stage: StreamStagePort
+): StreamAudioSink {
+    if (
+        !isAudioMstgCtor(scope.MediaStreamTrackGenerator) ||
+        !isMediaStreamCtor(scope.MediaStream)
+    ) {
+        throw new Error('Audio MediaStreamTrackGenerator unavailable');
+    }
+
+    const generator = new scope.MediaStreamTrackGenerator({ kind: 'audio' });
+    const writer = generator.writable.getWriter();
+    const stream = new scope.MediaStream([generator]);
+    const audioEl = stage.mountAudio();
+
+    audioEl.setSrcObject(stream);
+    void audioEl.play();
+
+    let destroyed = false;
+    let dropped = 0;
+    let inFlightWrites = 0;
+
+    const writeAudioData = async (
+        clone: StreamAudioDataLike
+    ): Promise<void> => {
+        try {
+            await writer.write(clone);
+        } catch {
+            clone.close();
+            dropped += 1;
+        } finally {
+            inFlightWrites -= 1;
+        }
+    };
+
+    return Object.freeze({
+        destroy: (): void => {
+            if (destroyed) {
+                return;
+            }
+
+            destroyed = true;
+            void closeAudioMstgWriter(writer);
+            generator.stop();
+            audioEl.pause();
+            audioEl.setSrcObject(null);
+            audioEl.unmount();
+        },
+        droppedCount: (): number => dropped,
+        mode: 'mstg',
+        outputLatencyMs: (): number | null => null,
+        play: (audioData: StreamAudioDataLike): void => {
+            if (destroyed) {
+                return;
+            }
+
+            if (inFlightWrites >= MAX_MSTG_IN_FLIGHT_WRITES) {
+                dropped += 1;
+
+                return;
+            }
+
+            const clone = audioData.clone();
+
+            inFlightWrites += 1;
+            void writeAudioData(clone);
+        }
+    });
+}
+
+/**
+ * Create a Web Audio API AudioContext audio sink with bounded jitter
+ * scheduling, f32-planar copyTo conversion and safe maxChannelCount clamping.
+ * @param scope - Injected browser scope.
+ * @returns Frozen StreamAudioSink backed by AudioContext.
+ */
+export function createWebAudioSink(scope: StreamScope): StreamAudioSink {
+    if (!isAudioContextCtor(scope.AudioContext)) {
+        throw new Error('AudioContext unavailable');
+    }
+
+    const ctx = new scope.AudioContext({ latencyHint: 'interactive' });
+    const activeSources = new Set<StreamAudioBufferSourceNodeLike>();
+    let configuredChannels = 0;
+    let destroyed = false;
+    let dropped = 0;
+    let nextPlayTime = 0;
+
+    const resumeContext = async (): Promise<void> => {
+        try {
+            await ctx.resume();
+        } catch {
+            return;
+        }
+    };
+    const closeContext = async (): Promise<void> => {
+        try {
+            await ctx.close();
+        } catch {
+            return;
+        }
+    };
+
+    return Object.freeze({
+        destroy: (): void => {
+            if (destroyed) {
+                return;
+            }
+
+            destroyed = true;
+
+            for (const source of [...activeSources]) {
+                source.onended = null;
+
+                try {
+                    source.stop();
+                } catch {
+                    // Ignore stop errors for sources that already finished.
+                }
+
+                try {
+                    source.disconnect();
+                } catch {
+                    // Ignore disconnect errors during teardown.
+                }
+            }
+
+            activeSources.clear();
+            void closeContext();
+        },
+        droppedCount: (): number => dropped,
+        mode: 'webaudio',
+        outputLatencyMs: (): number | null => {
+            const latencySec = ctx.outputLatency;
+
+            if (
+                typeof latencySec !== 'number' ||
+                !Number.isFinite(latencySec)
+            ) {
+                return null;
+            }
+
+            return roundOrNull(latencySec * 1000, 3);
+        },
+        play: (audioData: StreamAudioDataLike): void => {
+            if (destroyed) {
+                return;
+            }
+
+            if (ctx.state === 'suspended') {
+                void resumeContext();
+            }
+
+            const channels = audioData.numberOfChannels;
+            const frames = audioData.numberOfFrames;
+            const sampleRate = audioData.sampleRate;
+
+            if (channels <= 0 || frames <= 0 || sampleRate <= 0) {
+                dropped += 1;
+
+                return;
+            }
+
+            if (channels !== configuredChannels) {
+                configuredChannels = channels;
+
+                const targetChannels = Math.max(
+                    1,
+                    Math.min(channels, ctx.destination.maxChannelCount)
+                );
+
+                try {
+                    ctx.destination.channelCount = targetChannels;
+                } catch {
+                    // Ignore destination channelCount restrictions on constrained backends.
+                }
+            }
+
+            const now = ctx.currentTime;
+
+            if (
+                activeSources.size >= WEBAUDIO_MAX_ACTIVE_SOURCES ||
+                nextPlayTime > now + WEBAUDIO_MAX_LEAD_SEC
+            ) {
+                dropped += 1;
+                nextPlayTime = now + WEBAUDIO_TARGET_LEAD_SEC;
+
+                return;
+            }
+
+            if (nextPlayTime < now + WEBAUDIO_MIN_LEAD_SEC) {
+                nextPlayTime = now + WEBAUDIO_TARGET_LEAD_SEC;
+            }
+
+            const buffer = ctx.createBuffer(channels, frames, sampleRate);
+
+            for (let ch = 0; ch < channels; ch += 1) {
+                audioData.copyTo(buffer.getChannelData(ch), {
+                    format: 'f32-planar',
+                    planeIndex: ch
+                });
+            }
+
+            const source = ctx.createBufferSource();
+
+            source.buffer = buffer;
+            source.connect(ctx.destination);
+            activeSources.add(source);
+            source.onended = (): void => {
+                activeSources.delete(source);
+                source.onended = null;
+
+                try {
+                    source.disconnect();
+                } catch {
+                    // Ignore disconnect races after teardown.
+                }
+            };
+
+            const playAt = nextPlayTime;
+
+            source.start(playAt);
+            nextPlayTime = playAt + buffer.duration;
+        }
+    });
+}
+
+/**
+ * Instantiate the requested WebCodecs audio sink, preferring MSTG in auto mode
+ * with automatic fallback to Web Audio when MSTG is unavailable or throws.
+ * @param requested - Requested audio render backend (auto, mstg or webaudio).
+ * @param scope - Injected browser scope.
+ * @param stage - Stage container port.
+ * @returns Frozen StreamAudioSink.
+ */
+export function createAudioSink(
+    requested: WebCodecsAudioRenderMode,
+    scope: StreamScope,
+    stage: StreamStagePort
+): StreamAudioSink {
+    switch (requested) {
+        case 'mstg':
+            return createMstgAudioSink(scope, stage);
+        case 'webaudio':
+            return createWebAudioSink(scope);
+        case 'auto': {
+            if (
+                isAudioMstgCtor(scope.MediaStreamTrackGenerator) &&
+                isMediaStreamCtor(scope.MediaStream)
+            ) {
+                try {
+                    return createMstgAudioSink(scope, stage);
+                } catch {
+                    // Fall back to Web Audio when audio MSTG construction fails.
+                }
+            }
+
+            return createWebAudioSink(scope);
+        }
+    }
+}
+
+/**
+ * Create the WebCodecs AudioDecoder pipeline consuming 24-byte NLWA packets,
+ * synthesizing fallback OpusHead or AAC-LC AudioSpecificConfig when DESC is
+ * lost, guaranteeing AudioData.close() in finally and reporting rolling stats.
+ * @param requestedRender - Requested audio output backend.
+ * @param scope - Injected browser scope.
+ * @param stage - Stage container port.
+ * @param clockSync - Shared NLPP clock sync tracker.
+ * @returns Frozen WebCodecsAudioPipeline.
+ */
+export function createWebCodecsAudioPipeline(
+    requestedRender: WebCodecsAudioRenderMode,
+    scope: StreamScope,
+    stage: StreamStagePort,
+    clockSync: ClockSyncTracker
+): WebCodecsAudioPipeline {
+    if (
+        !isAudioDecoderStatic(scope.AudioDecoder) ||
+        !isEncodedAudioChunkCtor(scope.EncodedAudioChunk)
+    ) {
+        throw new Error('AudioDecoder is not supported on this device');
+    }
+
+    const AudioDecoderCtor = scope.AudioDecoder;
+    const EncodedAudioChunkCtor = scope.EncodedAudioChunk;
+    const sink = createAudioSink(requestedRender, scope, stage);
+    const arrivalE2eWindow = createSampleWindow(AUDIO_METRIC_WINDOW_SIZE);
+    const decodeWindow = createSampleWindow(AUDIO_METRIC_WINDOW_SIZE);
+    const inFlightDecode = new Map<number, InFlightAudioMeta>();
+    const pendingDuringConfig: PendingAudioPacket[] = [];
+
+    let audioError: string | null = null;
+    let baseFrameId = -1;
+    let configuredChannels: number | null = null;
+    let configuredCodecName: string | null = null;
+    let configuredDescription: Uint8Array | null = null;
+    let configuredKey = '';
+    let configuring = false;
+    let decoderFailed = false;
+    let destroyed = false;
+    let explicitDescKey = '';
+    let explicitDescription: Uint8Array | null = null;
+    let framesDecoded = 0;
+    let framesDropped = 0;
+    let lastSubmittedFrameId = -1;
+    let needsKeyFrame = true;
+
+    const decoder = new AudioDecoderCtor({
+        error: (error: unknown): void => {
+            decoderFailed = true;
+            audioError = describeError(error);
+        },
+        output: (audioData: StreamAudioDataLike): void => {
+            const decodeDoneMs = scope.performance.now();
+            const meta = inFlightDecode.get(audioData.timestamp);
+
+            inFlightDecode.delete(audioData.timestamp);
+
+            try {
+                if (destroyed) {
+                    return;
+                }
+
+                framesDecoded += 1;
+
+                if (meta !== undefined) {
+                    decodeWindow.push(decodeDoneMs - meta.decodeStartMs);
+
+                    const expectedClientCaptureMs = clockSync.hostToClientMs(
+                        meta.hostCaptureMs
+                    );
+
+                    if (expectedClientCaptureMs !== null) {
+                        arrivalE2eWindow.push(
+                            meta.arrivalMs - expectedClientCaptureMs
+                        );
+                    }
+                }
+
+                sink.play(audioData);
+            } catch (error) {
+                framesDropped += 1;
+                audioError = describeError(error);
+            } finally {
+                audioData.close();
+            }
+        }
+    });
+
+    const resolveDescription = (
+        packet: NlwaPacket,
+        configKey: string
+    ): { readonly description: Uint8Array | null; readonly valid: boolean } => {
+        if (explicitDescription !== null && explicitDescKey === configKey) {
+            return { description: explicitDescription, valid: true };
+        }
+
+        if (packet.codec === NLWA_CODEC_ID.OPUS) {
+            return {
+                description:
+                    packet.channels === 6
+                        ? buildOpusHead(OPUS_SURROUND_5_1, packet.sampleRate)
+                        : null,
+                valid: true
+            };
+        }
+
+        if (isAdtsFrame(packet.payload)) {
+            return { description: null, valid: true };
+        }
+
+        const asc = buildAacLcAudioSpecificConfig(
+            packet.sampleRate,
+            packet.channels
+        );
+
+        if (asc === null) {
+            return { description: null, valid: false };
+        }
+
+        return { description: asc, valid: true };
+    };
+
+    const submitPacket = (packet: NlwaPacket, arrivalMs: number): void => {
+        if (packet.frameId <= lastSubmittedFrameId) {
+            framesDropped += 1;
+
+            return;
+        }
+
+        if (baseFrameId < 0) {
+            baseFrameId = packet.frameId;
+        }
+
+        lastSubmittedFrameId = packet.frameId;
+
+        const timestampUs =
+            (packet.frameId - baseFrameId) * AUDIO_FRAME_STEP_US;
+        const decodeStartMs = scope.performance.now();
+
+        inFlightDecode.set(timestampUs, {
+            arrivalMs,
+            decodeStartMs,
+            hostCaptureMs: packet.hostCaptureMs
+        });
+
+        if (inFlightDecode.size > MAX_IN_FLIGHT_AUDIO_DECODE) {
+            const oldest = expectDefined(
+                inFlightDecode.keys().next().value,
+                'oldest audio decode key'
+            );
+
+            inFlightDecode.delete(oldest);
+        }
+
+        const chunkType: 'delta' | 'key' =
+            needsKeyFrame || (packet.flags & NLWA_FLAG.KEY) !== 0
+                ? 'key'
+                : 'delta';
+
+        try {
+            const chunk = new EncodedAudioChunkCtor({
+                data: packet.payload,
+                timestamp: timestampUs,
+                type: chunkType
+            });
+
+            decoder.decode(chunk);
+            needsKeyFrame = false;
+        } catch (error) {
+            inFlightDecode.delete(timestampUs);
+            framesDropped += 1;
+            audioError = describeError(error);
+        }
+    };
+
+    const ensureConfigured = async (
+        packet: NlwaPacket,
+        configKey: string
+    ): Promise<boolean> => {
+        const spec = lookupNlwaCodec(packet.codec);
+
+        if (spec === null) {
+            audioError = `Unsupported audio codec id: ${packet.codec}`;
+
+            return false;
+        }
+
+        const resolved = resolveDescription(packet, configKey);
+
+        if (!resolved.valid) {
+            audioError = `Unsupported AAC sample rate: ${packet.sampleRate}`;
+
+            return false;
+        }
+
+        const config: StreamAudioDecoderConfigLike =
+            resolved.description === null
+                ? {
+                      codec: spec.codec,
+                      numberOfChannels: packet.channels,
+                      sampleRate: packet.sampleRate
+                  }
+                : {
+                      codec: spec.codec,
+                      description: resolved.description,
+                      numberOfChannels: packet.channels,
+                      sampleRate: packet.sampleRate
+                  };
+
+        try {
+            const support = await AudioDecoderCtor.isConfigSupported(config);
+
+            if (destroyed) {
+                return false;
+            }
+
+            if (support.supported !== true) {
+                audioError = `Unsupported audio config: ${spec.name} ${packet.channels}ch ${packet.sampleRate}Hz`;
+
+                return false;
+            }
+
+            decoder.configure(support.config ?? config);
+            configuredKey = configKey;
+            configuredCodecName = spec.name;
+            configuredChannels = packet.channels;
+            configuredDescription =
+                resolved.description === null
+                    ? null
+                    : new Uint8Array(resolved.description);
+            needsKeyFrame = true;
+            audioError = null;
+
+            return true;
+        } catch (error) {
+            if (!destroyed) {
+                audioError = describeError(error);
+            }
+
+            return false;
+        }
+    };
+
+    const configureAndDrain = async (
+        triggerPacket: NlwaPacket,
+        configKey: string
+    ): Promise<void> => {
+        try {
+            const ok = await ensureConfigured(triggerPacket, configKey);
+
+            if (ok && !destroyed) {
+                for (const item of pendingDuringConfig) {
+                    submitPacket(item.packet, item.arrivalMs);
+                }
+            } else if (!destroyed) {
+                framesDropped += pendingDuringConfig.length;
+            }
+        } finally {
+            pendingDuringConfig.length = 0;
+            configuring = false;
+        }
+    };
+
+    return Object.freeze({
+        destroy: (): void => {
+            if (destroyed) {
+                return;
+            }
+
+            destroyed = true;
+            pendingDuringConfig.length = 0;
+            inFlightDecode.clear();
+
+            try {
+                if (decoder.state !== 'closed') {
+                    decoder.close();
+                }
+            } catch {
+                // Ignore close races during shutdown.
+            }
+
+            sink.destroy();
+        },
+        getMetrics: (): WebCodecsAudioMetrics =>
+            Object.freeze({
+                audioArrivalE2eP50Ms: arrivalE2eWindow.percentiles().p50,
+                audioChannels: configuredChannels,
+                audioCodec: configuredCodecName,
+                audioDecodeP50Ms: decodeWindow.percentiles().p50,
+                audioError,
+                audioFramesDecoded: framesDecoded,
+                audioFramesDropped: framesDropped + sink.droppedCount(),
+                audioOutputLatencyMs: sink.outputLatencyMs(),
+                audioRender: sink.mode
+            }),
+        pushPacket: (packet: NlwaPacket, arrivalMs: number): void => {
+            if (destroyed || decoderFailed) {
+                return;
+            }
+
+            if ((packet.flags & NLWA_FLAG.DESC) !== 0) {
+                const nextDesc = new Uint8Array(packet.payload);
+                const nextKey = makeConfigKey(
+                    packet.codec,
+                    packet.channels,
+                    packet.sampleRate
+                );
+
+                explicitDescription = nextDesc;
+                explicitDescKey = nextKey;
+
+                if (
+                    configuredKey === nextKey &&
+                    descriptionEquals(configuredDescription, nextDesc)
+                ) {
+                    return;
+                }
+
+                configuredKey = '';
+
+                return;
+            }
+
+            const configKey = makeConfigKey(
+                packet.codec,
+                packet.channels,
+                packet.sampleRate
+            );
+
+            if (configuredKey !== configKey || decoder.state !== 'configured') {
+                if (!configuring) {
+                    configuring = true;
+                    pendingDuringConfig.length = 0;
+                    pendingDuringConfig.push({ arrivalMs, packet });
+                    void configureAndDrain(packet, configKey);
+
+                    return;
+                }
+
+                if (
+                    pendingDuringConfig.length < MAX_PENDING_AUDIO_DURING_CONFIG
+                ) {
+                    pendingDuringConfig.push({ arrivalMs, packet });
+                } else {
+                    framesDropped += 1;
+                }
+
+                return;
+            }
+
+            submitPacket(packet, arrivalMs);
+        }
+    });
+}
