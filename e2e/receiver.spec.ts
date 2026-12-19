@@ -1011,6 +1011,23 @@ test('streams live WebCodecs-over-DataChannel (NLWC + NLPP) in webgl2 mode and t
     await expect(
         page.locator('#streamStage > canvas.streamSurface')
     ).toBeVisible({ timeout: 10_000 });
+    await expect
+        .poll(
+            async () =>
+                page.evaluate(() => {
+                    const canvas = document.querySelector(
+                        '#streamStage > canvas.streamSurface'
+                    );
+
+                    if (!(canvas instanceof HTMLCanvasElement)) {
+                        return null;
+                    }
+
+                    return { height: canvas.height, width: canvas.width };
+                }),
+            { timeout: 10_000 }
+        )
+        .toEqual({ height: 180, width: 320 });
 
     await expect
         .poll(
@@ -1961,7 +1978,7 @@ test('streams WebCodecs DC with render auto, unordered video-u, pinned HUD, STRE
 
     await expect(page.locator('#screen')).toBeHidden({ timeout: 10_000 });
     await expect(
-        page.locator('#streamStage > canvas.streamSurface')
+        page.locator('#streamStage > video.streamSurface')
     ).toBeVisible({ timeout: 10_000 });
     await expect(page.locator('#streamOverlay')).toBeVisible({
         timeout: 10_000
@@ -2007,7 +2024,7 @@ test('streams WebCodecs DC with render auto, unordered video-u, pinned HUD, STRE
                 }
 
                 return (
-                    render === 'webgl2' &&
+                    render === 'mstg' &&
                     unordered === true &&
                     fw === 320 &&
                     fh === 180 &&
@@ -2020,7 +2037,7 @@ test('streams WebCodecs DC with render auto, unordered video-u, pinned HUD, STRE
         .toBe(true);
 
     await expect(page.locator('#streamOverlay')).toContainText('WC-DC U');
-    await expect(page.locator('#streamOverlay')).toContainText('WEBGL2');
+    await expect(page.locator('#streamOverlay')).toContainText('MSTG');
     await expect(page.locator('#streamOverlay')).toContainText('320x180');
     expect(
         await page.locator('#streamOverlay script, #streamOverlay img').count()
@@ -2104,19 +2121,26 @@ test('streams WebCodecs DC with render auto, unordered video-u, pinned HUD, STRE
         )
         .toBe(true);
 
-    expect(
-        await page.evaluate(() => {
-            const canvas = document.querySelector(
-                '#streamStage > canvas.streamSurface'
-            );
+    await expect
+        .poll(
+            async () =>
+                page.evaluate(() => {
+                    const video = document.querySelector(
+                        '#streamStage > video.streamSurface'
+                    );
 
-            if (!(canvas instanceof HTMLCanvasElement)) {
-                return null;
-            }
+                    if (!(video instanceof HTMLVideoElement)) {
+                        return null;
+                    }
 
-            return { height: canvas.height, width: canvas.width };
-        })
-    ).toEqual({ height: 360, width: 640 });
+                    return {
+                        height: video.videoHeight,
+                        width: video.videoWidth
+                    };
+                }),
+            { timeout: 10_000 }
+        )
+        .toEqual({ height: 360, width: 640 });
     await expect(page.locator('#streamOverlay')).toContainText('640x360');
 
     await page.evaluate((namespace) => {

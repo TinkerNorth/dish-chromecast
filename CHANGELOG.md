@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-19
+
+### Changed
+
+- **MSTG-first automatic video renderer selection (`render: 'auto'`)**: Updated `createWebCodecsRenderer('auto', ...)` (`src/stream/renderers.ts`) to prefer `'mstg'` (`MediaStreamTrackGenerator({ kind: 'video' })` feeding a zero-copy hardware overlay `<video>` surface) with automatic fallback to `'webgl2'` and finally `'2d'` when earlier backends are unavailable or fail initialization. Explicit `'webgl2'`, `'2d'`, `'webgpu'` and `'mstg'` requests remain honored as requested.
+
+### Added
+
+- **Decoder queue backpressure guard (`MAX_DECODER_QUEUE_SIZE = 4`) and `'decoder-backlog'` keyframe requests**: Added a queue-depth guard in `src/stream/webcodecsDcSession.ts` that drops delta chunks once `VideoDecoder.decodeQueueSize >= 4`, latches a keyframe-wait state so subsequent dependent deltas are skipped until recovery, and emits a rate-limited `STREAM_KEYFRAME` with reason `'decoder-backlog'` (`src/domain/protocol.ts`) while continuing to decode incoming keyframes cleanly.
+
 ## [0.5.0] - 2026-12-19
 
 ### Added

@@ -888,6 +888,7 @@ export interface FakeStreamEnvOptions {
     readonly noPeerConnection?: boolean | undefined;
     readonly noVideoDecoder?: boolean | undefined;
     readonly pcOptions?: FakePeerConnectionOptions | undefined;
+    readonly videoMstgCtorThrows?: boolean | undefined;
 }
 
 /**
@@ -1355,6 +1356,10 @@ export function createFakeStreamEnv(
         public constructor(init: { readonly kind: 'audio' | 'video' }) {
             if (init.kind === 'audio' && options.audioMstgCtorThrows === true) {
                 throw new Error('audio mstg unsupported');
+            }
+
+            if (init.kind === 'video' && options.videoMstgCtorThrows === true) {
+                throw new Error('video mstg unsupported');
             }
 
             this.kind = init.kind;

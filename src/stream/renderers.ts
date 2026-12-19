@@ -456,13 +456,12 @@ function createMstgRenderer(
     }
 
     const generator = new scope.MediaStreamTrackGenerator({ kind: 'video' });
+    const writer = generator.writable.getWriter();
     const stream = new scope.MediaStream([generator]);
     const video = stage.mountVideo(true);
 
     video.setSrcObject(stream);
     void video.play();
-
-    const writer = generator.writable.getWriter();
 
     return Object.freeze({
         destroy: (): void => {
@@ -483,8 +482,40 @@ function createMstgRenderer(
 }
 
 /**
- * Instantiate the requested WebCodecs video frame renderer. Auto selects
- * WebGL2 with automatic fallback to 2D canvas when WebGL2 is unavailable.
+ * Select the fastest available WebCodecs video frame renderer in priority
+ * order: MSTG zero-copy hardware overlay, WebGL2, then 2D canvas.
+ * @param scope - Injected browser scope.
+ * @param stage - Stage container port.
+ * @param webgpuAdapter - Probed WebGPU adapter metadata.
+ * @returns Frozen StreamFrameRenderer.
+ */
+function createAutoRenderer(
+    scope: StreamScope,
+    stage: StreamStagePort,
+    webgpuAdapter: WebGpuAdapterInfo | null
+): StreamFrameRenderer {
+    if (
+        isMstgCtor(scope.MediaStreamTrackGenerator) &&
+        isMediaStreamCtor(scope.MediaStream)
+    ) {
+        try {
+            return createMstgRenderer(scope, stage, webgpuAdapter);
+        } catch {
+            // Fall through to WebGL2 when video MSTG initialization fails.
+        }
+    }
+
+    try {
+        return createWebGl2Renderer(stage, webgpuAdapter);
+    } catch {
+        return create2dRenderer(stage, webgpuAdapter);
+    }
+}
+
+/**
+ * Instantiate the requested WebCodecs video frame renderer. Auto selects MSTG
+ * (zero-copy hardware overlay) with automatic fallback to WebGL2 and finally
+ * 2D canvas when earlier backends are unavailable or fail initialization.
  * @param kind - Render request (auto, 2d, webgl2, webgpu or mstg).
  * @param scope - Injected browser scope.
  * @param stage - Stage container port.
@@ -498,11 +529,7 @@ export async function createWebCodecsRenderer(
     webgpuAdapter: WebGpuAdapterInfo | null
 ): Promise<StreamFrameRenderer> {
     if (kind === 'auto') {
-        try {
-            return createWebGl2Renderer(stage, webgpuAdapter);
-        } catch {
-            return create2dRenderer(stage, webgpuAdapter);
-        }
+        return createAutoRenderer(scope, stage, webgpuAdapter);
     }
 
     if (kind === '2d') {

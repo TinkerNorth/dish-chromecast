@@ -55,6 +55,7 @@ const CLOCK_BURST_INTERVAL_MS = 25;
 const CLOCK_REFRESH_INTERVAL_MS = 1000;
 const FRAME_TIMESTAMP_STEP_US = 16_667;
 const KEYFRAME_MIN_INTERVAL_MS = 250;
+const MAX_DECODER_QUEUE_SIZE = 4;
 const MAX_DECODER_RECOVERIES = 5;
 const MAX_IN_FLIGHT_DECODE = 120;
 const MAX_PENDING_DURING_CONFIG = 16;
@@ -179,6 +180,7 @@ export async function startWebCodecsDcSession(
     let qMax = 0;
     let rendered = false;
     let stopped = false;
+    let waitingForKey = false;
 
     const notifyRendering = (): void => {
         if (stopped || rendered) {
@@ -334,6 +336,7 @@ export async function startWebCodecsDcSession(
         configuring = false;
         configGeneration += 1;
         decoderConfiguredCodec = 0;
+        waitingForKey = false;
 
         if (pendingRafEntry !== null) {
             pendingRafEntry.frame.close();
@@ -410,6 +413,17 @@ export async function startWebCodecsDcSession(
             return;
         }
 
+        if (
+            !isKey &&
+            (waitingForKey || decoder.decodeQueueSize >= MAX_DECODER_QUEUE_SIZE)
+        ) {
+            waitingForKey = true;
+            framesDropped += 1;
+            requestKeyframe('decoder-backlog', frameId, arrivalMs);
+
+            return;
+        }
+
         lastSubmittedFrameId = frameId;
 
         const timestampUs = frameId * FRAME_TIMESTAMP_STEP_US;
@@ -438,6 +452,7 @@ export async function startWebCodecsDcSession(
             });
 
             decoder.decode(chunk);
+            waitingForKey = false;
 
             if (decoder.decodeQueueSize > qMax) {
                 qMax = decoder.decodeQueueSize;
@@ -556,6 +571,7 @@ export async function startWebCodecsDcSession(
             configGeneration += 1;
             pendingDuringConfig.length = 0;
             inFlightDecode.clear();
+            waitingForKey = false;
 
             if (pendingRafEntry !== null) {
                 pendingRafEntry.frame.close();

@@ -5,7 +5,9 @@ import {
     isWebCodecsRenderMode,
     isWebCodecsRenderRequest,
     NORTHERN_LIGHT_NAMESPACE,
-    parseCommand
+    parseCommand,
+    type KeyframeReason,
+    type StreamKeyframeOutgoing
 } from '../protocol';
 
 describe('NORTHERN_LIGHT_NAMESPACE', () => {
@@ -49,6 +51,35 @@ describe('isWebCodecsAudioRenderMode', () => {
         expect(isWebCodecsAudioRenderMode('webaudio')).toBe(true);
         expect(isWebCodecsAudioRenderMode('audio')).toBe(false);
         expect(isWebCodecsAudioRenderMode(null)).toBe(false);
+    });
+});
+
+describe('KeyframeReason', () => {
+    test('supports decoder-backlog alongside all other STREAM_KEYFRAME reasons', () => {
+        const reasons: readonly KeyframeReason[] = [
+            'decoder-backlog',
+            'decoder-error',
+            'incomplete-frame',
+            'missing-keyframe',
+            'reassembly-timeout'
+        ];
+        const messages: readonly StreamKeyframeOutgoing[] = reasons.map(
+            (reason, idx) =>
+                Object.freeze({
+                    frameId: idx,
+                    reason,
+                    sessionId: 's-1',
+                    type: 'STREAM_KEYFRAME'
+                })
+        );
+
+        expect(messages.map((msg) => msg.reason)).toEqual([
+            'decoder-backlog',
+            'decoder-error',
+            'incomplete-frame',
+            'missing-keyframe',
+            'reassembly-timeout'
+        ]);
     });
 });
 

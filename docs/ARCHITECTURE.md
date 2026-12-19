@@ -72,7 +72,7 @@ sequenceDiagram
     Receiver->>Sender: STREAM_ACK {sessionId, requestId}
     Sender->>Receiver: STREAM_ICE {sessionId, candidate, ...}
     Stream-->>Receiver: onRendering (hides #screen, shows #streamStage, starts optional #streamOverlay HUD)
-    Stream-->>Receiver: onKeyframeRequest (rate-limited on reassembly timeout / decoder error)
+    Stream-->>Receiver: onKeyframeRequest (rate-limited on reassembly timeout / decoder backlog / decoder error)
     Receiver->>Sender: STREAM_KEYFRAME {sessionId, reason, frameId}
     Sender->>Receiver: STREAM_STATS {requestId}
     Receiver->>Sender: STREAM_METRICS {sessionId, mode, state, metrics, requestId}
@@ -145,11 +145,11 @@ src/
 │   ├── types.ts             # StreamEnginePort, StreamScope and structural WebRTC/WebCodecs/Audio/GPU interfaces
 │   ├── guards.ts            # Chrome 90 feature-detection type guards, WebGPU adapter probe and latency hints
 │   ├── stage.ts             # Fullscreen #streamStage DOM adapter creating fresh video/canvas and hidden audio per session
-│   ├── renderers.ts         # Auto (WebGL2->2D), 2D, WebGL2 (zero-leak resize), WebGPU and MSTG video renderers
+│   ├── renderers.ts         # Auto (MSTG->WebGL2->2D), 2D, WebGL2 (zero-leak resize), WebGPU and MSTG video renderers
 │   ├── audioRenderers.ts    # WebCodecs AudioDecoder NLWA pipeline with MSTG and Web Audio (f32-planar) output sinks
 │   ├── peerControl.ts       # Local ICE forwarding, pre-answer ICE queueing and rAF FPS tracker
 │   ├── webrtcMediaSession.ts # WebRTC Media session (recvonly transceivers, 'meta' DC, rVFC and getStats)
-│   ├── webcodecsDcSession.ts # WebCodecs-over-DataChannel session ('video'/'video-u'/'audio'/'clock', self-healing decoder, DESC reconfig)
+│   ├── webcodecsDcSession.ts # WebCodecs-over-DataChannel session ('video'/'video-u'/'audio'/'clock', queue backpressure guard, self-healing decoder, DESC reconfig)
 │   └── streamEngine.ts      # Single-session coordinator with clean restart and cancellation
 ├── ui/
 │   ├── overlay.ts           # Text-only #streamOverlay HUD DOM projector (isolated from src/domain)

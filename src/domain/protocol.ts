@@ -35,6 +35,7 @@ export type StreamRenderMode = 'video' | WebCodecsRenderRequest;
 export type StreamOverlayMode = 'intro' | 'off' | 'pinned';
 
 export type KeyframeReason =
+    | 'decoder-backlog'
     | 'decoder-error'
     | 'incomplete-frame'
     | 'missing-keyframe'
