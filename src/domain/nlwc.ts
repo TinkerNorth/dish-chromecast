@@ -9,6 +9,75 @@ export const NLWC_MAX_MESSAGE_BYTES = 16_384;
 export const NLWC_MAX_CHUNK_PAYLOAD =
     NLWC_MAX_MESSAGE_BYTES - NLWC_HEADER_BYTES;
 
+export const NLWA_MAGIC_0 = 0x4e;
+export const NLWA_MAGIC_1 = 0x4c;
+export const NLWA_MAGIC_2 = 0x57;
+export const NLWA_MAGIC_3 = 0x41;
+export const NLWA_HEADER_BYTES = 24;
+export const NLWA_MAX_PAYLOAD_BYTES = 0xffff;
+
+const NLWA_MIN_SAMPLE_RATE = 8000;
+const NLWA_MAX_SAMPLE_RATE = 48_000;
+
+export const NLWA_FLAG = Object.freeze({
+    DESC: 0x02,
+    KEY: 0x01
+} as const);
+
+export const NLWA_CODEC_ID = Object.freeze({
+    AAC: 2,
+    OPUS: 1
+} as const);
+
+export type NlwaChannels = 2 | 6;
+
+export interface NlwaCodecSpec {
+    readonly codec: string;
+    readonly id: number;
+    readonly name: 'aac' | 'opus';
+}
+
+const NLWA_CODEC_TABLE: ReadonlyMap<number, NlwaCodecSpec> = new Map<
+    number,
+    NlwaCodecSpec
+>([
+    [
+        NLWA_CODEC_ID.OPUS,
+        Object.freeze({
+            codec: 'opus',
+            id: NLWA_CODEC_ID.OPUS,
+            name: 'opus'
+        })
+    ],
+    [
+        NLWA_CODEC_ID.AAC,
+        Object.freeze({
+            codec: 'mp4a.40.2',
+            id: NLWA_CODEC_ID.AAC,
+            name: 'aac'
+        })
+    ]
+]);
+
+const AAC_SAMPLE_RATE_INDEX: ReadonlyMap<number, number> = new Map<
+    number,
+    number
+>([
+    [96_000, 0],
+    [88_200, 1],
+    [64_000, 2],
+    [48_000, 3],
+    [44_100, 4],
+    [32_000, 5],
+    [24_000, 6],
+    [22_050, 7],
+    [16_000, 8],
+    [12_000, 9],
+    [11_025, 10],
+    [8000, 11],
+    [7350, 12]
+]);
+
 export const NLPP_MAGIC_0 = 0x4e;
 export const NLPP_MAGIC_1 = 0x4c;
 export const NLPP_MAGIC_2 = 0x50;
@@ -126,6 +195,20 @@ export interface NlwcFrameReassembler {
     readonly reset: () => void;
 }
 
+export interface NlwaHeader {
+    readonly channels: NlwaChannels;
+    readonly codec: number;
+    readonly flags: number;
+    readonly frameId: number;
+    readonly hostCaptureMs: number;
+    readonly sampleRate: number;
+}
+
+export interface NlwaPacket extends NlwaHeader {
+    readonly payload: Uint8Array;
+    readonly payloadLen: number;
+}
+
 export type NlppClockKind = typeof NLPP_KIND_PING | typeof NLPP_KIND_PONG;
 
 export interface NlppClockPacket {
@@ -185,6 +268,15 @@ export interface SampleWindow {
  */
 export function lookupNlwcCodec(codecId: number): NlwcCodecSpec | null {
     return CODEC_TABLE.get(codecId) ?? null;
+}
+
+/**
+ * Look up a frozen NLWA audio codec specification by wire codec id.
+ * @param codecId - Numeric codec id byte from an NLWA header.
+ * @returns Matching audio codec spec, or null when unknown.
+ */
+export function lookupNlwaCodec(codecId: number): NlwaCodecSpec | null {
+    return NLWA_CODEC_TABLE.get(codecId) ?? null;
 }
 
 /**
@@ -316,6 +408,143 @@ export function decodeNlwcChunk(
         payload,
         payloadLen
     });
+}
+
+/**
+ * Encode one 24-byte NLWA audio packet header followed by its payload bytes.
+ * @param header - Audio packet header metadata.
+ * @param payload - Encoded audio frame or codec description bytes.
+ * @returns Encoded NLWA binary message.
+ */
+export function encodeNlwaPacket(
+    header: NlwaHeader,
+    payload: Uint8Array
+): Uint8Array<ArrayBuffer> {
+    const payloadLen = payload.byteLength;
+
+    if (payloadLen > NLWA_MAX_PAYLOAD_BYTES) {
+        throw new RangeError(
+            `NLWA payload exceeds ${NLWA_MAX_PAYLOAD_BYTES} bytes`
+        );
+    }
+
+    const out = new Uint8Array(NLWA_HEADER_BYTES + payloadLen);
+    const view = new DataView(out.buffer, out.byteOffset, NLWA_HEADER_BYTES);
+
+    view.setUint8(0, NLWA_MAGIC_0);
+    view.setUint8(1, NLWA_MAGIC_1);
+    view.setUint8(2, NLWA_MAGIC_2);
+    view.setUint8(3, NLWA_MAGIC_3);
+    view.setUint8(4, header.codec & 0xff);
+    view.setUint8(5, header.flags & 0xff);
+    view.setUint8(6, header.channels & 0xff);
+    view.setUint8(7, 0);
+    view.setUint16(8, header.sampleRate & 0xffff, true);
+    view.setUint16(10, payloadLen & 0xffff, true);
+    view.setUint32(12, header.frameId >>> 0, true);
+    view.setFloat64(16, header.hostCaptureMs, true);
+    out.set(payload, NLWA_HEADER_BYTES);
+
+    return out;
+}
+
+/**
+ * Decode one 24-byte NLWA audio packet from binary data.
+ * @param input - Raw ArrayBuffer or Uint8Array received from transport.
+ * @returns Frozen decoded audio packet, or null when malformed or truncated.
+ */
+export function decodeNlwaPacket(
+    input: ArrayBuffer | Uint8Array
+): NlwaPacket | null {
+    const bytes = asByteView(input);
+
+    if (bytes.byteLength < NLWA_HEADER_BYTES) {
+        return null;
+    }
+
+    const view = new DataView(
+        bytes.buffer,
+        bytes.byteOffset,
+        NLWA_HEADER_BYTES
+    );
+
+    if (
+        view.getUint8(0) !== NLWA_MAGIC_0 ||
+        view.getUint8(1) !== NLWA_MAGIC_1 ||
+        view.getUint8(2) !== NLWA_MAGIC_2 ||
+        view.getUint8(3) !== NLWA_MAGIC_3
+    ) {
+        return null;
+    }
+
+    const codec = view.getUint8(4);
+    const flags = view.getUint8(5);
+    const channelsByte = view.getUint8(6);
+    const sampleRate = view.getUint16(8, true);
+    const payloadLen = view.getUint16(10, true);
+    const frameId = view.getUint32(12, true);
+    const hostCaptureMs = view.getFloat64(16, true);
+
+    if (
+        (channelsByte !== 2 && channelsByte !== 6) ||
+        sampleRate < NLWA_MIN_SAMPLE_RATE ||
+        sampleRate > NLWA_MAX_SAMPLE_RATE ||
+        NLWA_HEADER_BYTES + payloadLen > bytes.byteLength ||
+        !Number.isFinite(hostCaptureMs)
+    ) {
+        return null;
+    }
+
+    const payload = bytes.subarray(
+        NLWA_HEADER_BYTES,
+        NLWA_HEADER_BYTES + payloadLen
+    );
+
+    return Object.freeze({
+        channels: channelsByte,
+        codec,
+        flags,
+        frameId,
+        hostCaptureMs,
+        payload,
+        payloadLen,
+        sampleRate
+    });
+}
+
+/**
+ * Tell whether an AAC payload begins with an ADTS 12-bit syncword (0xFFF).
+ * @param payload - Raw audio payload bytes.
+ * @returns True when the first two bytes start with an ADTS syncword.
+ */
+export function isAdtsFrame(payload: Uint8Array): boolean {
+    const first = payload[0];
+    const second = payload[1];
+
+    return first === 0xff && second !== undefined && (second & 0xf0) === 0xf0;
+}
+
+/**
+ * Build a 2-byte ISO 14496-3 AAC-LC AudioSpecificConfig for standard rates
+ * and stereo or 5.1 channel layouts.
+ * @param sampleRate - Sampling frequency in Hz.
+ * @param channels - Channel count (2 or 6).
+ * @returns Fresh 2-byte AudioSpecificConfig, or null for unsupported rates.
+ */
+export function buildAacLcAudioSpecificConfig(
+    sampleRate: number,
+    channels: NlwaChannels
+): Uint8Array<ArrayBuffer> | null {
+    const freqIdx = AAC_SAMPLE_RATE_INDEX.get(sampleRate);
+
+    if (freqIdx === undefined) {
+        return null;
+    }
+
+    const byte0 = (2 << 3) | (freqIdx >> 1);
+    const byte1 = ((freqIdx & 1) << 7) | (channels << 3);
+
+    return new Uint8Array([byte0, byte1]);
 }
 
 /**

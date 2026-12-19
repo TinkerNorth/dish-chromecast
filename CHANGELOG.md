@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-19
+
+### Added
+
+- **WebCodecs audio over DataChannel (`NLWA`)**: Added pure 24-byte `NLWA` audio packet framing (`src/domain/nlwc.ts`) for Opus (`opus`) and AAC-LC (`mp4a.40.2`) across stereo (2ch) and 5.1 surround (6ch) at 8 kHz to 48 kHz, ADTS syncword detection, ISO 14496-3 AAC-LC `AudioSpecificConfig` synthesis, and shared RFC 7845 `OpusHead` generation (`src/domain/opusHead.ts`) with custom sample-rate support.
+- **Multi-output WebCodecs audio engine (`src/stream/audioRenderers.ts`)**: Added `audioRender` (`'auto' | 'mstg' | 'webaudio'`, default `'auto'`) to `STREAM_START`, an unordered `'audio'` DataChannel (`{ maxRetransmits: 0, ordered: false }`), a `MediaStreamTrackGenerator({ kind: 'audio' })` sink feeding a hidden `<audio>` element to preserve discrete multichannel output without `AudioContext.destination.maxChannelCount` downmixing, and a Web Audio `AudioContext` sink using `f32-planar` `AudioData.copyTo()`, safe `maxChannelCount` clamping and bounded jitter scheduling under the existing strict Content-Security-Policy.
+- **Audio pipeline resilience and telemetry**: Added explicit `DESC` caching with automatic fallback `OpusHead`, `AudioSpecificConfig` or ADTS configuration when `DESC` drops, keyframe-first enforcement after `configure()`, monotonic `frameId`-scaled timestamps, guaranteed `AudioData.close()` cleanup, graceful video-first degradation when `AudioDecoder` is unavailable, and nine `audio*` telemetry fields on `WebCodecsDcMetrics` (`audioArrivalE2eP50Ms`, `audioChannels`, `audioCodec`, `audioDecodeP50Ms`, `audioError`, `audioFramesDecoded`, `audioFramesDropped`, `audioOutputLatencyMs`, `audioRender`).
+
 ## [0.3.0] - 2026-12-19
 
 ### Added

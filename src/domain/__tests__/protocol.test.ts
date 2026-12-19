@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import {
+    isWebCodecsAudioRenderMode,
     isWebCodecsRenderMode,
     NORTHERN_LIGHT_NAMESPACE,
     parseCommand
@@ -21,6 +22,16 @@ describe('isWebCodecsRenderMode', () => {
         expect(isWebCodecsRenderMode('mstg')).toBe(true);
         expect(isWebCodecsRenderMode('video')).toBe(false);
         expect(isWebCodecsRenderMode(123)).toBe(false);
+    });
+});
+
+describe('isWebCodecsAudioRenderMode', () => {
+    test('recognizes auto, mstg and webaudio and rejects others', () => {
+        expect(isWebCodecsAudioRenderMode('auto')).toBe(true);
+        expect(isWebCodecsAudioRenderMode('mstg')).toBe(true);
+        expect(isWebCodecsAudioRenderMode('webaudio')).toBe(true);
+        expect(isWebCodecsAudioRenderMode('audio')).toBe(false);
+        expect(isWebCodecsAudioRenderMode(null)).toBe(false);
     });
 });
 
@@ -168,6 +179,7 @@ describe('parseCommand', () => {
         expect(mediaDefault).toEqual({
             command: {
                 audio: false,
+                audioRender: 'auto',
                 hintMs: null,
                 mode: 'webrtc-media',
                 present: 'immediate',
@@ -186,6 +198,7 @@ describe('parseCommand', () => {
         expect(
             parseCommand({
                 audio: true,
+                audioRender: 'webaudio',
                 hintMs: 0,
                 mode: 'webrtc-media',
                 present: 'raf',
@@ -195,6 +208,7 @@ describe('parseCommand', () => {
         ).toEqual({
             command: {
                 audio: true,
+                audioRender: 'webaudio',
                 hintMs: 0,
                 mode: 'webrtc-media',
                 present: 'raf',
@@ -208,6 +222,7 @@ describe('parseCommand', () => {
         expect(
             parseCommand({
                 audio: null,
+                audioRender: null,
                 hintMs: null,
                 mode: 'webcodecs-dc',
                 present: null,
@@ -217,6 +232,7 @@ describe('parseCommand', () => {
         ).toEqual({
             command: {
                 audio: false,
+                audioRender: 'auto',
                 hintMs: null,
                 mode: 'webcodecs-dc',
                 present: 'immediate',
@@ -230,6 +246,7 @@ describe('parseCommand', () => {
         for (const render of ['2d', 'webgl2', 'webgpu', 'mstg'] as const) {
             expect(
                 parseCommand({
+                    audioRender: 'mstg',
                     mode: 'webcodecs-dc',
                     render,
                     type: 'STREAM_START'
@@ -237,6 +254,7 @@ describe('parseCommand', () => {
             ).toEqual({
                 command: {
                     audio: false,
+                    audioRender: 'mstg',
                     hintMs: null,
                     mode: 'webcodecs-dc',
                     present: 'immediate',
@@ -300,6 +318,18 @@ describe('parseCommand', () => {
             error: 'audio must be a boolean',
             ok: false,
             requestId: null
+        });
+        expect(
+            parseCommand({
+                audioRender: 'worklet',
+                mode: 'webcodecs-dc',
+                requestId: 'ar1',
+                type: 'STREAM_START'
+            })
+        ).toEqual({
+            error: 'audioRender must be auto, mstg or webaudio',
+            ok: false,
+            requestId: 'ar1'
         });
         expect(
             parseCommand({

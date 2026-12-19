@@ -924,6 +924,7 @@ describe('createReceiver', () => {
         cast.deliver({
             data: {
                 audio: true,
+                audioRender: 'webaudio',
                 hintMs: 0,
                 mode: 'webrtc-media',
                 requestId: 'start-1',
@@ -934,6 +935,7 @@ describe('createReceiver', () => {
         await flush();
 
         expect(stream.starts).toHaveLength(1);
+        expect(stream.starts[0]?.audioRender).toBe('webaudio');
         expect(cast.sent[0]?.message).toEqual({
             requestId: 'start-1',
             sdp: 'v=0\r\n;offer-s-1',

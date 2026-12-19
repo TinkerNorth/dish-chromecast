@@ -26,10 +26,12 @@ const VORBIS_CHANNEL_ORDER = 1;
  * Layout (RFC 7845 section 5.1): "OpusHead", version, channels, pre-skip,
  * input rate, output gain, mapping family, streams, coupled streams, mapping.
  * @param layout - Channel count, stream split and channel mapping.
+ * @param sampleRate - Input sample rate in Hz (default 48000).
  * @returns Fresh header bytes for the given layout.
  */
 export function buildOpusHead(
-    layout: OpusChannelLayout
+    layout: OpusChannelLayout,
+    sampleRate = OPUS_SAMPLE_RATE
 ): Uint8Array<ArrayBuffer> {
     const head = new Uint8Array(21 + layout.mapping.length);
     const view = new DataView(head.buffer);
@@ -38,7 +40,7 @@ export function buildOpusHead(
     view.setUint8(8, 1);
     view.setUint8(9, layout.channels);
     view.setUint16(10, OPUS_PRE_SKIP, true);
-    view.setUint32(12, OPUS_SAMPLE_RATE, true);
+    view.setUint32(12, sampleRate >>> 0, true);
     view.setInt16(16, 0, true);
     view.setUint8(18, VORBIS_CHANNEL_ORDER);
     view.setUint8(19, layout.streams);

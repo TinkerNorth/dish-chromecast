@@ -10,10 +10,10 @@ The two pages share one strict one-way dependency graph enforced by ESLint: **no
 flowchart TD
     Main["src/main.ts (receiver root)"] --> App["src/app/* (receiver.ts, probePage.ts)"]
     Main --> Cast["src/cast/* (cafRuntime.ts, types.ts)"]
-    Main --> Probe["src/probe/* (runProbe, collectors, opusHead, guards, encodeReport, summary)"]
-    Main --> Stream["src/stream/* (streamEngine, webrtcMediaSession, webcodecsDcSession, renderers, stage, peerControl, guards)"]
+    Main --> Probe["src/probe/* (runProbe, collectors, guards, encodeReport, summary)"]
+    Main --> Stream["src/stream/* (streamEngine, webrtcMediaSession, webcodecsDcSession, renderers, audioRenderers, stage, peerControl, guards)"]
     Main --> UI["src/ui/screen.ts"]
-    Main --> Domain["src/domain/* (protocol, nlwc, webrtcStats, report, reportTarget, senderPresence)"]
+    Main --> Domain["src/domain/* (protocol, nlwc, opusHead, webrtcStats, report, reportTarget, senderPresence)"]
     ProbeEntry["src/probe.ts (probe root)"] --> App
     ProbeEntry --> Probe
     ProbeEntry --> UI
@@ -63,7 +63,7 @@ sequenceDiagram
     participant Receiver as "src/app/receiver.ts"
     participant Stream as "src/stream/streamEngine.ts"
 
-    Sender->>Receiver: STREAM_START {mode, render, present, audio, hintMs, requestId}
+    Sender->>Receiver: STREAM_START {mode, render, present, audio, audioRender, hintMs, requestId}
     Receiver->>Stream: start(sessionId, callbacks)
     Stream-->>Receiver: SDP offer + local ICE candidates
     Receiver->>Sender: STREAM_OFFER {sdp, sessionId, requestId}
@@ -75,7 +75,7 @@ sequenceDiagram
     Sender->>Receiver: STREAM_STATS {requestId}
     Receiver->>Sender: STREAM_METRICS {sessionId, mode, state, metrics, requestId}
     Sender->>Receiver: STREAM_STOP {requestId}
-    Receiver->>Stream: stop() (closes PeerConnection, VideoDecoder, WebGL2/WebGPU, VideoFrames)
+    Receiver->>Stream: stop() (closes PeerConnection, VideoDecoder, AudioDecoder, audio sink, WebGL2/WebGPU, frames)
     Receiver->>Sender: STATUS {phase: 'ready', version, requestId}
 ```
 
@@ -122,7 +122,8 @@ src/
 │   ├── cafRuntime.ts        # Adapter over cast.framework.CastReceiverContext (skipPlayersLoad, empty-sender guard)
 │   └── types.ts             # CastRuntimePort and CAF structural interfaces
 ├── domain/
-│   ├── nlwc.ts              # 24-byte NLWC chunk framing/reassembly, 32-byte NLPP clock sync, rolling percentiles
+│   ├── nlwc.ts              # 24-byte NLWC video & NLWA audio framing/reassembly, 32-byte NLPP clock sync, rolling percentiles
+│   ├── opusHead.ts          # RFC 7845 OpusHead identification header builder for multichannel Opus WebCodecs
 │   ├── protocol.ts          # Namespace, own-property command validation, streaming and status message types
 │   ├── report.ts            # Report schema, section names, deepFreeze, cycle-safe JSON conversion
 │   ├── reportTarget.ts      # Device label, canonical private-IPv4 report policy, ordered report URL
@@ -131,7 +132,6 @@ src/
 ├── probe/
 │   ├── types.ts             # ProbeScope and ProbeCancelSignal: browser surface read by the probe
 │   ├── guards.ts            # Run-time type guards for elements, canvas/WebGL contexts and media elements
-│   ├── opusHead.ts          # RFC 7845 OpusHead identification header builder for multichannel Opus WebCodecs
 │   ├── platform.ts          # identity, screen (with HDR/gamut queries), frameRate, webGl, audio, apis
 │   ├── media.ts             # webCodecs, mediaSource, decodingInfo, video
 │   ├── webrtc.ts            # webRtc (codecs, H.264 profiles, setCodecPreferences, latency controls)
@@ -139,13 +139,14 @@ src/
 │   ├── encodeReport.ts      # Stream-safe zlib deflate and pure-ES2021 base64url for the report URL
 │   └── summary.ts           # Code-point-safe one-line section summaries for the screen
 ├── stream/
-│   ├── types.ts             # StreamEnginePort, StreamScope and structural WebRTC/WebCodecs/GPU interfaces
+│   ├── types.ts             # StreamEnginePort, StreamScope and structural WebRTC/WebCodecs/Audio/GPU interfaces
 │   ├── guards.ts            # Chrome 90 feature-detection type guards, WebGPU adapter probe and latency hints
-│   ├── stage.ts             # Fullscreen #streamStage DOM adapter creating fresh video/canvas per session
-│   ├── renderers.ts         # 2D, WebGL2, WebGPU importExternalTexture and MediaStreamTrackGenerator renderers
+│   ├── stage.ts             # Fullscreen #streamStage DOM adapter creating fresh video/canvas and hidden audio per session
+│   ├── renderers.ts         # 2D, WebGL2, WebGPU importExternalTexture and MediaStreamTrackGenerator video renderers
+│   ├── audioRenderers.ts    # WebCodecs AudioDecoder NLWA pipeline with MSTG and Web Audio (f32-planar) output sinks
 │   ├── peerControl.ts       # Local ICE forwarding, pre-answer ICE queueing and rAF FPS tracker
 │   ├── webrtcMediaSession.ts # WebRTC Media session (recvonly transceivers, 'meta' DC, rVFC and getStats)
-│   ├── webcodecsDcSession.ts # WebCodecs-over-DataChannel session (NLWC/NLPP, VideoDecoder, immediate/rAF)
+│   ├── webcodecsDcSession.ts # WebCodecs-over-DataChannel session (NLWC/NLWA/NLPP, VideoDecoder, AudioDecoder, immediate/rAF)
 │   └── streamEngine.ts      # Single-session coordinator with clean restart and cancellation
 ├── ui/
 │   └── screen.ts            # Status, rows, visibility and version via textContent, createElement, replaceChildren & append

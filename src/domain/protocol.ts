@@ -24,6 +24,10 @@ export type StreamMode = 'webcodecs-dc' | 'webrtc-media';
 
 export type WebCodecsRenderMode = '2d' | 'mstg' | 'webgl2' | 'webgpu';
 
+export type WebCodecsAudioRenderMode = 'auto' | 'mstg' | 'webaudio';
+
+export type ResolvedAudioRenderMode = 'mstg' | 'webaudio';
+
 export type StreamRenderMode = 'video' | WebCodecsRenderMode;
 
 export type StreamPresentMode = 'immediate' | 'raf';
@@ -38,6 +42,7 @@ export interface SimpleCommand {
 
 export interface StreamStartCommand {
     readonly audio: boolean;
+    readonly audioRender: WebCodecsAudioRenderMode;
     readonly hintMs: number | null;
     readonly mode: StreamMode;
     readonly present: StreamPresentMode;
@@ -108,6 +113,15 @@ export interface WebRtcMediaMetrics {
 
 export interface WebCodecsDcMetrics {
     readonly arrivalE2eP50Ms: number | null;
+    readonly audioArrivalE2eP50Ms: number | null;
+    readonly audioChannels: number | null;
+    readonly audioCodec: string | null;
+    readonly audioDecodeP50Ms: number | null;
+    readonly audioError: string | null;
+    readonly audioFramesDecoded: number;
+    readonly audioFramesDropped: number;
+    readonly audioOutputLatencyMs: number | null;
+    readonly audioRender: ResolvedAudioRenderMode | null;
     readonly codec: string | null;
     readonly decodeP50Ms: number | null;
     readonly decodeP95Ms: number | null;
@@ -264,6 +278,17 @@ export function isWebCodecsRenderMode(
 }
 
 /**
+ * Tell whether a value is a supported WebCodecs audio render mode.
+ * @param value - Candidate audioRender field.
+ * @returns True for auto, mstg or webaudio.
+ */
+export function isWebCodecsAudioRenderMode(
+    value: unknown
+): value is WebCodecsAudioRenderMode {
+    return value === 'auto' || value === 'mstg' || value === 'webaudio';
+}
+
+/**
  * Tell whether a value is a supported stream presentation mode.
  * @param value - Candidate present field.
  * @returns True for immediate or raf.
@@ -330,6 +355,17 @@ function parseStreamStart(
         return refuse('audio must be a boolean', requestId);
     }
 
+    const audioRenderRaw = readOwn(data, 'audioRender');
+    let audioRender: WebCodecsAudioRenderMode;
+
+    if (audioRenderRaw === undefined || audioRenderRaw === null) {
+        audioRender = 'auto';
+    } else if (isWebCodecsAudioRenderMode(audioRenderRaw)) {
+        audioRender = audioRenderRaw;
+    } else {
+        return refuse('audioRender must be auto, mstg or webaudio', requestId);
+    }
+
     const hintRaw = readOwn(data, 'hintMs');
     let hintMs: number | null;
 
@@ -352,6 +388,7 @@ function parseStreamStart(
     return Object.freeze({
         command: Object.freeze({
             audio,
+            audioRender,
             hintMs,
             mode,
             present,

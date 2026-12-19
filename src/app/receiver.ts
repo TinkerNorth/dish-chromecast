@@ -274,6 +274,7 @@ export function createReceiver(deps: ReceiverDependencies): Receiver {
         try {
             const offer = await deps.streamEngine.start({
                 audio: command.audio,
+                audioRender: command.audioRender,
                 hintMs: command.hintMs,
                 mode: command.mode,
                 onIceCandidate: (ice): void => {

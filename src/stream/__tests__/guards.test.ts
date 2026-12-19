@@ -8,7 +8,11 @@ import {
 import {
     applyReceiverLatencyHint,
     hasMethod,
+    isAudioContextCtor,
+    isAudioDecoderStatic,
+    isAudioMstgCtor,
     isCanvas2dContext,
+    isEncodedAudioChunkCtor,
     isEncodedVideoChunkCtor,
     isGpuLike,
     isMediaStreamCtor,
@@ -38,7 +42,13 @@ describe('stream runtime guards', () => {
         expect(isPeerConnectionCtor(null)).toBe(false);
         expect(isMediaStreamCtor(fn)).toBe(true);
         expect(isEncodedVideoChunkCtor(fn)).toBe(true);
+        expect(isEncodedAudioChunkCtor(fn)).toBe(true);
+        expect(isEncodedAudioChunkCtor(null)).toBe(false);
+        expect(isAudioContextCtor(fn)).toBe(true);
+        expect(isAudioContextCtor(undefined)).toBe(false);
         expect(isMstgCtor(fn)).toBe(true);
+        expect(isAudioMstgCtor(fn)).toBe(true);
+        expect(isAudioMstgCtor({})).toBe(false);
 
         const fakeDecoderStatic = Object.assign((): void => undefined, {
             isConfigSupported: () => Promise.resolve({ supported: true })
@@ -47,6 +57,9 @@ describe('stream runtime guards', () => {
         expect(isVideoDecoderStatic(fakeDecoderStatic)).toBe(true);
         expect(isVideoDecoderStatic(fn)).toBe(false);
         expect(isVideoDecoderStatic({})).toBe(false);
+        expect(isAudioDecoderStatic(fakeDecoderStatic)).toBe(true);
+        expect(isAudioDecoderStatic(fn)).toBe(false);
+        expect(isAudioDecoderStatic({})).toBe(false);
 
         expect(isCanvas2dContext({ drawImage: fn })).toBe(true);
         expect(isCanvas2dContext({})).toBe(false);

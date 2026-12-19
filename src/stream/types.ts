@@ -1,9 +1,11 @@
 import type {
+    ResolvedAudioRenderMode,
     StreamIceOutgoing,
     StreamMode,
     StreamPresentMode,
     StreamRenderMode,
     StreamState,
+    WebCodecsAudioRenderMode,
     WebCodecsDcMetrics,
     WebGpuAdapterInfo,
     WebRtcMediaMetrics
@@ -18,6 +20,7 @@ export interface StreamIceInput {
 
 export interface StreamStartRequest {
     readonly audio: boolean;
+    readonly audioRender: WebCodecsAudioRenderMode;
     readonly hintMs: number | null;
     readonly mode: StreamMode;
     readonly onIceCandidate: (candidate: StreamIceOutgoing) => void;
@@ -82,6 +85,13 @@ export interface StreamVideoHandle {
     readonly setSrcObject: (stream: unknown) => void;
 }
 
+export interface StreamAudioHandle {
+    readonly pause: () => void;
+    readonly play: () => Promise<void>;
+    readonly setSrcObject: (stream: unknown) => void;
+    readonly unmount: () => void;
+}
+
 export interface StreamCanvasHandle {
     readonly getContext: (contextId: string, options?: object) => unknown;
     readonly getHeight: () => number;
@@ -91,6 +101,7 @@ export interface StreamCanvasHandle {
 
 export interface StreamStagePort {
     readonly clear: () => void;
+    readonly mountAudio: () => StreamAudioHandle;
     readonly mountCanvas: () => StreamCanvasHandle;
     readonly mountVideo: (muted: boolean) => StreamVideoHandle;
 }
@@ -366,6 +377,119 @@ export type StreamEncodedVideoChunkCtor = new (init: {
     readonly type: 'delta' | 'key';
 }) => unknown;
 
+export interface StreamAudioDataCopyOptionsLike {
+    readonly format?: string;
+    readonly planeIndex: number;
+}
+
+export interface StreamAudioDataLike {
+    readonly clone: () => StreamAudioDataLike;
+    readonly close: () => void;
+    readonly copyTo: (
+        destination: Float32Array,
+        options: StreamAudioDataCopyOptionsLike
+    ) => void;
+    readonly duration: number;
+    readonly numberOfChannels: number;
+    readonly numberOfFrames: number;
+    readonly sampleRate: number;
+    readonly timestamp: number;
+}
+
+export interface StreamAudioDecoderConfigLike {
+    readonly codec: string;
+    readonly description?: Uint8Array;
+    readonly numberOfChannels: number;
+    readonly sampleRate: number;
+}
+
+export interface StreamAudioDecoderLike {
+    readonly close: () => void;
+    readonly configure: (config: StreamAudioDecoderConfigLike) => void;
+    readonly decode: (chunk: unknown) => void;
+    readonly decodeQueueSize: number;
+    readonly state: string;
+}
+
+export interface StreamAudioDecoderStatic {
+    new (init: {
+        readonly error: (error: unknown) => void;
+        readonly output: (data: StreamAudioDataLike) => void;
+    }): StreamAudioDecoderLike;
+    readonly isConfigSupported: (
+        config: StreamAudioDecoderConfigLike
+    ) => Promise<{
+        readonly config?: StreamAudioDecoderConfigLike;
+        readonly supported?: boolean;
+    }>;
+}
+
+export type StreamEncodedAudioChunkCtor = new (init: {
+    readonly data: Uint8Array;
+    readonly timestamp: number;
+    readonly type: 'delta' | 'key';
+}) => unknown;
+
+export interface StreamAudioMstgWriterLike {
+    readonly close: () => Promise<void>;
+    readonly write: (data: StreamAudioDataLike) => Promise<void>;
+}
+
+export interface StreamAudioMstgLike {
+    readonly stop: () => void;
+    readonly writable: { readonly getWriter: () => StreamAudioMstgWriterLike };
+}
+
+export type StreamAudioMstgCtor = new (options: {
+    readonly kind: 'audio';
+}) => StreamAudioMstgLike;
+
+export interface StreamAudioBufferLike {
+    readonly duration: number;
+    readonly getChannelData: (channel: number) => Float32Array;
+}
+
+export interface StreamAudioBufferSourceNodeLike {
+    buffer: StreamAudioBufferLike | null;
+    readonly connect: (destination: unknown) => void;
+    readonly disconnect: () => void;
+    onended: (() => void) | null;
+    readonly start: (when?: number) => void;
+    readonly stop: () => void;
+}
+
+export interface StreamAudioDestinationLike {
+    channelCount: number;
+    readonly maxChannelCount: number;
+}
+
+export interface StreamAudioContextLike {
+    readonly close: () => Promise<void>;
+    readonly createBuffer: (
+        numberOfChannels: number,
+        length: number,
+        sampleRate: number
+    ) => StreamAudioBufferLike;
+    readonly createBufferSource: () => StreamAudioBufferSourceNodeLike;
+    readonly currentTime: number;
+    readonly destination: StreamAudioDestinationLike;
+    readonly outputLatency?: number | undefined;
+    readonly resume: () => Promise<void>;
+    readonly state: string;
+}
+
+export type StreamAudioContextCtor = new (options?: {
+    readonly latencyHint?: 'balanced' | 'interactive' | 'playback';
+}) => StreamAudioContextLike;
+
+export interface StreamAudioSink {
+    readonly destroy: () => void;
+    readonly droppedCount: () => number;
+    readonly mode: ResolvedAudioRenderMode;
+    readonly outputLatencyMs: () => number | null;
+    readonly play: (audioData: StreamAudioDataLike) => void;
+}
+
 export interface StreamFrameRenderer {
     readonly destroy: () => void;
     readonly render: (frame: StreamVideoFrameLike) => void;
@@ -373,9 +497,12 @@ export interface StreamFrameRenderer {
 }
 
 export interface StreamScope {
+    readonly AudioContext?: unknown;
+    readonly AudioDecoder?: unknown;
     readonly cancelAnimationFrame: (id: number) => void;
     readonly clearInterval: (id: number) => void;
     readonly clearTimeout: (id: number) => void;
+    readonly EncodedAudioChunk?: unknown;
     readonly EncodedVideoChunk?: unknown;
     readonly GPUTextureUsage?: unknown;
     readonly MediaStream?: unknown;

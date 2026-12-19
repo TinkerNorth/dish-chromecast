@@ -7,6 +7,13 @@ import {
     NLPP_MAGIC_2,
     NLPP_MAGIC_3,
     NLPP_PACKET_BYTES,
+    NLWA_CODEC_ID,
+    NLWA_FLAG,
+    NLWA_HEADER_BYTES,
+    NLWA_MAGIC_0,
+    NLWA_MAGIC_1,
+    NLWA_MAGIC_2,
+    NLWA_MAGIC_3,
     NLWC_CODEC_ID,
     NLWC_FLAG,
     NLWC_HEADER_BYTES,
@@ -15,7 +22,11 @@ import {
     NLWC_MAGIC_2,
     NLWC_MAGIC_3
 } from '../src/domain/nlwc';
-import { NORTHERN_LIGHT_NAMESPACE } from '../src/domain/protocol';
+import {
+    NORTHERN_LIGHT_NAMESPACE,
+    type ResolvedAudioRenderMode,
+    type WebCodecsAudioRenderMode
+} from '../src/domain/protocol';
 import { SECTION_NAMES } from '../src/domain/report';
 import { SENDER_GRACE_MS } from '../src/domain/senderPresence';
 import {
@@ -1076,4 +1087,535 @@ test('streams live WebCodecs-over-DataChannel (NLWC + NLPP) in webgl2 mode and t
         .toBe(true);
 
     guards.assertClean();
+});
+
+/**
+ * Run a full real-Chromium WebCodecs-over-DataChannel loopback session with
+ * live VP9 video (NLWC) and live Opus stereo audio (NLWA) over the unordered
+ * 'audio' DataChannel, verifying decoded audio metrics and clean teardown.
+ * @param page - Playwright page.
+ * @param requestedAudioRender - Requested audioRender option on STREAM_START.
+ * @param expectedAudioRender - Expected resolved audioRender reported in STREAM_METRICS.
+ */
+async function verifyWebCodecsAudioLoopback(
+    page: Page,
+    requestedAudioRender: WebCodecsAudioRenderMode,
+    expectedAudioRender: ResolvedAudioRenderMode
+): Promise<void> {
+    const guards = await openReceiver(page);
+
+    await page.evaluate(
+        ({ audioRender, namespace }) => {
+            window.__testCast?.setSenders(['sender-1']);
+            window.__testCast?.emit('ready', {});
+            window.__testCast?.deliver(namespace, 'sender-1', {
+                audio: true,
+                audioRender,
+                mode: 'webcodecs-dc',
+                present: 'immediate',
+                render: '2d',
+                requestId: `wc-audio-${audioRender}`,
+                type: 'STREAM_START'
+            });
+        },
+        {
+            audioRender: requestedAudioRender,
+            namespace: NORTHERN_LIGHT_NAMESPACE
+        }
+    );
+
+    await expect
+        .poll(
+            async () =>
+                (await sentMessages(page)).some(
+                    (entry) => entry.message['type'] === 'STREAM_OFFER'
+                ),
+            { timeout: 10_000 }
+        )
+        .toBe(true);
+
+    const offerMessage = (await sentMessages(page)).find(
+        (entry) => entry.message['type'] === 'STREAM_OFFER'
+    );
+    const offerSdp =
+        typeof offerMessage?.message['sdp'] === 'string'
+            ? offerMessage.message['sdp']
+            : '';
+    const sessionId =
+        typeof offerMessage?.message['sessionId'] === 'string'
+            ? offerMessage.message['sessionId']
+            : '';
+
+    expect(offerSdp.length).toBeGreaterThan(0);
+    expect(sessionId).toBe('s-1');
+
+    await page.evaluate(
+        async ({ constants, namespace, sdp, sid }) => {
+            const canvas = document.createElement('canvas');
+
+            canvas.width = 320;
+            canvas.height = 180;
+
+            const ctx = canvas.getContext('2d');
+            const senderPc = new RTCPeerConnection({ iceServers: [] });
+            let audioDc: RTCDataChannel | null = null;
+            let stopped = false;
+            let videoDc: RTCDataChannel | null = null;
+
+            const buildNlwa = (
+                flags: number,
+                frameId: number,
+                hostCaptureMs: number,
+                payload: Uint8Array
+            ): Uint8Array<ArrayBuffer> => {
+                const packet = new Uint8Array(
+                    constants.nlwaHeaderBytes + payload.byteLength
+                );
+                const view = new DataView(packet.buffer);
+
+                view.setUint8(0, constants.nlwaMagic0);
+                view.setUint8(1, constants.nlwaMagic1);
+                view.setUint8(2, constants.nlwaMagic2);
+                view.setUint8(3, constants.nlwaMagic3);
+                view.setUint8(4, constants.opusCodecId);
+                view.setUint8(5, flags);
+                view.setUint8(6, 2);
+                view.setUint8(7, 0);
+                view.setUint16(8, 48_000, true);
+                view.setUint16(10, payload.byteLength, true);
+                view.setUint32(12, frameId, true);
+                view.setFloat64(16, hostCaptureMs, true);
+                packet.set(payload, constants.nlwaHeaderBytes);
+
+                return packet;
+            };
+
+            senderPc.onicecandidate = (event): void => {
+                const candidate = event.candidate;
+
+                window.__testCast?.deliver(namespace, 'sender-1', {
+                    candidate:
+                        candidate === null || candidate.candidate === ''
+                            ? null
+                            : candidate.candidate,
+                    sdpMid: candidate?.sdpMid ?? null,
+                    sdpMLineIndex: candidate?.sdpMLineIndex ?? null,
+                    sessionId: sid,
+                    type: 'STREAM_ICE'
+                });
+            };
+
+            senderPc.ondatachannel = (event): void => {
+                const channel = event.channel;
+
+                channel.binaryType = 'arraybuffer';
+
+                if (channel.label === 'video') {
+                    videoDc = channel;
+                } else if (channel.label === 'audio') {
+                    audioDc = channel;
+                } else if (channel.label === 'clock') {
+                    channel.onmessage = (msgEvent): void => {
+                        if (!(msgEvent.data instanceof ArrayBuffer)) {
+                            return;
+                        }
+
+                        const input = new DataView(msgEvent.data);
+
+                        if (
+                            msgEvent.data.byteLength <
+                                constants.nlppPacketBytes ||
+                            input.getUint8(0) !== constants.nlppMagic0 ||
+                            input.getUint8(1) !== constants.nlppMagic1 ||
+                            input.getUint8(2) !== constants.nlppMagic2 ||
+                            input.getUint8(3) !== constants.nlppMagic3 ||
+                            input.getUint8(4) !== constants.nlppPing
+                        ) {
+                            return;
+                        }
+
+                        const pong = new Uint8Array(constants.nlppPacketBytes);
+                        const out = new DataView(pong.buffer);
+
+                        out.setUint8(0, constants.nlppMagic0);
+                        out.setUint8(1, constants.nlppMagic1);
+                        out.setUint8(2, constants.nlppMagic2);
+                        out.setUint8(3, constants.nlppMagic3);
+                        out.setUint8(4, constants.nlppPong);
+                        out.setUint32(8, input.getUint32(8, true), true);
+                        out.setFloat64(16, input.getFloat64(16, true), true);
+                        out.setFloat64(24, performance.now(), true);
+
+                        if (channel.readyState === 'open') {
+                            channel.send(pong);
+                        }
+                    };
+                }
+            };
+
+            let encodedVideoSeq = 0;
+            const videoEncoder = new VideoEncoder({
+                error: (): void => undefined,
+                output: (chunk): void => {
+                    if (stopped || videoDc?.readyState !== 'open') {
+                        return;
+                    }
+
+                    const payload = new Uint8Array(chunk.byteLength);
+
+                    chunk.copyTo(payload);
+
+                    const frameId = encodedVideoSeq;
+
+                    encodedVideoSeq += 1;
+
+                    const packet = new Uint8Array(
+                        constants.nlwcHeaderBytes + payload.byteLength
+                    );
+                    const view = new DataView(packet.buffer);
+
+                    view.setUint8(0, constants.nlwcMagic0);
+                    view.setUint8(1, constants.nlwcMagic1);
+                    view.setUint8(2, constants.nlwcMagic2);
+                    view.setUint8(3, constants.nlwcMagic3);
+                    view.setUint8(4, constants.vp9CodecId);
+                    view.setUint8(
+                        5,
+                        chunk.type === 'key' ? constants.flagKey : 0
+                    );
+                    view.setUint8(6, 0);
+                    view.setUint8(7, 1);
+                    view.setUint32(8, frameId, true);
+                    view.setUint32(12, payload.byteLength, true);
+                    view.setFloat64(16, performance.now(), true);
+                    packet.set(payload, constants.nlwcHeaderBytes);
+                    videoDc.send(packet);
+                }
+            });
+
+            videoEncoder.configure({
+                bitrate: 1_000_000,
+                codec: 'vp09.00.41.08',
+                framerate: 30,
+                height: 180,
+                latencyMode: 'realtime',
+                width: 320
+            });
+
+            let encodedAudioSeq = 0;
+            let sentAudioDesc = false;
+            const audioEncoder = new AudioEncoder({
+                error: (): void => undefined,
+                output: (chunk, metadata): void => {
+                    if (stopped || audioDc?.readyState !== 'open') {
+                        return;
+                    }
+
+                    const desc = metadata?.decoderConfig?.description;
+
+                    if (!sentAudioDesc && desc !== undefined) {
+                        const descBytes =
+                            desc instanceof ArrayBuffer
+                                ? new Uint8Array(desc)
+                                : ArrayBuffer.isView(desc)
+                                  ? new Uint8Array(
+                                        desc.buffer,
+                                        desc.byteOffset,
+                                        desc.byteLength
+                                    )
+                                  : null;
+
+                        if (descBytes !== null && descBytes.byteLength > 0) {
+                            sentAudioDesc = true;
+                            audioDc.send(
+                                buildNlwa(
+                                    constants.nlwaFlagDesc,
+                                    0,
+                                    performance.now(),
+                                    descBytes
+                                )
+                            );
+                        }
+                    }
+
+                    const payload = new Uint8Array(chunk.byteLength);
+
+                    chunk.copyTo(payload);
+
+                    const frameId = encodedAudioSeq;
+
+                    encodedAudioSeq += 1;
+                    audioDc.send(
+                        buildNlwa(
+                            chunk.type === 'key' ? constants.nlwaFlagKey : 0,
+                            frameId,
+                            performance.now(),
+                            payload
+                        )
+                    );
+                }
+            });
+
+            audioEncoder.configure({
+                bitrate: 128_000,
+                codec: 'opus',
+                numberOfChannels: 2,
+                sampleRate: 48_000
+            });
+
+            await senderPc.setRemoteDescription({ sdp, type: 'offer' });
+
+            const answer = await senderPc.createAnswer();
+
+            await senderPc.setLocalDescription(answer);
+            window.__testCast?.deliver(namespace, 'sender-1', {
+                requestId: 'wc-audio-answer',
+                sdp: answer.sdp ?? '',
+                sessionId: sid,
+                type: 'STREAM_ANSWER'
+            });
+
+            let iceCursor = 0;
+            const icePump = window.setInterval(() => {
+                const all = window.__testCast?.sent() ?? [];
+
+                while (iceCursor < all.length) {
+                    const entry = all[iceCursor];
+
+                    iceCursor += 1;
+
+                    if (entry?.message['type'] === 'STREAM_ICE') {
+                        const cand = entry.message['candidate'];
+                        const sdpMid = entry.message['sdpMid'];
+                        const sdpMLineIndex = entry.message['sdpMLineIndex'];
+
+                        if (typeof cand === 'string') {
+                            void senderPc.addIceCandidate({
+                                candidate: cand,
+                                sdpMid:
+                                    typeof sdpMid === 'string' ? sdpMid : null,
+                                sdpMLineIndex:
+                                    typeof sdpMLineIndex === 'number'
+                                        ? sdpMLineIndex
+                                        : null
+                            });
+                        } else {
+                            void senderPc.addIceCandidate(null);
+                        }
+                    }
+                }
+            }, 20);
+
+            let videoCounter = 0;
+            const videoTimer = window.setInterval(() => {
+                if (
+                    stopped ||
+                    videoDc?.readyState !== 'open' ||
+                    videoEncoder.state !== 'configured'
+                ) {
+                    return;
+                }
+
+                if (ctx !== null) {
+                    ctx.fillStyle =
+                        videoCounter % 2 === 0 ? '#182436' : '#263850';
+                    ctx.fillRect(0, 0, canvas.width, canvas.height);
+                    ctx.fillStyle = '#38bdf8';
+                    ctx.fillRect((videoCounter * 13) % 280, 30, 40, 120);
+                }
+
+                const vf = new VideoFrame(canvas, {
+                    timestamp: videoCounter * 33_333
+                });
+
+                try {
+                    videoEncoder.encode(vf, {
+                        keyFrame: videoCounter % 15 === 0
+                    });
+                } finally {
+                    vf.close();
+                }
+
+                videoCounter += 1;
+            }, 33);
+
+            let audioCounter = 0;
+            const audioTimer = window.setInterval(() => {
+                if (
+                    stopped ||
+                    audioDc?.readyState !== 'open' ||
+                    audioEncoder.state !== 'configured'
+                ) {
+                    return;
+                }
+
+                const framesPerChunk = 960;
+                const samples = new Float32Array(framesPerChunk * 2);
+
+                for (let idx = 0; idx < framesPerChunk; idx += 1) {
+                    const sample =
+                        Math.sin(
+                            (2 *
+                                Math.PI *
+                                440 *
+                                (audioCounter * framesPerChunk + idx)) /
+                                48_000
+                        ) * 0.1;
+
+                    samples[idx] = sample;
+                    samples[framesPerChunk + idx] = sample;
+                }
+
+                const audioData = new AudioData({
+                    data: samples,
+                    format: 'f32-planar',
+                    numberOfChannels: 2,
+                    numberOfFrames: framesPerChunk,
+                    sampleRate: 48_000,
+                    timestamp: audioCounter * 20_000
+                });
+
+                try {
+                    audioEncoder.encode(audioData);
+                } finally {
+                    audioData.close();
+                }
+
+                audioCounter += 1;
+            }, 20);
+
+            Reflect.set(window, '__stopWcAudioSender', () => {
+                stopped = true;
+                window.clearInterval(videoTimer);
+                window.clearInterval(audioTimer);
+                window.clearInterval(icePump);
+
+                if (videoEncoder.state !== 'closed') {
+                    videoEncoder.close();
+                }
+
+                if (audioEncoder.state !== 'closed') {
+                    audioEncoder.close();
+                }
+
+                senderPc.close();
+            });
+        },
+        {
+            constants: {
+                flagKey: NLWC_FLAG.KEY,
+                nlppMagic0: NLPP_MAGIC_0,
+                nlppMagic1: NLPP_MAGIC_1,
+                nlppMagic2: NLPP_MAGIC_2,
+                nlppMagic3: NLPP_MAGIC_3,
+                nlppPacketBytes: NLPP_PACKET_BYTES,
+                nlppPing: NLPP_KIND_PING,
+                nlppPong: NLPP_KIND_PONG,
+                nlwaFlagDesc: NLWA_FLAG.DESC,
+                nlwaFlagKey: NLWA_FLAG.KEY,
+                nlwaHeaderBytes: NLWA_HEADER_BYTES,
+                nlwaMagic0: NLWA_MAGIC_0,
+                nlwaMagic1: NLWA_MAGIC_1,
+                nlwaMagic2: NLWA_MAGIC_2,
+                nlwaMagic3: NLWA_MAGIC_3,
+                nlwcHeaderBytes: NLWC_HEADER_BYTES,
+                nlwcMagic0: NLWC_MAGIC_0,
+                nlwcMagic1: NLWC_MAGIC_1,
+                nlwcMagic2: NLWC_MAGIC_2,
+                nlwcMagic3: NLWC_MAGIC_3,
+                opusCodecId: NLWA_CODEC_ID.OPUS,
+                vp9CodecId: NLWC_CODEC_ID.VP9
+            },
+            namespace: NORTHERN_LIGHT_NAMESPACE,
+            sdp: offerSdp,
+            sid: sessionId
+        }
+    );
+
+    await expect(page.locator('#screen')).toBeHidden({ timeout: 10_000 });
+    await expect(
+        page.locator('#streamStage > canvas.streamSurface')
+    ).toBeVisible({ timeout: 10_000 });
+
+    await expect
+        .poll(
+            async () => {
+                await page.evaluate((namespace) => {
+                    window.__testCast?.deliver(namespace, 'sender-1', {
+                        requestId: 'wc-audio-stats',
+                        type: 'STREAM_STATS'
+                    });
+                }, NORTHERN_LIGHT_NAMESPACE);
+
+                const all = await sentMessages(page);
+                const latest = [...all]
+                    .reverse()
+                    .find(
+                        (entry) => entry.message['type'] === 'STREAM_METRICS'
+                    );
+                const metrics = latest?.message['metrics'];
+
+                if (typeof metrics !== 'object' || metrics === null) {
+                    return false;
+                }
+
+                const audioFrames: unknown = Reflect.get(
+                    metrics,
+                    'audioFramesDecoded'
+                );
+                const audioCodec: unknown = Reflect.get(metrics, 'audioCodec');
+                const audioChannels: unknown = Reflect.get(
+                    metrics,
+                    'audioChannels'
+                );
+                const audioRender: unknown = Reflect.get(
+                    metrics,
+                    'audioRender'
+                );
+                const audioError: unknown = Reflect.get(metrics, 'audioError');
+
+                return (
+                    latest?.message['mode'] === 'webcodecs-dc' &&
+                    latest.message['state'] === 'connected' &&
+                    typeof audioFrames === 'number' &&
+                    audioFrames > 0 &&
+                    audioCodec === 'opus' &&
+                    audioChannels === 2 &&
+                    audioRender === expectedAudioRender &&
+                    audioError === null
+                );
+            },
+            { timeout: 15_000 }
+        )
+        .toBe(true);
+
+    await page.evaluate((namespace) => {
+        const stopFn: unknown = Reflect.get(window, '__stopWcAudioSender');
+
+        if (typeof stopFn === 'function') {
+            Reflect.apply(stopFn, window, []);
+        }
+
+        window.__testCast?.deliver(namespace, 'sender-1', {
+            requestId: 'wc-audio-stop',
+            type: 'STREAM_STOP'
+        });
+    }, NORTHERN_LIGHT_NAMESPACE);
+
+    await expect(page.locator('#screen')).toBeVisible();
+    await expect(page.locator('#status')).toHaveText('Ready');
+    await expect(page.locator('#streamStage')).toBeHidden();
+    guards.assertClean();
+}
+
+test('streams live WebCodecs Opus audio (NLWA) over loopback DataChannel with audioRender auto resolving to mstg', async ({
+    page
+}) => {
+    await verifyWebCodecsAudioLoopback(page, 'auto', 'mstg');
+});
+
+test('streams live WebCodecs Opus audio (NLWA) over loopback DataChannel with audioRender webaudio', async ({
+    page
+}) => {
+    await verifyWebCodecsAudioLoopback(page, 'webaudio', 'webaudio');
 });

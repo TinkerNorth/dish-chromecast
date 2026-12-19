@@ -14,6 +14,7 @@ describe('startWebRtcMediaSession', () => {
         await expect(
             startWebRtcMediaSession(noPc.scope, stage.port, {
                 audio: false,
+                audioRender: 'auto',
                 hintMs: null,
                 mode: 'webrtc-media',
                 onIceCandidate: () => undefined,
@@ -29,6 +30,7 @@ describe('startWebRtcMediaSession', () => {
         await expect(
             startWebRtcMediaSession(noMs.scope, stage.port, {
                 audio: false,
+                audioRender: 'auto',
                 hintMs: null,
                 mode: 'webrtc-media',
                 onIceCandidate: () => undefined,
@@ -46,6 +48,7 @@ describe('startWebRtcMediaSession', () => {
         let renderingCalls = 0;
         const started = await startWebRtcMediaSession(env.scope, stage.port, {
             audio: true,
+            audioRender: 'auto',
             hintMs: 10,
             mode: 'webrtc-media',
             onIceCandidate: () => undefined,
@@ -219,6 +222,7 @@ describe('startWebRtcMediaSession', () => {
         await expect(
             startWebRtcMediaSession(failEnv.scope, failStage.port, {
                 audio: false,
+                audioRender: 'auto',
                 hintMs: null,
                 mode: 'webrtc-media',
                 onIceCandidate: () => undefined,
@@ -234,6 +238,7 @@ describe('startWebRtcMediaSession', () => {
         const stage = createFakeStage({ hasRvfc: true });
         const started = await startWebRtcMediaSession(env.scope, stage.port, {
             audio: false,
+            audioRender: 'auto',
             hintMs: null,
             mode: 'webrtc-media',
             onIceCandidate: () => undefined,
@@ -293,6 +298,7 @@ describe('startWebRtcMediaSession', () => {
             patchedStage,
             {
                 audio: false,
+                audioRender: 'auto',
                 hintMs: null,
                 mode: 'webrtc-media',
                 onIceCandidate: () => undefined,

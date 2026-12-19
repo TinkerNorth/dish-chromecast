@@ -1,6 +1,6 @@
+import { buildOpusHead, OPUS_SURROUND_5_1 } from '../domain/opusHead';
 import { describeError, type JsonValue } from '../domain/report';
 import { hasMethod, isVideoElement } from './guards';
-import { buildOpusHead, OPUS_SURROUND_5_1 } from './opusHead';
 import type {
     AudioDecoderStatic,
     MediaCapabilitiesLike,

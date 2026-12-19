@@ -119,4 +119,54 @@ describe('requireStreamStage and createDomStreamStage', () => {
             totalVideoFrames: 120
         });
     });
+
+    test('mounts hidden audio alongside an existing canvas, swallows play rejections, unmounts and clears cleanly', async () => {
+        const stageEl = document.createElement('div');
+
+        stageEl.id = 'streamStage';
+        stageEl.hidden = true;
+        document.body.append(stageEl);
+
+        const stage = createDomStreamStage(document, stageEl);
+
+        stage.mountCanvas();
+
+        const audioHandle = stage.mountAudio();
+        const audioEl = stageEl.children[1];
+
+        expect(Object.isFrozen(audioHandle)).toBe(true);
+        expect(stageEl.children).toHaveLength(2);
+        expect(stageEl.children[0]?.tagName).toBe('CANVAS');
+        expect(audioEl?.tagName).toBe('AUDIO');
+        expect(Reflect.get(audioEl ?? {}, 'autoplay')).toBe(true);
+        expect(Reflect.get(audioEl ?? {}, 'hidden')).toBe(true);
+        expect(Reflect.get(audioEl ?? {}, 'muted')).toBe(false);
+
+        const pauseSpy = vi.fn<() => void>();
+        const playSpy = vi
+            .fn<() => Promise<void>>()
+            .mockRejectedValueOnce(new Error('autoplay blocked'))
+            .mockResolvedValueOnce(undefined);
+
+        if (audioEl !== undefined) {
+            Reflect.set(audioEl, 'pause', pauseSpy);
+            Reflect.set(audioEl, 'play', playSpy);
+        }
+
+        await expect(audioHandle.play()).resolves.toBeUndefined();
+        await expect(audioHandle.play()).resolves.toBeUndefined();
+        audioHandle.pause();
+        audioHandle.setSrcObject(null);
+        expect(pauseSpy).toHaveBeenCalledTimes(1);
+
+        audioHandle.unmount();
+        expect(stageEl.children).toHaveLength(1);
+        expect(stageEl.children[0]?.tagName).toBe('CANVAS');
+
+        stage.mountAudio();
+        expect(stageEl.children).toHaveLength(2);
+        stage.clear();
+        expect(stageEl.children).toHaveLength(0);
+        expect(stageEl.hidden).toBe(true);
+    });
 });

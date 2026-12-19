@@ -1,5 +1,14 @@
 import type { StatsReportLike } from '../domain/webrtcStats';
 import type {
+    StreamAudioBufferLike,
+    StreamAudioBufferSourceNodeLike,
+    StreamAudioContextLike,
+    StreamAudioDataCopyOptionsLike,
+    StreamAudioDataLike,
+    StreamAudioDecoderConfigLike,
+    StreamAudioDecoderLike,
+    StreamAudioDestinationLike,
+    StreamAudioHandle,
     StreamCanvasHandle,
     StreamDataChannelLike,
     StreamGpuAdapterLike,
@@ -24,10 +33,16 @@ import type {
     VideoPlaybackQualityLike
 } from '../stream/types';
 
+export interface FakeDataChannelInit {
+    readonly maxRetransmits?: number;
+    readonly ordered?: boolean;
+}
+
 export interface FakeDataChannel extends StreamDataChannelLike {
     readonly closed: () => boolean;
     readonly emitMessage: (data: unknown) => void;
     readonly emitOpen: () => void;
+    readonly init: FakeDataChannelInit | undefined;
     readonly sent: (ArrayBufferView | string)[];
     setCloseThrows: (throws: boolean) => void;
     setReadyState: (state: string) => void;
@@ -38,11 +53,13 @@ export interface FakeDataChannel extends StreamDataChannelLike {
  * Create an in-memory RTCDataChannel fake.
  * @param label - Channel label.
  * @param initialState - Initial readyState (default 'connecting').
+ * @param init - Optional channel init options passed to createDataChannel.
  * @returns Controllable FakeDataChannel.
  */
 export function createFakeDataChannel(
     label: string,
-    initialState = 'connecting'
+    initialState = 'connecting',
+    init?: FakeDataChannelInit
 ): FakeDataChannel {
     const sent: (ArrayBufferView | string)[] = [];
     let closeCount = 0;
@@ -68,6 +85,7 @@ export function createFakeDataChannel(
             readyState = 'open';
             channel.onopen?.();
         },
+        init,
         label,
         onmessage: null,
         onopen: null,
@@ -178,8 +196,8 @@ export function createFakePeerConnection(
         get connectionState(): string | undefined {
             return connectionState;
         },
-        createDataChannel: (label): StreamDataChannelLike => {
-            const channel = createFakeDataChannel(label);
+        createDataChannel: (label, init): StreamDataChannelLike => {
+            const channel = createFakeDataChannel(label, 'connecting', init);
 
             channels.push(channel);
 
@@ -240,6 +258,73 @@ export function createFakePeerConnection(
 export interface FakeVideoFrame extends StreamVideoFrameLike {
     readonly closedCount: () => number;
     readonly clones: FakeVideoFrame[];
+}
+
+export interface FakeAudioDataOptions {
+    readonly copyThrows?: boolean | undefined;
+    readonly duration?: number | undefined;
+    readonly numberOfChannels?: number | undefined;
+    readonly numberOfFrames?: number | undefined;
+    readonly sampleRate?: number | undefined;
+}
+
+export interface FakeAudioData extends StreamAudioDataLike {
+    readonly closedCount: () => number;
+    readonly clones: FakeAudioData[];
+    readonly copiedPlanes: StreamAudioDataCopyOptionsLike[];
+}
+
+/**
+ * Create a fake WebCodecs AudioData tracking close(), clone() and copyTo() calls.
+ * @param timestamp - Frame timestamp in microseconds.
+ * @param options - Optional channel, frame, rate and error overrides.
+ * @returns Controllable FakeAudioData.
+ */
+export function createFakeAudioData(
+    timestamp: number,
+    options: FakeAudioDataOptions = {}
+): FakeAudioData {
+    const clones: FakeAudioData[] = [];
+    const copiedPlanes: StreamAudioDataCopyOptionsLike[] = [];
+    const numberOfChannels = options.numberOfChannels ?? 2;
+    const numberOfFrames = options.numberOfFrames ?? 960;
+    const sampleRate = options.sampleRate ?? 48_000;
+    const duration =
+        options.duration ??
+        Math.round((numberOfFrames / Math.max(1, sampleRate)) * 1_000_000);
+    let closes = 0;
+
+    return {
+        clone: (): FakeAudioData => {
+            const copy = createFakeAudioData(timestamp, options);
+
+            clones.push(copy);
+
+            return copy;
+        },
+        clones,
+        close: (): void => {
+            closes += 1;
+        },
+        closedCount: (): number => closes,
+        copiedPlanes,
+        copyTo: (
+            destination: Float32Array,
+            copyOptions: StreamAudioDataCopyOptionsLike
+        ): void => {
+            if (options.copyThrows === true) {
+                throw new Error('copyTo failed');
+            }
+
+            copiedPlanes.push(copyOptions);
+            destination.fill((copyOptions.planeIndex + 1) * 0.1);
+        },
+        duration,
+        numberOfChannels,
+        numberOfFrames,
+        sampleRate,
+        timestamp
+    };
 }
 
 /**
@@ -516,7 +601,15 @@ export function createFakeWebGpu(withUnconfigure = true): FakeWebGpuBundle {
     };
 }
 
+export interface FakeAudioHandle extends StreamAudioHandle {
+    readonly pauseCalls: () => number;
+    readonly playCalls: () => number;
+    readonly srcObjects: unknown[];
+    readonly unmounted: () => boolean;
+}
+
 export interface FakeStageBundle {
+    readonly audioHandles: FakeAudioHandle[];
     readonly clearCalls: () => number;
     readonly drawnFrames: unknown[];
     readonly emitRvfc: (now: number, meta: VideoFrameMetadataLike) => void;
@@ -542,6 +635,7 @@ export interface FakeStageOptions {
 export function createFakeStage(
     options: FakeStageOptions = {}
 ): FakeStageBundle {
+    const audioHandles: FakeAudioHandle[] = [];
     const drawnFrames: unknown[] = [];
     const srcObjects: unknown[] = [];
     let clears = 0;
@@ -607,6 +701,7 @@ export function createFakeStage(
     };
 
     return {
+        audioHandles,
         clearCalls: (): number => clears,
         drawnFrames,
         emitRvfc: (now, meta): void => {
@@ -621,6 +716,36 @@ export function createFakeStage(
             clear: (): void => {
                 clears += 1;
             },
+            mountAudio: (): StreamAudioHandle => {
+                const audioSrcObjects: unknown[] = [];
+                let audioPauses = 0;
+                let audioPlays = 0;
+                let isUnmounted = false;
+                const handle: FakeAudioHandle = {
+                    pause: (): void => {
+                        audioPauses += 1;
+                    },
+                    pauseCalls: (): number => audioPauses,
+                    play: (): Promise<void> => {
+                        audioPlays += 1;
+
+                        return Promise.resolve();
+                    },
+                    playCalls: (): number => audioPlays,
+                    setSrcObject: (stream: unknown): void => {
+                        audioSrcObjects.push(stream);
+                    },
+                    srcObjects: audioSrcObjects,
+                    unmount: (): void => {
+                        isUnmounted = true;
+                    },
+                    unmounted: (): boolean => isUnmounted
+                };
+
+                audioHandles.push(handle);
+
+                return handle;
+            },
             mountCanvas: (): StreamCanvasHandle => canvas,
             mountVideo: (): StreamVideoHandle => video
         },
@@ -629,6 +754,56 @@ export function createFakeStage(
         },
         srcObjects
     };
+}
+
+export interface FakeAudioDecoderInstance {
+    readonly closedCount: () => number;
+    readonly configs: StreamAudioDecoderConfigLike[];
+    readonly decodedChunks: unknown[];
+    readonly emitError: (error: unknown) => void;
+    readonly emitOutput: (data: StreamAudioDataLike) => void;
+    readonly setCloseThrows: (throws: boolean) => void;
+    readonly setDecodeThrows: (throws: boolean) => void;
+    readonly setState: (state: string) => void;
+}
+
+export interface FakeEncodedAudioChunkRecord {
+    readonly data: Uint8Array;
+    readonly timestamp: number;
+    readonly type: 'delta' | 'key';
+}
+
+export interface FakeAudioBufferSourceInstance {
+    readonly connectedTo: unknown[];
+    readonly disconnectCalls: () => number;
+    readonly emitEnded: () => void;
+    readonly startedAt: number[];
+    readonly stopCalls: () => number;
+}
+
+export interface FakeAudioContextInstance {
+    readonly closeCalls: () => number;
+    readonly createdBuffers: {
+        readonly channels: number;
+        readonly data: Float32Array[];
+        readonly duration: number;
+        readonly length: number;
+        readonly sampleRate: number;
+    }[];
+    readonly destination: StreamAudioDestinationLike;
+    readonly resumeCalls: () => number;
+    readonly setCurrentTime: (seconds: number) => void;
+    readonly setOutputLatency: (seconds: number | undefined) => void;
+    readonly setState: (state: string) => void;
+    readonly sources: FakeAudioBufferSourceInstance[];
+}
+
+export interface FakeMstgRecord {
+    readonly kind: 'audio' | 'video';
+    readonly resolveWrites: () => void;
+    readonly stopped: () => boolean;
+    readonly writerClosed: () => boolean;
+    readonly written: unknown[];
 }
 
 export interface FakeDecoderInstance {
@@ -645,21 +820,35 @@ export interface FakeDecoderInstance {
 
 export interface FakeStreamEnv {
     readonly advanceTime: (ms: number) => void;
+    readonly audioContexts: FakeAudioContextInstance[];
+    readonly audioDecoders: FakeAudioDecoderInstance[];
     readonly decoders: FakeDecoderInstance[];
+    readonly encodedAudioChunks: FakeEncodedAudioChunkRecord[];
     readonly fireIntervals: () => void;
     readonly fireRaf: () => void;
     readonly fireTimeouts: () => void;
-    readonly mstgGenerators: {
-        readonly stopped: () => boolean;
-        readonly writerClosed: () => boolean;
-        readonly written: StreamVideoFrameLike[];
-    }[];
+    readonly mstgGenerators: FakeMstgRecord[];
     readonly pcs: FakePeerConnection[];
     readonly scope: StreamScope;
     readonly streams: StreamMediaStreamLike[];
 }
 
 export interface FakeStreamEnvOptions {
+    readonly audioContextCloseThrows?: boolean | undefined;
+    readonly audioContextDestinationThrows?: boolean | undefined;
+    readonly audioContextInitialState?: string | undefined;
+    readonly audioContextMaxChannels?: number | undefined;
+    readonly audioContextOutputLatency?: number | undefined;
+    readonly audioContextResumeThrows?: boolean | undefined;
+    readonly audioIsConfigSupported?:
+        | ((config: StreamAudioDecoderConfigLike) => Promise<{
+              readonly config?: StreamAudioDecoderConfigLike;
+              readonly supported?: boolean;
+          }>)
+        | undefined;
+    readonly audioMstgCtorThrows?: boolean | undefined;
+    readonly audioSourceDisconnectThrows?: boolean | undefined;
+    readonly audioSourceStopThrows?: boolean | undefined;
     readonly gpu?: unknown;
     readonly isConfigSupported?:
         | ((config: StreamVideoDecoderConfigLike) => Promise<{
@@ -668,7 +857,11 @@ export interface FakeStreamEnvOptions {
           }>)
         | undefined;
     readonly mstgCloseThrows?: boolean | undefined;
+    readonly mstgDeferWrites?: boolean | undefined;
     readonly mstgWriteThrows?: boolean | undefined;
+    readonly noAudioContext?: boolean | undefined;
+    readonly noAudioDecoder?: boolean | undefined;
+    readonly noEncodedAudioChunk?: boolean | undefined;
     readonly noEncodedVideoChunk?: boolean | undefined;
     readonly noMediaStream?: boolean | undefined;
     readonly noMstg?: boolean | undefined;
@@ -679,16 +872,20 @@ export interface FakeStreamEnvOptions {
 
 /**
  * Create a full deterministic browser StreamScope fake with controllable
- * clocks, rAF, timers, RTCPeerConnection, VideoDecoder and MSTG.
+ * clocks, rAF, timers, RTCPeerConnection, VideoDecoder, AudioDecoder,
+ * AudioContext and MSTG.
  * @param options - Optional feature availability and behaviour hooks.
  * @returns Controllable FakeStreamEnv.
  */
 export function createFakeStreamEnv(
     options: FakeStreamEnvOptions = {}
 ): FakeStreamEnv {
+    const audioContexts: FakeAudioContextInstance[] = [];
+    const audioDecoders: FakeAudioDecoderInstance[] = [];
     const decoders: FakeDecoderInstance[] = [];
+    const encodedAudioChunks: FakeEncodedAudioChunkRecord[] = [];
     const intervals = new Map<number, () => void>();
-    const mstgGenerators: FakeStreamEnv['mstgGenerators'] = [];
+    const mstgGenerators: FakeMstgRecord[] = [];
     const pcs: FakePeerConnection[] = [];
     const rafs = new Map<number, (time: number) => void>();
     const streams: StreamMediaStreamLike[] = [];
@@ -838,18 +1035,293 @@ export function createFakeStreamEnv(
     }
 
     /**
+     * In-memory EncodedAudioChunk stand-in.
+     */
+    class FakeEncodedAudioChunk {
+        public readonly data: Uint8Array;
+        public readonly timestamp: number;
+        public readonly type: 'delta' | 'key';
+
+        public constructor(init: {
+            readonly data: Uint8Array;
+            readonly timestamp: number;
+            readonly type: 'delta' | 'key';
+        }) {
+            this.data = init.data;
+            this.timestamp = init.timestamp;
+            this.type = init.type;
+            encodedAudioChunks.push({
+                data: init.data,
+                timestamp: init.timestamp,
+                type: init.type
+            });
+        }
+    }
+
+    /**
+     * In-memory AudioDecoder stand-in.
+     */
+    class FakeAudioDecoder implements StreamAudioDecoderLike {
+        public static isConfigSupported(
+            config: StreamAudioDecoderConfigLike
+        ): Promise<{
+            readonly config?: StreamAudioDecoderConfigLike;
+            readonly supported?: boolean;
+        }> {
+            if (options.audioIsConfigSupported !== undefined) {
+                return options.audioIsConfigSupported(config);
+            }
+
+            return Promise.resolve({ config, supported: true });
+        }
+
+        private closeCount = 0;
+        private closeThrows = false;
+        private readonly configs: StreamAudioDecoderConfigLike[] = [];
+        private currentState = 'unconfigured';
+        private readonly decodedChunks: unknown[] = [];
+        private decodeThrows = false;
+        private queueSize = 0;
+
+        public constructor(init: {
+            readonly error: (error: unknown) => void;
+            readonly output: (data: StreamAudioDataLike) => void;
+        }) {
+            audioDecoders.push({
+                closedCount: (): number => this.closeCount,
+                configs: this.configs,
+                decodedChunks: this.decodedChunks,
+                emitError: (error: unknown): void => {
+                    init.error(error);
+                },
+                emitOutput: (data: StreamAudioDataLike): void => {
+                    init.output(data);
+                },
+                setCloseThrows: (throws: boolean): void => {
+                    this.closeThrows = throws;
+                },
+                setDecodeThrows: (throws: boolean): void => {
+                    this.decodeThrows = throws;
+                },
+                setState: (state: string): void => {
+                    this.currentState = state;
+                }
+            });
+        }
+
+        public get decodeQueueSize(): number {
+            return this.queueSize;
+        }
+
+        public get state(): string {
+            return this.currentState;
+        }
+
+        public close(): void {
+            this.closeCount += 1;
+            this.currentState = 'closed';
+
+            if (this.closeThrows) {
+                throw new Error('audio decoder close failed');
+            }
+        }
+
+        public configure(config: StreamAudioDecoderConfigLike): void {
+            this.configs.push(config);
+            this.currentState = 'configured';
+        }
+
+        public decode(chunk: unknown): void {
+            if (this.decodeThrows) {
+                throw new Error('audio decode failed');
+            }
+
+            this.decodedChunks.push(chunk);
+        }
+    }
+
+    /**
+     * In-memory AudioContext stand-in.
+     */
+    class FakeAudioContext implements StreamAudioContextLike {
+        private closeCount = 0;
+        private readonly createdBuffers: FakeAudioContextInstance['createdBuffers'] =
+            [];
+        private currentSec = 0;
+        private currentState: string;
+        private latencySec: number | undefined;
+        private resumeCount = 0;
+        private readonly sources: FakeAudioBufferSourceInstance[] = [];
+
+        public readonly destination: StreamAudioDestinationLike;
+
+        public constructor() {
+            this.currentState = options.audioContextInitialState ?? 'running';
+            this.latencySec = options.audioContextOutputLatency;
+
+            let channelCount = 2;
+            const maxChannelCount = options.audioContextMaxChannels ?? 6;
+
+            this.destination = {
+                get channelCount(): number {
+                    return channelCount;
+                },
+                set channelCount(next: number) {
+                    if (options.audioContextDestinationThrows === true) {
+                        throw new Error('channelCount immutable');
+                    }
+
+                    channelCount = next;
+                },
+                maxChannelCount
+            };
+
+            audioContexts.push({
+                closeCalls: (): number => this.closeCount,
+                createdBuffers: this.createdBuffers,
+                destination: this.destination,
+                resumeCalls: (): number => this.resumeCount,
+                setCurrentTime: (seconds: number): void => {
+                    this.currentSec = seconds;
+                },
+                setOutputLatency: (seconds: number | undefined): void => {
+                    this.latencySec = seconds;
+                },
+                setState: (state: string): void => {
+                    this.currentState = state;
+                },
+                sources: this.sources
+            });
+        }
+
+        public get currentTime(): number {
+            return this.currentSec;
+        }
+
+        public get outputLatency(): number | undefined {
+            return this.latencySec;
+        }
+
+        public get state(): string {
+            return this.currentState;
+        }
+
+        public close(): Promise<void> {
+            this.closeCount += 1;
+            this.currentState = 'closed';
+
+            if (options.audioContextCloseThrows === true) {
+                return Promise.reject(new Error('audio context close failed'));
+            }
+
+            return Promise.resolve();
+        }
+
+        public createBuffer(
+            numberOfChannels: number,
+            length: number,
+            sampleRate: number
+        ): StreamAudioBufferLike {
+            const data: Float32Array[] = [];
+
+            for (let ch = 0; ch < numberOfChannels; ch += 1) {
+                data.push(new Float32Array(length));
+            }
+
+            const duration = length / sampleRate;
+
+            this.createdBuffers.push({
+                channels: numberOfChannels,
+                data,
+                duration,
+                length,
+                sampleRate
+            });
+
+            return {
+                duration,
+                getChannelData: (channel: number): Float32Array =>
+                    data[channel] ?? new Float32Array(length)
+            };
+        }
+
+        public createBufferSource(): StreamAudioBufferSourceNodeLike {
+            const connectedTo: unknown[] = [];
+            const startedAt: number[] = [];
+            let disconnectCount = 0;
+            let stopCount = 0;
+
+            const node: StreamAudioBufferSourceNodeLike = {
+                buffer: null,
+                connect: (destination: unknown): void => {
+                    connectedTo.push(destination);
+                },
+                disconnect: (): void => {
+                    disconnectCount += 1;
+
+                    if (options.audioSourceDisconnectThrows === true) {
+                        throw new Error('disconnect failed');
+                    }
+                },
+                onended: null,
+                start: (when?: number): void => {
+                    startedAt.push(when ?? 0);
+                },
+                stop: (): void => {
+                    stopCount += 1;
+
+                    if (options.audioSourceStopThrows === true) {
+                        throw new Error('stop failed');
+                    }
+                }
+            };
+
+            this.sources.push({
+                connectedTo,
+                disconnectCalls: (): number => disconnectCount,
+                emitEnded: (): void => {
+                    node.onended?.();
+                },
+                startedAt,
+                stopCalls: (): number => stopCount
+            });
+
+            return node;
+        }
+
+        public resume(): Promise<void> {
+            this.resumeCount += 1;
+
+            if (options.audioContextResumeThrows === true) {
+                return Promise.reject(new Error('resume blocked'));
+            }
+
+            this.currentState = 'running';
+
+            return Promise.resolve();
+        }
+    }
+
+    /**
      * In-memory MediaStreamTrackGenerator stand-in.
      */
     class FakeMstg implements StreamMstgLike {
         private isStopped = false;
         private isWriterClosed = false;
-        private readonly written: StreamVideoFrameLike[] = [];
+        private readonly pendingResolvers: (() => void)[] = [];
+        private readonly written: unknown[] = [];
 
+        public readonly kind: 'audio' | 'video';
         public readonly writable: {
             readonly getWriter: () => StreamMstgWriterLike;
         };
 
-        public constructor() {
+        public constructor(init: { readonly kind: 'audio' | 'video' }) {
+            if (init.kind === 'audio' && options.audioMstgCtorThrows === true) {
+                throw new Error('audio mstg unsupported');
+            }
+
+            this.kind = init.kind;
             this.writable = {
                 getWriter: (): StreamMstgWriterLike => ({
                     close: (): Promise<void> => {
@@ -868,11 +1340,23 @@ export function createFakeStreamEnv(
                             return Promise.reject(new Error('write failed'));
                         }
 
+                        if (options.mstgDeferWrites === true) {
+                            return new Promise<void>((resolve) => {
+                                this.pendingResolvers.push(resolve);
+                            });
+                        }
+
                         return Promise.resolve();
                     }
                 })
             };
             mstgGenerators.push({
+                kind: init.kind,
+                resolveWrites: (): void => {
+                    for (const resolve of this.pendingResolvers.splice(0)) {
+                        resolve();
+                    }
+                },
                 stopped: (): boolean => this.isStopped,
                 writerClosed: (): boolean => this.isWriterClosed,
                 written: this.written
@@ -885,6 +1369,12 @@ export function createFakeStreamEnv(
     }
 
     const scope: StreamScope = {
+        ...(options.noAudioContext === true
+            ? {}
+            : { AudioContext: FakeAudioContext }),
+        ...(options.noAudioDecoder === true
+            ? {}
+            : { AudioDecoder: FakeAudioDecoder }),
         cancelAnimationFrame: (id: number): void => {
             rafs.delete(id);
         },
@@ -894,6 +1384,9 @@ export function createFakeStreamEnv(
         clearTimeout: (id: number): void => {
             timeouts.delete(id);
         },
+        ...(options.noEncodedAudioChunk === true
+            ? {}
+            : { EncodedAudioChunk: FakeEncodedAudioChunk }),
         ...(options.noEncodedVideoChunk === true
             ? {}
             : { EncodedVideoChunk: FakeEncodedVideoChunk }),
@@ -944,7 +1437,10 @@ export function createFakeStreamEnv(
         advanceTime: (ms: number): void => {
             nowMs += ms;
         },
+        audioContexts,
+        audioDecoders,
         decoders,
+        encodedAudioChunks,
         fireIntervals: (): void => {
             for (const handler of [...intervals.values()]) {
                 handler();

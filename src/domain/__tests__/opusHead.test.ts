@@ -27,6 +27,17 @@ describe('buildOpusHead', () => {
         ]);
     });
 
+    test('encodes custom input sampleRate in little-endian uint32 at offset 12', () => {
+        const head = buildOpusHead(OPUS_SURROUND_5_1, 44_100);
+        const view = new DataView(
+            head.buffer,
+            head.byteOffset,
+            head.byteLength
+        );
+
+        expect(view.getUint32(12, true)).toBe(44_100);
+    });
+
     test('returns a fresh buffer on every call', () => {
         const first = buildOpusHead(OPUS_SURROUND_5_1);
         const second = buildOpusHead(OPUS_SURROUND_5_1);
