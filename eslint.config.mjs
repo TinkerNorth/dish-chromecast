@@ -13,6 +13,7 @@ const LAYER_ZONES = [
             './src/app',
             './src/cast',
             './src/probe',
+            './src/stream',
             './src/ui',
             './src/main.ts',
             './src/probe.ts'
@@ -26,6 +27,7 @@ const LAYER_ZONES = [
             './src/cast',
             './src/domain',
             './src/probe',
+            './src/stream',
             './src/main.ts',
             './src/probe.ts'
         ],
@@ -36,6 +38,7 @@ const LAYER_ZONES = [
         from: [
             './src/app',
             './src/probe',
+            './src/stream',
             './src/ui',
             './src/main.ts',
             './src/probe.ts'
@@ -47,12 +50,25 @@ const LAYER_ZONES = [
         from: [
             './src/app',
             './src/cast',
+            './src/stream',
             './src/ui',
             './src/main.ts',
             './src/probe.ts'
         ],
         message: 'src/probe may only import from src/probe and src/domain.',
         target: './src/probe'
+    },
+    {
+        from: [
+            './src/app',
+            './src/cast',
+            './src/probe',
+            './src/ui',
+            './src/main.ts',
+            './src/probe.ts'
+        ],
+        message: 'src/stream may only import from src/stream and src/domain.',
+        target: './src/stream'
     },
     {
         from: ['./src/main.ts', './src/probe.ts'],
@@ -65,8 +81,8 @@ const LAYER_ZONES = [
         target: './src/main.ts'
     },
     {
-        from: ['./src/cast', './src/main.ts'],
-        message: 'src/probe.ts must not import CAF or src/main.ts.',
+        from: ['./src/cast', './src/stream', './src/main.ts'],
+        message: 'src/probe.ts must not import CAF, stream or src/main.ts.',
         target: './src/probe.ts'
     }
 ];

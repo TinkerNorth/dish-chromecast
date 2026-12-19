@@ -1,0 +1,492 @@
+import { describe, expect, test } from 'vitest';
+import {
+    chunkNlwcFrame,
+    computePercentiles,
+    createClockSync,
+    createFrameReassembler,
+    createSampleWindow,
+    decodeClockPacket,
+    decodeNlwcChunk,
+    encodeClockPacket,
+    encodeNlwcChunk,
+    lookupNlwcCodec,
+    NLPP_KIND_PING,
+    NLPP_KIND_PONG,
+    NLPP_PACKET_BYTES,
+    NLWC_CODEC_ID,
+    NLWC_FLAG,
+    NLWC_HEADER_BYTES,
+    NLWC_MAX_CHUNK_PAYLOAD,
+    NLWC_MAX_MESSAGE_BYTES,
+    roundOrNull
+} from '../nlwc';
+
+describe('NLWC codec lookup and rounding helpers', () => {
+    test('looks up all supported wire codec ids and returns null for unknown ids', () => {
+        expect(lookupNlwcCodec(NLWC_CODEC_ID.H264_ANNEXB)).toEqual({
+            codec: 'avc1.64002a',
+            family: 'avc',
+            format: 'annexb',
+            id: 1,
+            name: 'h264_annexb'
+        });
+        expect(lookupNlwcCodec(NLWC_CODEC_ID.H264_AVCC)?.name).toBe(
+            'h264_avcc'
+        );
+        expect(lookupNlwcCodec(NLWC_CODEC_ID.VP9)?.name).toBe('vp9');
+        expect(lookupNlwcCodec(NLWC_CODEC_ID.HEVC_ANNEXB)?.name).toBe(
+            'hevc_annexb'
+        );
+        expect(lookupNlwcCodec(NLWC_CODEC_ID.HEVC_AVCC)?.name).toBe(
+            'hevc_avcc'
+        );
+        expect(lookupNlwcCodec(99)).toBeNull();
+        expect(Object.isFrozen(lookupNlwcCodec(1))).toBe(true);
+        expect(NLWC_MAX_CHUNK_PAYLOAD).toBe(
+            NLWC_MAX_MESSAGE_BYTES - NLWC_HEADER_BYTES
+        );
+    });
+
+    test('roundOrNull rounds finite values and rejects null or non-finite numbers', () => {
+        expect(roundOrNull(12.3456)).toBe(12.346);
+        expect(roundOrNull(12.3456, 2)).toBe(12.35);
+        expect(roundOrNull(null)).toBeNull();
+        expect(roundOrNull(Number.NaN)).toBeNull();
+        expect(roundOrNull(Number.POSITIVE_INFINITY)).toBeNull();
+    });
+});
+
+describe('encodeNlwcChunk, decodeNlwcChunk and chunkNlwcFrame', () => {
+    test('round-trips 24-byte NLWC header and payload from Uint8Array and ArrayBuffer', () => {
+        const payload = new Uint8Array([1, 2, 3, 4, 5]);
+        const encoded = encodeNlwcChunk(
+            {
+                chunkCount: 2,
+                chunkIdx: 1,
+                codec: NLWC_CODEC_ID.H264_ANNEXB,
+                flags: NLWC_FLAG.KEY,
+                frameId: 42,
+                hostDrawMs: 1234.5
+            },
+            payload
+        );
+
+        expect(encoded.byteLength).toBe(NLWC_HEADER_BYTES + 5);
+
+        const decodedFromView = decodeNlwcChunk(encoded);
+        const decodedFromBuffer = decodeNlwcChunk(encoded.buffer);
+
+        expect(decodedFromView).not.toBeNull();
+        expect(Object.isFrozen(decodedFromView)).toBe(true);
+        expect(decodedFromView?.codec).toBe(NLWC_CODEC_ID.H264_ANNEXB);
+        expect(decodedFromView?.flags).toBe(NLWC_FLAG.KEY);
+        expect(decodedFromView?.chunkIdx).toBe(1);
+        expect(decodedFromView?.chunkCount).toBe(2);
+        expect(decodedFromView?.frameId).toBe(42);
+        expect(decodedFromView?.payloadLen).toBe(5);
+        expect(decodedFromView?.hostDrawMs).toBe(1234.5);
+        expect([...(decodedFromView?.payload ?? [])]).toEqual([1, 2, 3, 4, 5]);
+        expect(decodedFromBuffer?.frameId).toBe(42);
+    });
+
+    test('rejects truncated, bad-magic, invalid-chunk-index, length-overflow and non-finite packets', () => {
+        expect(
+            decodeNlwcChunk(new Uint8Array(NLWC_HEADER_BYTES - 1))
+        ).toBeNull();
+
+        const valid = encodeNlwcChunk(
+            {
+                chunkCount: 1,
+                chunkIdx: 0,
+                codec: 1,
+                flags: 0,
+                frameId: 1,
+                hostDrawMs: 10
+            },
+            new Uint8Array([9, 8])
+        );
+
+        for (let magicIdx = 0; magicIdx < 4; magicIdx += 1) {
+            const badMagic = new Uint8Array(valid);
+
+            badMagic[magicIdx] = 0x00;
+            expect(decodeNlwcChunk(badMagic)).toBeNull();
+        }
+
+        const zeroCount = new Uint8Array(valid);
+
+        zeroCount[7] = 0;
+        expect(decodeNlwcChunk(zeroCount)).toBeNull();
+
+        const idxOverflow = new Uint8Array(valid);
+
+        idxOverflow[6] = 1;
+        idxOverflow[7] = 1;
+        expect(decodeNlwcChunk(idxOverflow)).toBeNull();
+
+        const lenOverflow = new Uint8Array(valid);
+
+        new DataView(lenOverflow.buffer).setUint32(12, 999, true);
+        expect(decodeNlwcChunk(lenOverflow)).toBeNull();
+
+        const nanDraw = encodeNlwcChunk(
+            {
+                chunkCount: 1,
+                chunkIdx: 0,
+                codec: 1,
+                flags: 0,
+                frameId: 1,
+                hostDrawMs: Number.NaN
+            },
+            new Uint8Array([1])
+        );
+
+        expect(decodeNlwcChunk(nanDraw)).toBeNull();
+    });
+
+    test('chunks frames into bounded messages and rejects invalid maxPayload or >255 chunks', () => {
+        const emptyChunks = chunkNlwcFrame({
+            codec: NLWC_CODEC_ID.VP9,
+            flags: NLWC_FLAG.DESC,
+            frameId: 0,
+            hostDrawMs: 1,
+            payload: new Uint8Array(0)
+        });
+
+        expect(emptyChunks).toHaveLength(1);
+        expect(Object.isFrozen(emptyChunks)).toBe(true);
+
+        const bigPayload = new Uint8Array(100);
+
+        for (let index = 0; index < bigPayload.length; index += 1) {
+            bigPayload[index] = index;
+        }
+
+        const chunks = chunkNlwcFrame(
+            {
+                codec: NLWC_CODEC_ID.H264_AVCC,
+                flags: NLWC_FLAG.KEY,
+                frameId: 7,
+                hostDrawMs: 55.25,
+                payload: bigPayload
+            },
+            30
+        );
+
+        expect(chunks).toHaveLength(4);
+
+        expect(() =>
+            chunkNlwcFrame(
+                {
+                    codec: 1,
+                    flags: 0,
+                    frameId: 1,
+                    hostDrawMs: 0,
+                    payload: new Uint8Array(10)
+                },
+                0
+            )
+        ).toThrow('maxPayload must be a positive integer');
+
+        expect(() =>
+            chunkNlwcFrame(
+                {
+                    codec: 1,
+                    flags: 0,
+                    frameId: 9,
+                    hostDrawMs: 0,
+                    payload: new Uint8Array(256)
+                },
+                1
+            )
+        ).toThrow('Frame 9 requires 256 chunks (max 255)');
+    });
+});
+
+describe('createFrameReassembler', () => {
+    test('reassembles single-chunk and out-of-order multi-chunk frames and ignores duplicates or mismatched counts', () => {
+        const reassembler = createFrameReassembler(2);
+
+        expect(Object.isFrozen(reassembler)).toBe(true);
+
+        const singleBytes = encodeNlwcChunk(
+            {
+                chunkCount: 1,
+                chunkIdx: 0,
+                codec: NLWC_CODEC_ID.VP9,
+                flags: NLWC_FLAG.KEY,
+                frameId: 1,
+                hostDrawMs: 100
+            },
+            new Uint8Array([10, 20])
+        );
+        const singleDecoded = decodeNlwcChunk(singleBytes);
+
+        expect(singleDecoded).not.toBeNull();
+
+        if (singleDecoded !== null) {
+            const frame = reassembler.push(singleDecoded);
+
+            expect(frame?.frameId).toBe(1);
+            expect([...(frame?.payload ?? [])]).toEqual([10, 20]);
+            expect(Object.isFrozen(frame)).toBe(true);
+        }
+
+        const payload = new Uint8Array([1, 2, 3, 4, 5, 6]);
+        const encodedChunks = chunkNlwcFrame(
+            {
+                codec: NLWC_CODEC_ID.H264_ANNEXB,
+                flags: NLWC_FLAG.KEY,
+                frameId: 2,
+                hostDrawMs: 200,
+                payload
+            },
+            2
+        );
+        const c0 = decodeNlwcChunk(encodedChunks[0] ?? new Uint8Array(0));
+        const c1 = decodeNlwcChunk(encodedChunks[1] ?? new Uint8Array(0));
+        const c2 = decodeNlwcChunk(encodedChunks[2] ?? new Uint8Array(0));
+
+        expect(c0).not.toBeNull();
+        expect(c1).not.toBeNull();
+        expect(c2).not.toBeNull();
+
+        if (c0 !== null && c1 !== null && c2 !== null) {
+            expect(reassembler.push(c2)).toBeNull();
+            expect(reassembler.push(c2)).toBeNull();
+
+            const mismatched = decodeNlwcChunk(
+                encodeNlwcChunk(
+                    {
+                        chunkCount: 4,
+                        chunkIdx: 0,
+                        codec: NLWC_CODEC_ID.H264_ANNEXB,
+                        flags: NLWC_FLAG.KEY,
+                        frameId: 2,
+                        hostDrawMs: 200
+                    },
+                    new Uint8Array([9])
+                )
+            );
+
+            if (mismatched !== null) {
+                expect(reassembler.push(mismatched)).toBeNull();
+            }
+
+            expect(reassembler.push(c0)).toBeNull();
+
+            const merged = reassembler.push(c1);
+
+            expect(merged?.frameId).toBe(2);
+            expect([...(merged?.payload ?? [])]).toEqual([1, 2, 3, 4, 5, 6]);
+        }
+    });
+
+    test('evicts oldest incomplete frames when maxPending is exceeded and resets cleanly', () => {
+        const reassembler = createFrameReassembler(1);
+        const partial = (frameId: number): ReturnType<typeof decodeNlwcChunk> =>
+            decodeNlwcChunk(
+                encodeNlwcChunk(
+                    {
+                        chunkCount: 2,
+                        chunkIdx: 0,
+                        codec: 1,
+                        flags: 0,
+                        frameId,
+                        hostDrawMs: frameId * 16
+                    },
+                    new Uint8Array([frameId])
+                )
+            );
+        const p1 = partial(1);
+        const p2 = partial(2);
+
+        expect(p1).not.toBeNull();
+        expect(p2).not.toBeNull();
+
+        if (p1 !== null && p2 !== null) {
+            expect(reassembler.push(p1)).toBeNull();
+            expect(reassembler.droppedIncomplete()).toBe(0);
+            expect(reassembler.push(p2)).toBeNull();
+            expect(reassembler.droppedIncomplete()).toBe(1);
+        }
+
+        reassembler.reset();
+        expect(reassembler.droppedIncomplete()).toBe(0);
+    });
+});
+
+describe('NLPP clock packets and createClockSync', () => {
+    test('round-trips 32-byte PING and PONG packets and rejects malformed inputs', () => {
+        const ping = encodeClockPacket({
+            clientT0Ms: 120.5,
+            hostNowMs: 0,
+            kind: NLPP_KIND_PING,
+            seq: 7
+        });
+
+        expect(ping.byteLength).toBe(NLPP_PACKET_BYTES);
+        expect(decodeClockPacket(ping)).toEqual({
+            clientT0Ms: 120.5,
+            hostNowMs: 0,
+            kind: NLPP_KIND_PING,
+            seq: 7
+        });
+
+        const pong = encodeClockPacket({
+            clientT0Ms: 120.5,
+            hostNowMs: 5000.25,
+            kind: NLPP_KIND_PONG,
+            seq: 7
+        });
+        const decodedPong = decodeClockPacket(pong.buffer);
+
+        expect(decodedPong).toEqual({
+            clientT0Ms: 120.5,
+            hostNowMs: 5000.25,
+            kind: NLPP_KIND_PONG,
+            seq: 7
+        });
+        expect(Object.isFrozen(decodedPong)).toBe(true);
+
+        expect(
+            decodeClockPacket(new Uint8Array(NLPP_PACKET_BYTES - 1))
+        ).toBeNull();
+
+        for (let magicIdx = 0; magicIdx < 4; magicIdx += 1) {
+            const badMagic = new Uint8Array(pong);
+
+            badMagic[magicIdx] = 0;
+            expect(decodeClockPacket(badMagic)).toBeNull();
+        }
+
+        const badKind = new Uint8Array(pong);
+
+        badKind[4] = 9;
+        expect(decodeClockPacket(badKind)).toBeNull();
+
+        const badT0 = encodeClockPacket({
+            clientT0Ms: Number.NaN,
+            hostNowMs: 10,
+            kind: NLPP_KIND_PONG,
+            seq: 1
+        });
+
+        expect(decodeClockPacket(badT0)).toBeNull();
+
+        const badHost = encodeClockPacket({
+            clientT0Ms: 10,
+            hostNowMs: Number.POSITIVE_INFINITY,
+            kind: NLPP_KIND_PONG,
+            seq: 1
+        });
+
+        expect(decodeClockPacket(badHost)).toBeNull();
+    });
+
+    test('tracks best min-RTT offset, converts host time, evicts old samples and resets', () => {
+        const sync = createClockSync(2);
+
+        expect(Object.isFrozen(sync)).toBe(true);
+        expect(sync.bestSample()).toBeNull();
+        expect(sync.hostToClientMs(100)).toBeNull();
+        expect(sync.summary()).toEqual({
+            offsetMs: null,
+            rttMinMs: null,
+            rttP50Ms: null,
+            rttP95Ms: null,
+            samples: 0
+        });
+
+        expect(sync.recordSample(100, 50, 90)).toBeNull();
+        expect(sync.recordSample(Number.NaN, 50, 110)).toBeNull();
+        expect(sync.recordSample(100, Number.NaN, 110)).toBeNull();
+        expect(sync.recordSample(100, 50, Number.POSITIVE_INFINITY)).toBeNull();
+
+        const first = sync.recordSample(100, 1000, 110);
+
+        expect(first?.rttMs).toBe(10);
+        expect(first?.offsetMs).toBe(-895);
+
+        const second = sync.recordSample(200, 1100, 204);
+
+        expect(second?.rttMs).toBe(4);
+        expect(sync.bestSample()).toEqual(second);
+        expect(sync.hostToClientMs(1100)).toBe(202);
+        expect(sync.hostToClientMs(Number.NaN)).toBeNull();
+        expect(sync.summary()).toEqual({
+            offsetMs: -898,
+            rttMinMs: 4,
+            rttP50Ms: 4,
+            rttP95Ms: 4,
+            samples: 2
+        });
+
+        sync.recordSample(300, 1200, 320);
+        expect(sync.summary().samples).toBe(2);
+        expect(sync.bestSample()?.rttMs).toBe(4);
+
+        sync.reset();
+        expect(sync.bestSample()).toBeNull();
+    });
+});
+
+describe('computePercentiles and createSampleWindow', () => {
+    test('computes percentiles ignoring non-finite values and handles empty input', () => {
+        expect(computePercentiles([])).toEqual({
+            count: 0,
+            max: null,
+            mean: null,
+            min: null,
+            p50: null,
+            p95: null
+        });
+        expect(
+            computePercentiles([Number.NaN, Number.POSITIVE_INFINITY])
+        ).toEqual({
+            count: 0,
+            max: null,
+            mean: null,
+            min: null,
+            p50: null,
+            p95: null
+        });
+
+        const summary = computePercentiles([30, 10, Number.NaN, 20, 40]);
+
+        expect(summary).toEqual({
+            count: 4,
+            max: 40,
+            mean: 25,
+            min: 10,
+            p50: 20,
+            p95: 30
+        });
+        expect(Object.isFrozen(summary)).toBe(true);
+    });
+
+    test('createSampleWindow bounds memory, ignores non-finite values and resets', () => {
+        const win = createSampleWindow(3);
+
+        expect(Object.isFrozen(win)).toBe(true);
+        win.push(Number.NaN);
+        expect(win.percentiles().count).toBe(0);
+
+        win.push(10);
+        win.push(20);
+        win.push(30);
+        win.push(40);
+
+        expect(win.percentiles()).toEqual({
+            count: 3,
+            max: 40,
+            mean: 30,
+            min: 20,
+            p50: 30,
+            p95: 30
+        });
+
+        win.reset();
+        expect(win.percentiles().count).toBe(0);
+    });
+});

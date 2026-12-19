@@ -1,5 +1,9 @@
 import { describe, expect, test } from 'vitest';
-import { NORTHERN_LIGHT_NAMESPACE, parseCommand } from '../protocol';
+import {
+    isWebCodecsRenderMode,
+    NORTHERN_LIGHT_NAMESPACE,
+    parseCommand
+} from '../protocol';
 
 describe('NORTHERN_LIGHT_NAMESPACE', () => {
     test('is a Cast custom namespace', () => {
@@ -9,8 +13,25 @@ describe('NORTHERN_LIGHT_NAMESPACE', () => {
     });
 });
 
+describe('isWebCodecsRenderMode', () => {
+    test('recognizes 2d, webgl2, webgpu and mstg and rejects others', () => {
+        expect(isWebCodecsRenderMode('2d')).toBe(true);
+        expect(isWebCodecsRenderMode('webgl2')).toBe(true);
+        expect(isWebCodecsRenderMode('webgpu')).toBe(true);
+        expect(isWebCodecsRenderMode('mstg')).toBe(true);
+        expect(isWebCodecsRenderMode('video')).toBe(false);
+        expect(isWebCodecsRenderMode(123)).toBe(false);
+    });
+});
+
 describe('parseCommand', () => {
-    test.each(['PING', 'PROBE', 'STOP'] as const)(
+    test.each([
+        'PING',
+        'PROBE',
+        'STOP',
+        'STREAM_STATS',
+        'STREAM_STOP'
+    ] as const)(
         'accepts %s without a requestId and freezes the output',
         (type) => {
             const result = parseCommand({ type });
@@ -134,6 +155,321 @@ describe('parseCommand', () => {
         expect(parseCommand(inheritedRequestId)).toEqual({
             command: { requestId: null, type: 'PING' },
             ok: true
+        });
+    });
+
+    test('parses STREAM_START defaults and explicit options for webrtc-media and webcodecs-dc', () => {
+        const mediaDefault = parseCommand({
+            mode: 'webrtc-media',
+            requestId: 's1',
+            type: 'STREAM_START'
+        });
+
+        expect(mediaDefault).toEqual({
+            command: {
+                audio: false,
+                hintMs: null,
+                mode: 'webrtc-media',
+                present: 'immediate',
+                render: 'video',
+                requestId: 's1',
+                type: 'STREAM_START'
+            },
+            ok: true
+        });
+        expect(Object.isFrozen(mediaDefault)).toBe(true);
+
+        if (mediaDefault.ok) {
+            expect(Object.isFrozen(mediaDefault.command)).toBe(true);
+        }
+
+        expect(
+            parseCommand({
+                audio: true,
+                hintMs: 0,
+                mode: 'webrtc-media',
+                present: 'raf',
+                render: 'video',
+                type: 'STREAM_START'
+            })
+        ).toEqual({
+            command: {
+                audio: true,
+                hintMs: 0,
+                mode: 'webrtc-media',
+                present: 'raf',
+                render: 'video',
+                requestId: null,
+                type: 'STREAM_START'
+            },
+            ok: true
+        });
+
+        expect(
+            parseCommand({
+                audio: null,
+                hintMs: null,
+                mode: 'webcodecs-dc',
+                present: null,
+                render: null,
+                type: 'STREAM_START'
+            })
+        ).toEqual({
+            command: {
+                audio: false,
+                hintMs: null,
+                mode: 'webcodecs-dc',
+                present: 'immediate',
+                render: '2d',
+                requestId: null,
+                type: 'STREAM_START'
+            },
+            ok: true
+        });
+
+        for (const render of ['2d', 'webgl2', 'webgpu', 'mstg'] as const) {
+            expect(
+                parseCommand({
+                    mode: 'webcodecs-dc',
+                    render,
+                    type: 'STREAM_START'
+                })
+            ).toEqual({
+                command: {
+                    audio: false,
+                    hintMs: null,
+                    mode: 'webcodecs-dc',
+                    present: 'immediate',
+                    render,
+                    requestId: null,
+                    type: 'STREAM_START'
+                },
+                ok: true
+            });
+        }
+    });
+
+    test('refuses malformed STREAM_START fields', () => {
+        expect(
+            parseCommand({ mode: 'hls', requestId: 'r1', type: 'STREAM_START' })
+        ).toEqual({
+            error: 'mode must be webrtc-media or webcodecs-dc',
+            ok: false,
+            requestId: 'r1'
+        });
+        expect(
+            parseCommand({
+                mode: 'webrtc-media',
+                render: '2d',
+                type: 'STREAM_START'
+            })
+        ).toEqual({
+            error: 'render must be video for webrtc-media',
+            ok: false,
+            requestId: null
+        });
+        expect(
+            parseCommand({
+                mode: 'webcodecs-dc',
+                render: 'video',
+                type: 'STREAM_START'
+            })
+        ).toEqual({
+            error: 'render must be 2d, webgl2, webgpu or mstg for webcodecs-dc',
+            ok: false,
+            requestId: null
+        });
+        expect(
+            parseCommand({
+                mode: 'webcodecs-dc',
+                present: 'vsync',
+                type: 'STREAM_START'
+            })
+        ).toEqual({
+            error: 'present must be immediate or raf',
+            ok: false,
+            requestId: null
+        });
+        expect(
+            parseCommand({
+                audio: 'yes',
+                mode: 'webrtc-media',
+                type: 'STREAM_START'
+            })
+        ).toEqual({
+            error: 'audio must be a boolean',
+            ok: false,
+            requestId: null
+        });
+        expect(
+            parseCommand({
+                hintMs: -1,
+                mode: 'webrtc-media',
+                type: 'STREAM_START'
+            })
+        ).toEqual({
+            error: 'hintMs must be a finite number between 0 and 4000',
+            ok: false,
+            requestId: null
+        });
+        expect(
+            parseCommand({
+                hintMs: 4001,
+                mode: 'webrtc-media',
+                type: 'STREAM_START'
+            })
+        ).toEqual({
+            error: 'hintMs must be a finite number between 0 and 4000',
+            ok: false,
+            requestId: null
+        });
+    });
+
+    test('parses and validates STREAM_ANSWER', () => {
+        const valid = parseCommand({
+            requestId: 'a1',
+            sdp: 'v=0\r\n',
+            sessionId: 's-1',
+            type: 'STREAM_ANSWER'
+        });
+
+        expect(valid).toEqual({
+            command: {
+                requestId: 'a1',
+                sdp: 'v=0\r\n',
+                sessionId: 's-1',
+                type: 'STREAM_ANSWER'
+            },
+            ok: true
+        });
+        expect(
+            parseCommand({
+                sdp: 'v=0',
+                sessionId: 'bad id',
+                type: 'STREAM_ANSWER'
+            })
+        ).toEqual({
+            error: 'sessionId must be 1-64 letters, digits or _.:-',
+            ok: false,
+            requestId: null
+        });
+        expect(
+            parseCommand({
+                sdp: '',
+                sessionId: 's-1',
+                type: 'STREAM_ANSWER'
+            })
+        ).toEqual({
+            error: 'sdp must be a non-empty string',
+            ok: false,
+            requestId: null
+        });
+    });
+
+    test('parses and validates STREAM_ICE including end-of-candidates', () => {
+        expect(
+            parseCommand({
+                candidate:
+                    'candidate:1 1 UDP 2122252543 192.0.2.1 50000 typ host',
+                requestId: 'i1',
+                sdpMid: '0',
+                sdpMLineIndex: 0,
+                sessionId: 's-1',
+                type: 'STREAM_ICE'
+            })
+        ).toEqual({
+            command: {
+                candidate:
+                    'candidate:1 1 UDP 2122252543 192.0.2.1 50000 typ host',
+                requestId: 'i1',
+                sdpMid: '0',
+                sdpMLineIndex: 0,
+                sessionId: 's-1',
+                type: 'STREAM_ICE'
+            },
+            ok: true
+        });
+        expect(
+            parseCommand({
+                candidate: null,
+                sessionId: 's-1',
+                type: 'STREAM_ICE'
+            })
+        ).toEqual({
+            command: {
+                candidate: null,
+                requestId: null,
+                sdpMid: null,
+                sdpMLineIndex: null,
+                sessionId: 's-1',
+                type: 'STREAM_ICE'
+            },
+            ok: true
+        });
+        expect(
+            parseCommand({
+                candidate: '',
+                sdpMid: null,
+                sdpMLineIndex: null,
+                sessionId: 's-1',
+                type: 'STREAM_ICE'
+            })
+        ).toEqual({
+            command: {
+                candidate: null,
+                requestId: null,
+                sdpMid: null,
+                sdpMLineIndex: null,
+                sessionId: 's-1',
+                type: 'STREAM_ICE'
+            },
+            ok: true
+        });
+        expect(
+            parseCommand({
+                candidate: null,
+                sessionId: '',
+                type: 'STREAM_ICE'
+            })
+        ).toEqual({
+            error: 'sessionId must be 1-64 letters, digits or _.:-',
+            ok: false,
+            requestId: null
+        });
+        expect(
+            parseCommand({
+                candidate: 42,
+                sessionId: 's-1',
+                type: 'STREAM_ICE'
+            })
+        ).toEqual({
+            error: 'candidate must be a string or null',
+            ok: false,
+            requestId: null
+        });
+        expect(
+            parseCommand({
+                candidate: null,
+                sdpMid: 7,
+                sessionId: 's-1',
+                type: 'STREAM_ICE'
+            })
+        ).toEqual({
+            error: 'sdpMid must be a string or null',
+            ok: false,
+            requestId: null
+        });
+        expect(
+            parseCommand({
+                candidate: null,
+                sdpMLineIndex: -1,
+                sessionId: 's-1',
+                type: 'STREAM_ICE'
+            })
+        ).toEqual({
+            error: 'sdpMLineIndex must be an integer between 0 and 65535',
+            ok: false,
+            requestId: null
         });
     });
 });

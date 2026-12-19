@@ -1,6 +1,7 @@
 export interface ScreenRenderer {
     readonly addRow: (label: string, text: string) => void;
     readonly clearRows: () => void;
+    readonly setHidden: (hidden: boolean) => void;
     readonly setStatus: (text: string) => void;
     readonly setVersion: (text: string) => void;
 }
@@ -28,6 +29,7 @@ function requireElement(doc: Document, id: string): HTMLElement {
  * @returns Frozen ScreenRenderer.
  */
 export function createScreenRenderer(doc: Document): ScreenRenderer {
+    const screen = doc.getElementById('screen');
     const status = requireElement(doc, 'status');
     const rows = requireElement(doc, 'rows');
     const version = requireElement(doc, 'version');
@@ -48,6 +50,11 @@ export function createScreenRenderer(doc: Document): ScreenRenderer {
         },
         clearRows: (): void => {
             rows.replaceChildren();
+        },
+        setHidden: (hidden: boolean): void => {
+            if (screen !== null) {
+                screen.hidden = hidden;
+            }
         },
         setStatus: (text: string): void => {
             status.textContent = text;

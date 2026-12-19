@@ -3,14 +3,67 @@ import type { CapabilityReport } from './report';
 export const NORTHERN_LIGHT_NAMESPACE =
     'urn:x-cast:com.tinkernorth.northernlight';
 
-const REQUEST_ID_PATTERN = /^[A-Za-z0-9_.:-]{1,64}$/u;
+const ID_PATTERN = /^[A-Za-z0-9_.:-]{1,64}$/u;
+const MAX_CANDIDATE_CHARS = 2048;
+const MAX_HINT_MS = 4000;
+const MAX_SDP_CHARS = 65_536;
+const MAX_SDP_MID_CHARS = 256;
+const MAX_SDP_MLINE_INDEX = 65_535;
 
-export type CommandType = 'PING' | 'PROBE' | 'STOP';
+export type CommandType =
+    | 'PING'
+    | 'PROBE'
+    | 'STOP'
+    | 'STREAM_ANSWER'
+    | 'STREAM_ICE'
+    | 'STREAM_START'
+    | 'STREAM_STATS'
+    | 'STREAM_STOP';
 
-export interface IncomingCommand {
+export type StreamMode = 'webcodecs-dc' | 'webrtc-media';
+
+export type WebCodecsRenderMode = '2d' | 'mstg' | 'webgl2' | 'webgpu';
+
+export type StreamRenderMode = 'video' | WebCodecsRenderMode;
+
+export type StreamPresentMode = 'immediate' | 'raf';
+
+export type StreamState =
+    'closed' | 'connected' | 'connecting' | 'failed' | 'idle' | 'starting';
+
+export interface SimpleCommand {
     readonly requestId: string | null;
-    readonly type: CommandType;
+    readonly type: 'PING' | 'PROBE' | 'STOP' | 'STREAM_STATS' | 'STREAM_STOP';
 }
+
+export interface StreamStartCommand {
+    readonly audio: boolean;
+    readonly hintMs: number | null;
+    readonly mode: StreamMode;
+    readonly present: StreamPresentMode;
+    readonly render: StreamRenderMode;
+    readonly requestId: string | null;
+    readonly type: 'STREAM_START';
+}
+
+export interface StreamAnswerCommand {
+    readonly requestId: string | null;
+    readonly sdp: string;
+    readonly sessionId: string;
+    readonly type: 'STREAM_ANSWER';
+}
+
+export interface StreamIceCommand {
+    readonly candidate: string | null;
+    readonly requestId: string | null;
+    readonly sdpMid: string | null;
+    readonly sdpMLineIndex: number | null;
+    readonly sessionId: string;
+    readonly type: 'STREAM_ICE';
+}
+
+export type IncomingCommand =
+    SimpleCommand | StreamAnswerCommand | StreamIceCommand | StreamStartCommand;
 
 export type ParsedCommand =
     | { readonly command: IncomingCommand; readonly ok: true }
@@ -20,7 +73,72 @@ export type ParsedCommand =
           readonly requestId: string | null;
       };
 
-export type ReceiverPhase = 'probing' | 'ready' | 'starting';
+export type ReceiverPhase = 'probing' | 'ready' | 'starting' | 'streaming';
+
+export interface WebGpuAdapterInfo {
+    readonly architecture: string;
+    readonly available: boolean;
+    readonly description: string;
+    readonly device: string;
+    readonly isFallbackAdapter: boolean;
+    readonly reason: string | null;
+    readonly vendor: string;
+}
+
+export interface WebRtcMediaMetrics {
+    readonly audioJbDelayMs: number | null;
+    readonly codec: string | null;
+    readonly decodeMs: number | null;
+    readonly e2eP50Ms: number | null;
+    readonly fps: number | null;
+    readonly frameHeight: number | null;
+    readonly framesDecoded: number | null;
+    readonly framesDropped: number | null;
+    readonly framesReceived: number | null;
+    readonly frameWidth: number | null;
+    readonly jbDelayMs: number | null;
+    readonly playbackDropped: number | null;
+    readonly playbackTotal: number | null;
+    readonly processingDelayMs: number | null;
+    readonly rafFps: number | null;
+    readonly rttMs: number | null;
+    readonly rvfcFps: number | null;
+    readonly rxInternalMs: number | null;
+}
+
+export interface WebCodecsDcMetrics {
+    readonly arrivalE2eP50Ms: number | null;
+    readonly codec: string | null;
+    readonly decodeP50Ms: number | null;
+    readonly decodeP95Ms: number | null;
+    readonly drawP50Ms: number | null;
+    readonly drawP95Ms: number | null;
+    readonly fps: number | null;
+    readonly framesDecoded: number;
+    readonly framesDropped: number;
+    readonly present: StreamPresentMode;
+    readonly presentE2eP50Ms: number | null;
+    readonly presentE2eP95Ms: number | null;
+    readonly qMax: number;
+    readonly rafFps: number | null;
+    readonly render: WebCodecsRenderMode;
+    readonly rttMs: number | null;
+    readonly webgpuAdapter: WebGpuAdapterInfo | null;
+}
+
+export type StreamIceOutgoing =
+    | {
+          readonly candidate: string;
+          readonly sdpMid: string | null;
+          readonly sdpMLineIndex: number | null;
+          readonly sessionId: string;
+          readonly type: 'STREAM_ICE';
+      }
+    | {
+          readonly candidate: null;
+          readonly sessionId: string;
+          readonly type: 'STREAM_ICE';
+      };
 
 export type OutgoingMessage =
     | {
@@ -38,6 +156,26 @@ export type OutgoingMessage =
           readonly report: CapabilityReport;
           readonly requestId: string | null;
           readonly type: 'CAPABILITIES';
+      }
+    | {
+          readonly requestId: string | null;
+          readonly sdp: string;
+          readonly sessionId: string;
+          readonly type: 'STREAM_OFFER';
+      }
+    | StreamIceOutgoing
+    | {
+          readonly requestId: string | null;
+          readonly sessionId: string;
+          readonly type: 'STREAM_ACK';
+      }
+    | {
+          readonly metrics: WebCodecsDcMetrics | WebRtcMediaMetrics | null;
+          readonly mode: StreamMode | null;
+          readonly requestId: string | null;
+          readonly sessionId: string | null;
+          readonly state: StreamState;
+          readonly type: 'STREAM_METRICS';
       };
 
 /**
@@ -65,6 +203,16 @@ function readOwn(
 }
 
 /**
+ * Build a frozen refusal result for parseCommand.
+ * @param error - Human-readable validation reason.
+ * @param requestId - Parsed requestId when available.
+ * @returns Frozen failed ParsedCommand.
+ */
+function refuse(error: string, requestId: string | null): ParsedCommand {
+    return Object.freeze({ error, ok: false, requestId });
+}
+
+/**
  * Read the optional request id a sender attached to a command. Both undefined
  * and null are accepted as absent so senders that serialize nullable fields
  * match the receiver's outgoing messages.
@@ -76,18 +224,262 @@ function readRequestId(value: unknown): string | null | undefined {
         return null;
     }
 
-    return typeof value === 'string' && REQUEST_ID_PATTERN.test(value)
+    return typeof value === 'string' && ID_PATTERN.test(value)
         ? value
         : undefined;
 }
 
 /**
- * Tell whether a type field names a command this receiver understands.
- * @param value - The command's type field.
- * @returns True for PING, PROBE and STOP.
+ * Validate a required session id string.
+ * @param value - Candidate sessionId field.
+ * @returns Valid sessionId, or null when malformed.
  */
-function isCommandType(value: unknown): value is CommandType {
-    return value === 'PING' || value === 'PROBE' || value === 'STOP';
+function readSessionId(value: unknown): string | null {
+    return typeof value === 'string' && ID_PATTERN.test(value) ? value : null;
+}
+
+/**
+ * Tell whether a value is a supported stream mode.
+ * @param value - Candidate mode field.
+ * @returns True for webrtc-media or webcodecs-dc.
+ */
+function isStreamMode(value: unknown): value is StreamMode {
+    return value === 'webrtc-media' || value === 'webcodecs-dc';
+}
+
+/**
+ * Tell whether a value is a supported WebCodecs render mode.
+ * @param value - Candidate render field.
+ * @returns True for 2d, webgl2, webgpu or mstg.
+ */
+export function isWebCodecsRenderMode(
+    value: unknown
+): value is WebCodecsRenderMode {
+    return (
+        value === '2d' ||
+        value === 'webgl2' ||
+        value === 'webgpu' ||
+        value === 'mstg'
+    );
+}
+
+/**
+ * Tell whether a value is a supported stream presentation mode.
+ * @param value - Candidate present field.
+ * @returns True for immediate or raf.
+ */
+function isStreamPresentMode(value: unknown): value is StreamPresentMode {
+    return value === 'immediate' || value === 'raf';
+}
+
+/**
+ * Parse and validate a STREAM_START command payload.
+ * @param data - Plain command record.
+ * @param requestId - Validated requestId.
+ * @returns Frozen ParsedCommand.
+ */
+function parseStreamStart(
+    data: Readonly<Record<string, unknown>>,
+    requestId: string | null
+): ParsedCommand {
+    const mode = readOwn(data, 'mode');
+
+    if (!isStreamMode(mode)) {
+        return refuse('mode must be webrtc-media or webcodecs-dc', requestId);
+    }
+
+    const renderRaw = readOwn(data, 'render');
+    let render: StreamRenderMode;
+
+    if (renderRaw === undefined || renderRaw === null) {
+        render = mode === 'webrtc-media' ? 'video' : '2d';
+    } else if (mode === 'webrtc-media') {
+        if (renderRaw !== 'video') {
+            return refuse('render must be video for webrtc-media', requestId);
+        }
+
+        render = 'video';
+    } else if (isWebCodecsRenderMode(renderRaw)) {
+        render = renderRaw;
+    } else {
+        return refuse(
+            'render must be 2d, webgl2, webgpu or mstg for webcodecs-dc',
+            requestId
+        );
+    }
+
+    const presentRaw = readOwn(data, 'present');
+    let present: StreamPresentMode;
+
+    if (presentRaw === undefined || presentRaw === null) {
+        present = 'immediate';
+    } else if (isStreamPresentMode(presentRaw)) {
+        present = presentRaw;
+    } else {
+        return refuse('present must be immediate or raf', requestId);
+    }
+
+    const audioRaw = readOwn(data, 'audio');
+    let audio: boolean;
+
+    if (audioRaw === undefined || audioRaw === null) {
+        audio = false;
+    } else if (typeof audioRaw === 'boolean') {
+        audio = audioRaw;
+    } else {
+        return refuse('audio must be a boolean', requestId);
+    }
+
+    const hintRaw = readOwn(data, 'hintMs');
+    let hintMs: number | null;
+
+    if (hintRaw === undefined || hintRaw === null) {
+        hintMs = null;
+    } else if (
+        typeof hintRaw === 'number' &&
+        Number.isFinite(hintRaw) &&
+        hintRaw >= 0 &&
+        hintRaw <= MAX_HINT_MS
+    ) {
+        hintMs = hintRaw;
+    } else {
+        return refuse(
+            'hintMs must be a finite number between 0 and 4000',
+            requestId
+        );
+    }
+
+    return Object.freeze({
+        command: Object.freeze({
+            audio,
+            hintMs,
+            mode,
+            present,
+            render,
+            requestId,
+            type: 'STREAM_START'
+        }),
+        ok: true
+    });
+}
+
+/**
+ * Parse and validate a STREAM_ANSWER command payload.
+ * @param data - Plain command record.
+ * @param requestId - Validated requestId.
+ * @returns Frozen ParsedCommand.
+ */
+function parseStreamAnswer(
+    data: Readonly<Record<string, unknown>>,
+    requestId: string | null
+): ParsedCommand {
+    const sessionId = readSessionId(readOwn(data, 'sessionId'));
+
+    if (sessionId === null) {
+        return refuse(
+            'sessionId must be 1-64 letters, digits or _.:-',
+            requestId
+        );
+    }
+
+    const sdp = readOwn(data, 'sdp');
+
+    if (
+        typeof sdp !== 'string' ||
+        sdp.length === 0 ||
+        sdp.length > MAX_SDP_CHARS
+    ) {
+        return refuse('sdp must be a non-empty string', requestId);
+    }
+
+    return Object.freeze({
+        command: Object.freeze({
+            requestId,
+            sdp,
+            sessionId,
+            type: 'STREAM_ANSWER'
+        }),
+        ok: true
+    });
+}
+
+/**
+ * Parse and validate a STREAM_ICE command payload.
+ * @param data - Plain command record.
+ * @param requestId - Validated requestId.
+ * @returns Frozen ParsedCommand.
+ */
+function parseStreamIce(
+    data: Readonly<Record<string, unknown>>,
+    requestId: string | null
+): ParsedCommand {
+    const sessionId = readSessionId(readOwn(data, 'sessionId'));
+
+    if (sessionId === null) {
+        return refuse(
+            'sessionId must be 1-64 letters, digits or _.:-',
+            requestId
+        );
+    }
+
+    const candidateRaw = readOwn(data, 'candidate');
+    let candidate: string | null;
+
+    if (candidateRaw === null || candidateRaw === '') {
+        candidate = null;
+    } else if (
+        typeof candidateRaw === 'string' &&
+        candidateRaw.length <= MAX_CANDIDATE_CHARS
+    ) {
+        candidate = candidateRaw;
+    } else {
+        return refuse('candidate must be a string or null', requestId);
+    }
+
+    const sdpMidRaw = readOwn(data, 'sdpMid');
+    let sdpMid: string | null;
+
+    if (sdpMidRaw === undefined || sdpMidRaw === null) {
+        sdpMid = null;
+    } else if (
+        typeof sdpMidRaw === 'string' &&
+        sdpMidRaw.length <= MAX_SDP_MID_CHARS
+    ) {
+        sdpMid = sdpMidRaw;
+    } else {
+        return refuse('sdpMid must be a string or null', requestId);
+    }
+
+    const sdpMLineIndexRaw = readOwn(data, 'sdpMLineIndex');
+    let sdpMLineIndex: number | null;
+
+    if (sdpMLineIndexRaw === undefined || sdpMLineIndexRaw === null) {
+        sdpMLineIndex = null;
+    } else if (
+        typeof sdpMLineIndexRaw === 'number' &&
+        Number.isInteger(sdpMLineIndexRaw) &&
+        sdpMLineIndexRaw >= 0 &&
+        sdpMLineIndexRaw <= MAX_SDP_MLINE_INDEX
+    ) {
+        sdpMLineIndex = sdpMLineIndexRaw;
+    } else {
+        return refuse(
+            'sdpMLineIndex must be an integer between 0 and 65535',
+            requestId
+        );
+    }
+
+    return Object.freeze({
+        command: Object.freeze({
+            candidate,
+            requestId,
+            sdpMid,
+            sdpMLineIndex,
+            sessionId,
+            type: 'STREAM_ICE'
+        }),
+        ok: true
+    });
 }
 
 /**
@@ -97,35 +489,41 @@ function isCommandType(value: unknown): value is CommandType {
  */
 export function parseCommand(data: unknown): ParsedCommand {
     if (!isRecord(data)) {
-        return Object.freeze({
-            error: 'message must be a JSON object',
-            ok: false,
-            requestId: null
-        });
+        return refuse('message must be a JSON object', null);
     }
 
     const requestId = readRequestId(readOwn(data, 'requestId'));
 
     if (requestId === undefined) {
-        return Object.freeze({
-            error: 'requestId must be 1-64 letters, digits or _.:-',
-            ok: false,
-            requestId: null
-        });
+        return refuse('requestId must be 1-64 letters, digits or _.:-', null);
     }
 
     const type = readOwn(data, 'type');
 
-    if (!isCommandType(type)) {
+    if (
+        type === 'PING' ||
+        type === 'PROBE' ||
+        type === 'STOP' ||
+        type === 'STREAM_STATS' ||
+        type === 'STREAM_STOP'
+    ) {
         return Object.freeze({
-            error: 'unknown message type',
-            ok: false,
-            requestId
+            command: Object.freeze({ requestId, type }),
+            ok: true
         });
     }
 
-    return Object.freeze({
-        command: Object.freeze({ requestId, type }),
-        ok: true
-    });
+    if (type === 'STREAM_START') {
+        return parseStreamStart(data, requestId);
+    }
+
+    if (type === 'STREAM_ANSWER') {
+        return parseStreamAnswer(data, requestId);
+    }
+
+    if (type === 'STREAM_ICE') {
+        return parseStreamIce(data, requestId);
+    }
+
+    return refuse('unknown message type', requestId);
 }

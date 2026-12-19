@@ -26,20 +26,31 @@ export function readDisconnectKind(
 }
 
 /**
+ * Read the departing sender id from a CAF SENDER_DISCONNECTED event.
+ * @param event - The SENDER_DISCONNECTED event.
+ * @returns Non-empty sender id, or null when absent.
+ */
+function readDepartedSenderId(event: object): string | null {
+    const departedId: unknown = Reflect.get(event, 'senderId');
+
+    return typeof departedId === 'string' && departedId.length > 0
+        ? departedId
+        : null;
+}
+
+/**
  * Count senders still connected after a disconnect event, excluding the
  * departed sender's id in case CAF fires SENDER_DISCONNECTED before removing
  * that sender from getSenders().
  * @param senders - Connected senders reported by CAF.
- * @param event - The SENDER_DISCONNECTED event.
+ * @param departedId - Departing sender id, or null when absent.
  * @returns Remaining connected sender count.
  */
 function countRemainingSenders(
     senders: readonly CafSenderLike[],
-    event: object
+    departedId: string | null
 ): number {
-    const departedId: unknown = Reflect.get(event, 'senderId');
-
-    if (typeof departedId !== 'string' || departedId.length === 0) {
+    if (departedId === null) {
         return senders.length;
     }
 
@@ -129,6 +140,8 @@ export function createCafRuntime(caf: CafGlobal): CastRuntimePort {
                 callbacks.onSenderConnected();
             };
             const onSenderDisconnected = (event: object): void => {
+                const departedId = readDepartedSenderId(event);
+
                 callbacks.onSenderDisconnected(
                     Object.freeze({
                         reason: readDisconnectKind(
@@ -137,8 +150,9 @@ export function createCafRuntime(caf: CafGlobal): CastRuntimePort {
                         ),
                         remainingSenders: countRemainingSenders(
                             context.getSenders(),
-                            event
-                        )
+                            departedId
+                        ),
+                        senderId: departedId
                     })
                 );
             };

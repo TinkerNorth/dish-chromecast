@@ -9,6 +9,13 @@ import {
     NORTHERN_LIGHT_NAMESPACE,
     type OutgoingMessage
 } from '../domain/protocol';
+import type {
+    StreamEnginePort,
+    StreamIceInput,
+    StreamMetricsSnapshot,
+    StreamOfferResult,
+    StreamStartRequest
+} from '../stream/types';
 import type { ScreenRenderer } from '../ui/screen';
 
 export type FakeCastCall =
@@ -45,10 +52,35 @@ export interface FakeCastRuntime {
 
 export interface FakeRenderer {
     readonly clearCalls: () => number;
+    readonly hiddenStates: boolean[];
     readonly renderer: ScreenRenderer;
     readonly rows: [string, string][];
     readonly statuses: string[];
     readonly versions: string[];
+}
+
+export interface FakeStreamEngineOptions {
+    readonly onAddIce?:
+        | ((sessionId: string, candidate: StreamIceInput) => Promise<void>)
+        | undefined;
+    readonly onApplyAnswer?:
+        ((sessionId: string, sdp: string) => Promise<void>) | undefined;
+    readonly onGetMetrics?: (() => Promise<StreamMetricsSnapshot>) | undefined;
+    readonly onStart?:
+        | ((request: StreamStartRequest) => Promise<StreamOfferResult>)
+        | undefined;
+    readonly onStop?: (() => void) | undefined;
+}
+
+export interface FakeStreamEngine {
+    readonly answers: { readonly sdp: string; readonly sessionId: string }[];
+    readonly ice: {
+        readonly candidate: StreamIceInput;
+        readonly sessionId: string;
+    }[];
+    readonly port: StreamEnginePort;
+    readonly starts: StreamStartRequest[];
+    readonly stopCalls: () => number;
 }
 
 export interface FakeTimers {
@@ -199,6 +231,7 @@ export function createFakeCastRuntime(
  * @returns The fake and its renderer.
  */
 export function createFakeRenderer(): FakeRenderer {
+    const hiddenStates: boolean[] = [];
     const rows: [string, string][] = [];
     const statuses: string[] = [];
     const versions: string[] = [];
@@ -206,6 +239,7 @@ export function createFakeRenderer(): FakeRenderer {
 
     return {
         clearCalls: (): number => clears,
+        hiddenStates,
         renderer: {
             addRow: (label, text): void => {
                 rows.push([label, text]);
@@ -213,6 +247,9 @@ export function createFakeRenderer(): FakeRenderer {
             clearRows: (): void => {
                 clears += 1;
                 rows.length = 0;
+            },
+            setHidden: (hidden): void => {
+                hiddenStates.push(hidden);
             },
             setStatus: (text): void => {
                 statuses.push(text);
@@ -224,6 +261,74 @@ export function createFakeRenderer(): FakeRenderer {
         rows,
         statuses,
         versions
+    };
+}
+
+/**
+ * Create an in-memory stream engine fake for receiver coordinator tests.
+ * @param options - Optional lifecycle hooks.
+ * @returns The fake and its StreamEnginePort.
+ */
+export function createFakeStreamEngine(
+    options: FakeStreamEngineOptions = {}
+): FakeStreamEngine {
+    const answers: { readonly sdp: string; readonly sessionId: string }[] = [];
+    const ice: {
+        readonly candidate: StreamIceInput;
+        readonly sessionId: string;
+    }[] = [];
+    const starts: StreamStartRequest[] = [];
+    let stops = 0;
+
+    return {
+        answers,
+        ice,
+        port: {
+            addIceCandidate: async (sessionId, candidate): Promise<void> => {
+                ice.push({ candidate, sessionId });
+
+                if (options.onAddIce !== undefined) {
+                    await options.onAddIce(sessionId, candidate);
+                }
+            },
+            applyAnswer: async (sessionId, sdp): Promise<void> => {
+                answers.push({ sdp, sessionId });
+
+                if (options.onApplyAnswer !== undefined) {
+                    await options.onApplyAnswer(sessionId, sdp);
+                }
+            },
+            getMetrics: async (): Promise<StreamMetricsSnapshot> => {
+                if (options.onGetMetrics !== undefined) {
+                    return options.onGetMetrics();
+                }
+
+                return Object.freeze({
+                    metrics: null,
+                    mode: null,
+                    sessionId: null,
+                    state: 'idle'
+                });
+            },
+            start: async (request): Promise<StreamOfferResult> => {
+                starts.push(request);
+
+                if (options.onStart !== undefined) {
+                    return options.onStart(request);
+                }
+
+                return Object.freeze({
+                    sdp: `v=0\r\n;offer-${request.sessionId}`,
+                    sessionId: request.sessionId
+                });
+            },
+            stop: (): void => {
+                stops += 1;
+                options.onStop?.();
+            }
+        },
+        starts,
+        stopCalls: (): number => stops
     };
 }
 

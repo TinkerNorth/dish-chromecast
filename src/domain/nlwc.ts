@@ -1,0 +1,730 @@
+import { expectDefined } from './report';
+
+export const NLWC_MAGIC_0 = 0x4e;
+export const NLWC_MAGIC_1 = 0x4c;
+export const NLWC_MAGIC_2 = 0x57;
+export const NLWC_MAGIC_3 = 0x43;
+export const NLWC_HEADER_BYTES = 24;
+export const NLWC_MAX_MESSAGE_BYTES = 16_384;
+export const NLWC_MAX_CHUNK_PAYLOAD =
+    NLWC_MAX_MESSAGE_BYTES - NLWC_HEADER_BYTES;
+
+export const NLPP_MAGIC_0 = 0x4e;
+export const NLPP_MAGIC_1 = 0x4c;
+export const NLPP_MAGIC_2 = 0x50;
+export const NLPP_MAGIC_3 = 0x50;
+export const NLPP_KIND_PING = 1;
+export const NLPP_KIND_PONG = 2;
+export const NLPP_PACKET_BYTES = 32;
+
+export const NLWC_FLAG = Object.freeze({
+    DESC: 0x02,
+    KEY: 0x01
+} as const);
+
+export const NLWC_CODEC_ID = Object.freeze({
+    H264_ANNEXB: 1,
+    H264_AVCC: 2,
+    HEVC_ANNEXB: 4,
+    HEVC_AVCC: 5,
+    VP9: 3
+} as const);
+
+export type NlwcCodecFamily = 'avc' | 'hevc' | 'vp9';
+
+export type NlwcCodecFormat = 'annexb' | 'avc' | 'hevc' | null;
+
+export interface NlwcCodecSpec {
+    readonly codec: string;
+    readonly family: NlwcCodecFamily;
+    readonly format: NlwcCodecFormat;
+    readonly id: number;
+    readonly name: string;
+}
+
+const CODEC_TABLE: ReadonlyMap<number, NlwcCodecSpec> = new Map<
+    number,
+    NlwcCodecSpec
+>([
+    [
+        NLWC_CODEC_ID.H264_ANNEXB,
+        Object.freeze({
+            codec: 'avc1.64002a',
+            family: 'avc',
+            format: 'annexb',
+            id: NLWC_CODEC_ID.H264_ANNEXB,
+            name: 'h264_annexb'
+        })
+    ],
+    [
+        NLWC_CODEC_ID.H264_AVCC,
+        Object.freeze({
+            codec: 'avc1.64002a',
+            family: 'avc',
+            format: 'avc',
+            id: NLWC_CODEC_ID.H264_AVCC,
+            name: 'h264_avcc'
+        })
+    ],
+    [
+        NLWC_CODEC_ID.VP9,
+        Object.freeze({
+            codec: 'vp09.00.41.08',
+            family: 'vp9',
+            format: null,
+            id: NLWC_CODEC_ID.VP9,
+            name: 'vp9'
+        })
+    ],
+    [
+        NLWC_CODEC_ID.HEVC_ANNEXB,
+        Object.freeze({
+            codec: 'hvc1.1.6.L120.90',
+            family: 'hevc',
+            format: 'annexb',
+            id: NLWC_CODEC_ID.HEVC_ANNEXB,
+            name: 'hevc_annexb'
+        })
+    ],
+    [
+        NLWC_CODEC_ID.HEVC_AVCC,
+        Object.freeze({
+            codec: 'hvc1.1.6.L120.90',
+            family: 'hevc',
+            format: 'hevc',
+            id: NLWC_CODEC_ID.HEVC_AVCC,
+            name: 'hevc_avcc'
+        })
+    ]
+]);
+
+export interface NlwcChunkHeader {
+    readonly chunkCount: number;
+    readonly chunkIdx: number;
+    readonly codec: number;
+    readonly flags: number;
+    readonly frameId: number;
+    readonly hostDrawMs: number;
+}
+
+export interface NlwcChunkMessage extends NlwcChunkHeader {
+    readonly payload: Uint8Array;
+    readonly payloadLen: number;
+}
+
+export interface NlwcFrame {
+    readonly codec: number;
+    readonly flags: number;
+    readonly frameId: number;
+    readonly hostDrawMs: number;
+    readonly payload: Uint8Array;
+}
+
+export interface NlwcFrameReassembler {
+    readonly droppedIncomplete: () => number;
+    readonly push: (message: NlwcChunkMessage) => NlwcFrame | null;
+    readonly reset: () => void;
+}
+
+export type NlppClockKind = typeof NLPP_KIND_PING | typeof NLPP_KIND_PONG;
+
+export interface NlppClockPacket {
+    readonly clientT0Ms: number;
+    readonly hostNowMs: number;
+    readonly kind: NlppClockKind;
+    readonly seq: number;
+}
+
+export interface ClockSample {
+    readonly clientT0Ms: number;
+    readonly clientT1Ms: number;
+    readonly hostNowMs: number;
+    readonly offsetMs: number;
+    readonly rttMs: number;
+}
+
+export interface ClockSyncSummary {
+    readonly offsetMs: number | null;
+    readonly rttMinMs: number | null;
+    readonly rttP50Ms: number | null;
+    readonly rttP95Ms: number | null;
+    readonly samples: number;
+}
+
+export interface ClockSyncTracker {
+    readonly bestSample: () => ClockSample | null;
+    readonly hostToClientMs: (hostMs: number) => number | null;
+    readonly recordSample: (
+        clientT0Ms: number,
+        hostNowMs: number,
+        clientT1Ms: number
+    ) => ClockSample | null;
+    readonly reset: () => void;
+    readonly summary: () => ClockSyncSummary;
+}
+
+export interface PercentileSummary {
+    readonly count: number;
+    readonly max: number | null;
+    readonly mean: number | null;
+    readonly min: number | null;
+    readonly p50: number | null;
+    readonly p95: number | null;
+}
+
+export interface SampleWindow {
+    readonly percentiles: () => PercentileSummary;
+    readonly push: (value: number) => void;
+    readonly reset: () => void;
+}
+
+/**
+ * Look up a frozen NLWC codec specification by wire codec id.
+ * @param codecId - Numeric codec id byte from an NLWC header.
+ * @returns Matching codec spec, or null when unknown.
+ */
+export function lookupNlwcCodec(codecId: number): NlwcCodecSpec | null {
+    return CODEC_TABLE.get(codecId) ?? null;
+}
+
+/**
+ * Round a finite number to fixed decimal places, or return null.
+ * @param value - Candidate number or null.
+ * @param decimals - Decimal precision (default 3).
+ * @returns Rounded number or null.
+ */
+export function roundOrNull(value: number | null, decimals = 3): number | null {
+    if (value === null || !Number.isFinite(value)) {
+        return null;
+    }
+
+    const factor = 10 ** decimals;
+
+    return Math.round(value * factor) / factor;
+}
+
+/**
+ * Convert an ArrayBuffer or Uint8Array into a Uint8Array view without copying.
+ * @param input - Binary buffer or view.
+ * @returns Uint8Array view over the input bytes.
+ */
+function asByteView(input: ArrayBuffer | Uint8Array): Uint8Array {
+    return input instanceof Uint8Array ? input : new Uint8Array(input);
+}
+
+/**
+ * Copy a byte slice into an independent Uint8Array backed by a fresh ArrayBuffer.
+ * @param slice - Source byte slice.
+ * @returns Independent Uint8Array copy.
+ */
+function copyBytes(slice: Uint8Array): Uint8Array {
+    const copy = new Uint8Array(slice.byteLength);
+
+    copy.set(slice);
+
+    return copy;
+}
+
+/**
+ * Encode one 24-byte NLWC header followed by its payload bytes.
+ * @param header - Chunk header metadata.
+ * @param payload - Chunk payload bytes.
+ * @returns Encoded NLWC binary message.
+ */
+export function encodeNlwcChunk(
+    header: NlwcChunkHeader,
+    payload: Uint8Array
+): Uint8Array<ArrayBuffer> {
+    const payloadLen = payload.byteLength;
+    const out = new Uint8Array(NLWC_HEADER_BYTES + payloadLen);
+    const view = new DataView(out.buffer, out.byteOffset, NLWC_HEADER_BYTES);
+
+    view.setUint8(0, NLWC_MAGIC_0);
+    view.setUint8(1, NLWC_MAGIC_1);
+    view.setUint8(2, NLWC_MAGIC_2);
+    view.setUint8(3, NLWC_MAGIC_3);
+    view.setUint8(4, header.codec & 0xff);
+    view.setUint8(5, header.flags & 0xff);
+    view.setUint8(6, header.chunkIdx & 0xff);
+    view.setUint8(7, header.chunkCount & 0xff);
+    view.setUint32(8, header.frameId >>> 0, true);
+    view.setUint32(12, payloadLen >>> 0, true);
+    view.setFloat64(16, header.hostDrawMs, true);
+    out.set(payload, NLWC_HEADER_BYTES);
+
+    return out;
+}
+
+/**
+ * Decode one 24-byte NLWC chunk message from binary data.
+ * @param input - Raw ArrayBuffer or Uint8Array received from transport.
+ * @returns Frozen decoded chunk, or null when malformed or truncated.
+ */
+export function decodeNlwcChunk(
+    input: ArrayBuffer | Uint8Array
+): NlwcChunkMessage | null {
+    const bytes = asByteView(input);
+
+    if (bytes.byteLength < NLWC_HEADER_BYTES) {
+        return null;
+    }
+
+    const view = new DataView(
+        bytes.buffer,
+        bytes.byteOffset,
+        NLWC_HEADER_BYTES
+    );
+
+    if (
+        view.getUint8(0) !== NLWC_MAGIC_0 ||
+        view.getUint8(1) !== NLWC_MAGIC_1 ||
+        view.getUint8(2) !== NLWC_MAGIC_2 ||
+        view.getUint8(3) !== NLWC_MAGIC_3
+    ) {
+        return null;
+    }
+
+    const codec = view.getUint8(4);
+    const flags = view.getUint8(5);
+    const chunkIdx = view.getUint8(6);
+    const chunkCount = view.getUint8(7);
+    const frameId = view.getUint32(8, true);
+    const payloadLen = view.getUint32(12, true);
+    const hostDrawMs = view.getFloat64(16, true);
+
+    if (
+        chunkCount === 0 ||
+        chunkIdx >= chunkCount ||
+        NLWC_HEADER_BYTES + payloadLen > bytes.byteLength ||
+        !Number.isFinite(hostDrawMs)
+    ) {
+        return null;
+    }
+
+    const payload = bytes.subarray(
+        NLWC_HEADER_BYTES,
+        NLWC_HEADER_BYTES + payloadLen
+    );
+
+    return Object.freeze({
+        chunkCount,
+        chunkIdx,
+        codec,
+        flags,
+        frameId,
+        hostDrawMs,
+        payload,
+        payloadLen
+    });
+}
+
+/**
+ * Split a complete NLWC frame into chunk messages bounded to maxPayload bytes each.
+ * @param frame - Complete frame metadata and payload.
+ * @param maxPayload - Maximum payload bytes per chunk (default 16360).
+ * @returns Frozen array of encoded NLWC chunk messages.
+ */
+export function chunkNlwcFrame(
+    frame: NlwcFrame,
+    maxPayload = NLWC_MAX_CHUNK_PAYLOAD
+): readonly Uint8Array[] {
+    if (!Number.isInteger(maxPayload) || maxPayload <= 0) {
+        throw new RangeError('maxPayload must be a positive integer');
+    }
+
+    const totalLen = frame.payload.byteLength;
+    const chunkCount = Math.max(1, Math.ceil(totalLen / maxPayload));
+
+    if (chunkCount > 255) {
+        throw new RangeError(
+            `Frame ${frame.frameId} requires ${chunkCount} chunks (max 255)`
+        );
+    }
+
+    const messages: Uint8Array[] = [];
+
+    for (let idx = 0; idx < chunkCount; idx += 1) {
+        const start = idx * maxPayload;
+        const end = Math.min(start + maxPayload, totalLen);
+        const slice = frame.payload.subarray(start, end);
+
+        messages.push(
+            encodeNlwcChunk(
+                {
+                    chunkCount,
+                    chunkIdx: idx,
+                    codec: frame.codec,
+                    flags: frame.flags,
+                    frameId: frame.frameId,
+                    hostDrawMs: frame.hostDrawMs
+                },
+                slice
+            )
+        );
+    }
+
+    return Object.freeze(messages);
+}
+
+interface PendingFrameEntry {
+    readonly chunkCount: number;
+    readonly chunks: Map<number, Uint8Array>;
+    readonly codec: number;
+    readonly flags: number;
+    readonly frameId: number;
+    readonly hostDrawMs: number;
+    totalBytes: number;
+}
+
+/**
+ * Create a bounded reassembler for single-chunk and multi-chunk NLWC frames.
+ * @param maxPending - Maximum incomplete frames retained simultaneously.
+ * @returns Frozen NlwcFrameReassembler.
+ */
+export function createFrameReassembler(maxPending = 32): NlwcFrameReassembler {
+    const limit = Math.max(1, Math.floor(maxPending));
+    const pending = new Map<string, PendingFrameEntry>();
+    let incompleteDropped = 0;
+
+    const evictOldest = (): void => {
+        while (pending.size > limit) {
+            const oldestKey = expectDefined(
+                pending.keys().next().value,
+                'oldest frame key'
+            );
+
+            pending.delete(oldestKey);
+            incompleteDropped += 1;
+        }
+    };
+
+    return Object.freeze({
+        droppedIncomplete: (): number => incompleteDropped,
+        push: (message: NlwcChunkMessage): NlwcFrame | null => {
+            if (message.chunkCount === 1) {
+                return Object.freeze({
+                    codec: message.codec,
+                    flags: message.flags,
+                    frameId: message.frameId,
+                    hostDrawMs: message.hostDrawMs,
+                    payload: copyBytes(message.payload)
+                });
+            }
+
+            const key = `${message.frameId}:${message.flags}`;
+            let entry = pending.get(key);
+
+            if (entry === undefined) {
+                entry = {
+                    chunkCount: message.chunkCount,
+                    chunks: new Map<number, Uint8Array>(),
+                    codec: message.codec,
+                    flags: message.flags,
+                    frameId: message.frameId,
+                    hostDrawMs: message.hostDrawMs,
+                    totalBytes: 0
+                };
+                pending.set(key, entry);
+                evictOldest();
+            }
+
+            if (entry.chunkCount !== message.chunkCount) {
+                return null;
+            }
+
+            if (!entry.chunks.has(message.chunkIdx)) {
+                const copy = copyBytes(message.payload);
+
+                entry.chunks.set(message.chunkIdx, copy);
+                entry.totalBytes += copy.byteLength;
+            }
+
+            if (entry.chunks.size < entry.chunkCount) {
+                return null;
+            }
+
+            pending.delete(key);
+
+            const merged = new Uint8Array(entry.totalBytes);
+            let offset = 0;
+
+            for (let idx = 0; idx < entry.chunkCount; idx += 1) {
+                const chunk = expectDefined(
+                    entry.chunks.get(idx),
+                    `chunk ${idx}`
+                );
+
+                merged.set(chunk, offset);
+                offset += chunk.byteLength;
+            }
+
+            return Object.freeze({
+                codec: entry.codec,
+                flags: entry.flags,
+                frameId: entry.frameId,
+                hostDrawMs: entry.hostDrawMs,
+                payload: merged
+            });
+        },
+        reset: (): void => {
+            pending.clear();
+            incompleteDropped = 0;
+        }
+    });
+}
+
+/**
+ * Encode one 32-byte NLPP clock PING or PONG packet.
+ * @param packet - Clock packet fields.
+ * @returns 32-byte encoded Uint8Array.
+ */
+export function encodeClockPacket(
+    packet: NlppClockPacket
+): Uint8Array<ArrayBuffer> {
+    const out = new Uint8Array(NLPP_PACKET_BYTES);
+    const view = new DataView(out.buffer, out.byteOffset, NLPP_PACKET_BYTES);
+
+    view.setUint8(0, NLPP_MAGIC_0);
+    view.setUint8(1, NLPP_MAGIC_1);
+    view.setUint8(2, NLPP_MAGIC_2);
+    view.setUint8(3, NLPP_MAGIC_3);
+    view.setUint8(4, packet.kind & 0xff);
+    view.setUint32(8, packet.seq >>> 0, true);
+    view.setFloat64(16, packet.clientT0Ms, true);
+    view.setFloat64(24, packet.hostNowMs, true);
+
+    return out;
+}
+
+/**
+ * Decode one 32-byte NLPP clock PING or PONG packet.
+ * @param input - Raw ArrayBuffer or Uint8Array.
+ * @returns Frozen clock packet, or null when malformed or truncated.
+ */
+export function decodeClockPacket(
+    input: ArrayBuffer | Uint8Array
+): NlppClockPacket | null {
+    const bytes = asByteView(input);
+
+    if (bytes.byteLength < NLPP_PACKET_BYTES) {
+        return null;
+    }
+
+    const view = new DataView(
+        bytes.buffer,
+        bytes.byteOffset,
+        NLPP_PACKET_BYTES
+    );
+
+    if (
+        view.getUint8(0) !== NLPP_MAGIC_0 ||
+        view.getUint8(1) !== NLPP_MAGIC_1 ||
+        view.getUint8(2) !== NLPP_MAGIC_2 ||
+        view.getUint8(3) !== NLPP_MAGIC_3
+    ) {
+        return null;
+    }
+
+    const kindByte = view.getUint8(4);
+
+    if (kindByte !== NLPP_KIND_PING && kindByte !== NLPP_KIND_PONG) {
+        return null;
+    }
+
+    const seq = view.getUint32(8, true);
+    const clientT0Ms = view.getFloat64(16, true);
+    const hostNowMs = view.getFloat64(24, true);
+
+    if (!Number.isFinite(clientT0Ms) || !Number.isFinite(hostNowMs)) {
+        return null;
+    }
+
+    return Object.freeze({
+        clientT0Ms,
+        hostNowMs,
+        kind: kindByte,
+        seq
+    });
+}
+
+/**
+ * Compute count, min, p50, p95, max and mean over finite numeric samples.
+ * @param values - Raw numeric sample sequence.
+ * @returns Frozen PercentileSummary rounded to 3 decimal places.
+ */
+export function computePercentiles(
+    values: readonly number[]
+): PercentileSummary {
+    const clean: number[] = [];
+    let sum = 0;
+
+    for (const value of values) {
+        if (Number.isFinite(value)) {
+            clean.push(value);
+            sum += value;
+        }
+    }
+
+    if (clean.length === 0) {
+        return Object.freeze({
+            count: 0,
+            max: null,
+            mean: null,
+            min: null,
+            p50: null,
+            p95: null
+        });
+    }
+
+    clean.sort((left, right) => left - right);
+
+    const pick = (quantile: number): number => {
+        const index = Math.floor(quantile * (clean.length - 1));
+
+        return Number(expectDefined(clean[index], 'percentile').toFixed(3));
+    };
+
+    return Object.freeze({
+        count: clean.length,
+        max: Number(expectDefined(clean[clean.length - 1], 'max').toFixed(3)),
+        mean: Number((sum / clean.length).toFixed(3)),
+        min: Number(expectDefined(clean[0], 'min').toFixed(3)),
+        p50: pick(0.5),
+        p95: pick(0.95)
+    });
+}
+
+/**
+ * Create a bounded circular window of finite numeric samples so long streaming
+ * sessions keep constant memory while reporting rolling percentiles.
+ * @param capacity - Maximum samples retained (default 256).
+ * @returns Frozen SampleWindow.
+ */
+export function createSampleWindow(capacity = 256): SampleWindow {
+    const limit = Math.max(1, Math.floor(capacity));
+    const buffer = new Float64Array(limit);
+    let count = 0;
+    let cursor = 0;
+
+    return Object.freeze({
+        percentiles: (): PercentileSummary => {
+            const values: number[] = [];
+
+            for (const entry of buffer.subarray(0, count)) {
+                values.push(entry);
+            }
+
+            return computePercentiles(values);
+        },
+        push: (value: number): void => {
+            if (!Number.isFinite(value)) {
+                return;
+            }
+
+            buffer[cursor] = value;
+            cursor = (cursor + 1) % limit;
+
+            if (count < limit) {
+                count += 1;
+            }
+        },
+        reset: (): void => {
+            count = 0;
+            cursor = 0;
+        }
+    });
+}
+
+/**
+ * Create a best-of-N minimum-RTT clock offset tracker converting host
+ * monotonic milliseconds into receiver monotonic milliseconds:
+ * clientMs = hostMs + offsetMs.
+ * @param windowSize - Maximum recent RTT samples retained (default 16).
+ * @returns Frozen ClockSyncTracker.
+ */
+export function createClockSync(windowSize = 16): ClockSyncTracker {
+    const limit = Math.max(1, Math.floor(windowSize));
+    const samples: ClockSample[] = [];
+
+    const bestSample = (): ClockSample | null => {
+        const first = samples[0];
+
+        if (first === undefined) {
+            return null;
+        }
+
+        let best = first;
+
+        for (const candidate of samples) {
+            if (candidate.rttMs < best.rttMs) {
+                best = candidate;
+            }
+        }
+
+        return best;
+    };
+
+    return Object.freeze({
+        bestSample,
+        hostToClientMs: (hostMs: number): number | null => {
+            const best = bestSample();
+
+            if (best === null || !Number.isFinite(hostMs)) {
+                return null;
+            }
+
+            return hostMs + best.offsetMs;
+        },
+        recordSample: (
+            clientT0Ms: number,
+            hostNowMs: number,
+            clientT1Ms: number
+        ): ClockSample | null => {
+            const rttMs = clientT1Ms - clientT0Ms;
+
+            if (
+                !Number.isFinite(clientT0Ms) ||
+                !Number.isFinite(hostNowMs) ||
+                !Number.isFinite(clientT1Ms) ||
+                rttMs < 0
+            ) {
+                return null;
+            }
+
+            const clientMidMs = (clientT0Ms + clientT1Ms) * 0.5;
+            const offsetMs = clientMidMs - hostNowMs;
+            const sample: ClockSample = Object.freeze({
+                clientT0Ms,
+                clientT1Ms,
+                hostNowMs,
+                offsetMs,
+                rttMs
+            });
+
+            samples.push(sample);
+
+            if (samples.length > limit) {
+                samples.shift();
+            }
+
+            return sample;
+        },
+        reset: (): void => {
+            samples.length = 0;
+        },
+        summary: (): ClockSyncSummary => {
+            const best = bestSample();
+            const rttStats = computePercentiles(
+                samples.map((entry) => entry.rttMs)
+            );
+
+            return Object.freeze({
+                offsetMs: best === null ? null : roundOrNull(best.offsetMs, 3),
+                rttMinMs: best === null ? null : roundOrNull(best.rttMs, 3),
+                rttP50Ms: rttStats.p50,
+                rttP95Ms: rttStats.p95,
+                samples: samples.length
+            });
+        }
+    });
+}

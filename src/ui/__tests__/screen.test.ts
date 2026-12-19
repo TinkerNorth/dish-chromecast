@@ -104,4 +104,28 @@ describe('createScreenRenderer', () => {
             ]
         ]);
     });
+
+    test('toggles #screen hidden state when present and is a safe no-op when absent', () => {
+        mountElements(['status', 'rows', 'version']);
+
+        const withoutScreen = createScreenRenderer(document);
+
+        expect(() => {
+            withoutScreen.setHidden(true);
+            withoutScreen.setHidden(false);
+        }).not.toThrow();
+
+        const screen = document.createElement('main');
+
+        screen.id = 'screen';
+        document.body.prepend(screen);
+
+        const withScreen = createScreenRenderer(document);
+
+        withScreen.setHidden(true);
+        expect(screen.hidden).toBe(true);
+
+        withScreen.setHidden(false);
+        expect(screen.hidden).toBe(false);
+    });
 });

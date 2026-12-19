@@ -1,0 +1,122 @@
+// @vitest-environment happy-dom
+import { beforeEach, describe, expect, test, vi } from 'vitest';
+import { createDomStreamStage, requireStreamStage } from '../stage';
+
+beforeEach(() => {
+    document.body.replaceChildren();
+});
+
+describe('requireStreamStage and createDomStreamStage', () => {
+    test('throws when #streamStage is missing and returns it when present', () => {
+        expect(() => requireStreamStage(document)).toThrow(
+            'the page has no #streamStage element'
+        );
+
+        const stageEl = document.createElement('div');
+
+        stageEl.id = 'streamStage';
+        document.body.append(stageEl);
+
+        expect(requireStreamStage(document)).toBe(stageEl);
+    });
+
+    test('mounts canvas and clears stage cleanly', () => {
+        const stageEl = document.createElement('div');
+
+        stageEl.id = 'streamStage';
+        stageEl.hidden = true;
+        document.body.append(stageEl);
+
+        const stage = createDomStreamStage(document, stageEl);
+
+        expect(Object.isFrozen(stage)).toBe(true);
+
+        const canvas = stage.mountCanvas();
+
+        expect(stageEl.hidden).toBe(false);
+        expect(stageEl.children).toHaveLength(1);
+        expect(stageEl.firstElementChild?.className).toBe('streamSurface');
+
+        canvas.resize(1920, 1080);
+        expect(canvas.getWidth()).toBe(1920);
+        expect(canvas.getHeight()).toBe(1080);
+        expect(canvas.getContext('2d')).toBeNull();
+
+        stage.clear();
+        expect(stageEl.hidden).toBe(true);
+        expect(stageEl.children).toHaveLength(0);
+    });
+
+    test('mounts video and feature-detects rVFC, playback quality and play rejections', async () => {
+        const stageEl = document.createElement('div');
+
+        stageEl.id = 'streamStage';
+        stageEl.hidden = true;
+        document.body.append(stageEl);
+
+        const stage = createDomStreamStage(document, stageEl);
+        const videoHandle = stage.mountVideo(true);
+        const videoEl = stageEl.firstElementChild;
+
+        expect(videoEl?.tagName).toBe('VIDEO');
+        expect(videoHandle.hasRvfc()).toBe(false);
+        expect(videoHandle.requestVideoFrameCallback(() => undefined)).toBe(0);
+        expect(() => {
+            videoHandle.cancelVideoFrameCallback(1);
+        }).not.toThrow();
+        expect(videoHandle.getPlaybackQuality()).toBeNull();
+
+        const pauseSpy = vi.fn<() => void>();
+        const playSpy = vi
+            .fn<() => Promise<void>>()
+            .mockRejectedValueOnce(new Error('autoplay blocked'))
+            .mockResolvedValueOnce(undefined);
+
+        if (videoEl !== null) {
+            Reflect.set(videoEl, 'pause', pauseSpy);
+            Reflect.set(videoEl, 'play', playSpy);
+        }
+
+        await expect(videoHandle.play()).resolves.toBeUndefined();
+        await expect(videoHandle.play()).resolves.toBeUndefined();
+        videoHandle.pause();
+        videoHandle.setSrcObject(null);
+        expect(pauseSpy).toHaveBeenCalledTimes(1);
+
+        const cancelRvfc = vi.fn<(id: number) => void>();
+        const requestRvfc = vi
+            .fn<() => unknown>()
+            .mockReturnValueOnce(42)
+            .mockReturnValueOnce('non-number');
+        const getQuality = vi
+            .fn<() => unknown>()
+            .mockReturnValueOnce(null)
+            .mockReturnValueOnce({
+                droppedVideoFrames: 'bad',
+                totalVideoFrames: 10
+            })
+            .mockReturnValueOnce({
+                droppedVideoFrames: 2,
+                totalVideoFrames: 120
+            });
+
+        if (videoEl !== null) {
+            Reflect.set(videoEl, 'requestVideoFrameCallback', requestRvfc);
+            Reflect.set(videoEl, 'cancelVideoFrameCallback', cancelRvfc);
+            Reflect.set(videoEl, 'getVideoPlaybackQuality', getQuality);
+        }
+
+        expect(videoHandle.hasRvfc()).toBe(true);
+        expect(videoHandle.requestVideoFrameCallback(() => undefined)).toBe(42);
+        expect(videoHandle.requestVideoFrameCallback(() => undefined)).toBe(0);
+        videoHandle.cancelVideoFrameCallback(42);
+        expect(cancelRvfc).toHaveBeenCalledWith(42);
+
+        expect(videoHandle.getPlaybackQuality()).toBeNull();
+        expect(videoHandle.getPlaybackQuality()).toBeNull();
+        expect(videoHandle.getPlaybackQuality()).toEqual({
+            droppedVideoFrames: 2,
+            totalVideoFrames: 120
+        });
+    });
+});

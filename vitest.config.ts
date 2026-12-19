@@ -8,6 +8,7 @@ export default defineConfig({
                 '**/__tests__/**',
                 'cast/types.ts',
                 'probe/types.ts',
+                'stream/types.ts',
                 'main.ts',
                 'probe.ts',
                 'test/**'

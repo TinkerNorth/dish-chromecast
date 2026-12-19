@@ -337,9 +337,18 @@ describe('createCafRuntime', () => {
         expect(seen).toEqual([
             ['ready', 2],
             ['connected'],
-            ['disconnected', { reason: 'requested', remainingSenders: 1 }],
-            ['disconnected', { reason: 'other', remainingSenders: 1 }],
-            ['disconnected', { reason: 'other', remainingSenders: 0 }],
+            [
+                'disconnected',
+                { reason: 'requested', remainingSenders: 1, senderId: 's1' }
+            ],
+            [
+                'disconnected',
+                { reason: 'other', remainingSenders: 1, senderId: null }
+            ],
+            [
+                'disconnected',
+                { reason: 'other', remainingSenders: 0, senderId: null }
+            ],
             ['shutdown']
         ]);
         expect(
@@ -370,7 +379,7 @@ describe('createCafRuntime', () => {
         });
 
         expect(disconnected).toEqual([
-            { reason: 'requested', remainingSenders: 1 }
+            { reason: 'requested', remainingSenders: 1, senderId: 's1' }
         ]);
     });
 });

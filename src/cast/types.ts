@@ -77,6 +77,7 @@ export interface CastCustomMessage {
 export interface SenderLeft {
     readonly reason: DisconnectKind;
     readonly remainingSenders: number;
+    readonly senderId: string | null;
 }
 
 export interface CastSystemCallbacks {

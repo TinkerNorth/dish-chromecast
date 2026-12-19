@@ -4,6 +4,8 @@ import { createCafRuntime } from './cast/cafRuntime';
 import './css/screen.css';
 import { describeError } from './domain/report';
 import { createBrowserProbeRunner } from './probe/runProbe';
+import { createDomStreamStage, requireStreamStage } from './stream/stage';
+import { createStreamEngine } from './stream/streamEngine';
 import { createScreenRenderer } from './ui/screen';
 
 const renderer = createScreenRenderer(document);
@@ -15,10 +17,15 @@ try {
         throw new Error('Cast receiver framework did not load');
     }
 
+    const streamStage = createDomStreamStage(
+        document,
+        requireStreamStage(document)
+    );
     const receiver = createReceiver({
         castRuntime: createCafRuntime(cast),
         renderer,
         runProbe: createBrowserProbeRunner(window, version),
+        streamEngine: createStreamEngine(window, streamStage),
         timers: {
             clear: (id: number): void => {
                 window.clearTimeout(id);

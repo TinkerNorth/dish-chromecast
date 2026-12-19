@@ -3,9 +3,16 @@ import {
     NORTHERN_LIGHT_NAMESPACE,
     parseCommand,
     type OutgoingMessage,
-    type ReceiverPhase
+    type ReceiverPhase,
+    type StreamAnswerCommand,
+    type StreamIceCommand,
+    type StreamStartCommand
 } from '../domain/protocol';
-import { describeError, type CapabilityReport } from '../domain/report';
+import {
+    deepFreeze,
+    describeError,
+    type CapabilityReport
+} from '../domain/report';
 import {
     decideAtReady,
     decideWhenSenderLeaves,
@@ -17,6 +24,7 @@ import {
     type ProbeRunner
 } from '../probe/runProbe';
 import { summarizeOutcome } from '../probe/summary';
+import type { StreamEnginePort } from '../stream/types';
 import type { ScreenRenderer } from '../ui/screen';
 
 export type { ProbeRunner };
@@ -32,6 +40,7 @@ export interface ReceiverDependencies {
     readonly castRuntime: CastRuntimePort;
     readonly renderer: ScreenRenderer;
     readonly runProbe: ProbeRunner;
+    readonly streamEngine: StreamEnginePort;
     readonly timers: TimerPort;
     readonly version: string;
 }
@@ -44,12 +53,15 @@ export interface Receiver {
 /**
  * Create the Cast receiver: it answers the Northern Light namespace, shares one
  * cancellable probe run across overlapping requests, bounds pending probe
- * waiters and closes once its senders are gone.
- * @param deps - Cast runtime, screen, probe runner, timers and version.
+ * waiters, coordinates single-owner WebRTC/WebCodecs streaming sessions and
+ * closes once its senders are gone.
+ * @param deps - Cast runtime, screen, probe runner, stream engine, timers and version.
  * @returns Frozen Receiver.
  */
 export function createReceiver(deps: ReceiverDependencies): Receiver {
     const cleanups: (() => void)[] = [];
+    let activeSessionId: string | null = null;
+    let boundSenderId: string | null = null;
     let leaveTimer: number | null = null;
     let phase: ReceiverPhase = 'starting';
     let probeCancel: ReturnType<typeof createProbeCancelController> | null =
@@ -59,18 +71,26 @@ export function createReceiver(deps: ReceiverDependencies): Receiver {
     let ready = false;
     let started = false;
     let stopped = false;
+    let streamGeneration = 0;
 
     const isStopped = (): boolean => stopped;
     const showPhase = (next: ReceiverPhase, statusText: string): void => {
         phase = next;
         deps.renderer.setStatus(statusText);
     };
+    const restoreIdlePhase = (): void => {
+        if (ready) {
+            showPhase('ready', 'Ready');
+        } else {
+            showPhase('starting', 'Starting');
+        }
+    };
     const reply = (senderId: string, message: OutgoingMessage): void => {
         try {
             deps.castRuntime.sendCustomMessage(
                 NORTHERN_LIGHT_NAMESPACE,
                 senderId,
-                Object.freeze(message)
+                deepFreeze(message)
             );
         } catch {
             return;
@@ -82,6 +102,25 @@ export function createReceiver(deps: ReceiverDependencies): Receiver {
             leaveTimer = null;
         }
     };
+    const stopStream = (restoreUi: boolean): void => {
+        streamGeneration += 1;
+        activeSessionId = null;
+        boundSenderId = null;
+
+        try {
+            deps.streamEngine.stop();
+        } catch {
+            // Ensure UI restoration and lifecycle teardown still proceed.
+        }
+
+        if (restoreUi && !stopped) {
+            deps.renderer.setHidden(false);
+
+            if (probing === null) {
+                restoreIdlePhase();
+            }
+        }
+    };
     const shutdown = (): void => {
         if (stopped) {
             return;
@@ -89,6 +128,7 @@ export function createReceiver(deps: ReceiverDependencies): Receiver {
 
         stopped = true;
         cancelLeave();
+        stopStream(false);
         probeCancel?.cancel();
         probeCancel = null;
         probing = null;
@@ -146,10 +186,10 @@ export function createReceiver(deps: ReceiverDependencies): Receiver {
                 probeCancel = null;
 
                 if (!isStopped()) {
-                    if (ready) {
-                        showPhase('ready', 'Ready');
+                    if (activeSessionId !== null) {
+                        showPhase('streaming', 'Streaming');
                     } else {
-                        showPhase('starting', 'Starting');
+                        restoreIdlePhase();
                     }
                 }
             }
@@ -197,6 +237,230 @@ export function createReceiver(deps: ReceiverDependencies): Receiver {
 
         reply(senderId, message);
     };
+    const refuseNonOwner = (
+        senderId: string,
+        requestId: string | null
+    ): boolean => {
+        if (boundSenderId !== null && boundSenderId !== senderId) {
+            reply(senderId, {
+                message: 'stream is owned by another sender',
+                requestId,
+                type: 'ERROR'
+            });
+
+            return true;
+        }
+
+        return false;
+    };
+    const handleStreamStart = async (
+        senderId: string,
+        command: StreamStartCommand
+    ): Promise<void> => {
+        if (refuseNonOwner(senderId, command.requestId)) {
+            return;
+        }
+
+        streamGeneration += 1;
+
+        const myGeneration = streamGeneration;
+        const sessionId = `s-${myGeneration}`;
+
+        boundSenderId = senderId;
+        activeSessionId = sessionId;
+        deps.renderer.setHidden(false);
+        showPhase('streaming', 'Starting stream');
+
+        try {
+            const offer = await deps.streamEngine.start({
+                audio: command.audio,
+                hintMs: command.hintMs,
+                mode: command.mode,
+                onIceCandidate: (ice): void => {
+                    if (stopped || streamGeneration !== myGeneration) {
+                        return;
+                    }
+
+                    reply(senderId, ice);
+                },
+                onRendering: (): void => {
+                    if (stopped || streamGeneration !== myGeneration) {
+                        return;
+                    }
+
+                    deps.renderer.setHidden(true);
+                },
+                present: command.present,
+                render: command.render,
+                sessionId
+            });
+
+            if (stopped || streamGeneration !== myGeneration) {
+                return;
+            }
+
+            reply(senderId, {
+                requestId: command.requestId,
+                sdp: offer.sdp,
+                sessionId: offer.sessionId,
+                type: 'STREAM_OFFER'
+            });
+        } catch (error) {
+            if (stopped || streamGeneration !== myGeneration) {
+                return;
+            }
+
+            stopStream(true);
+            reply(senderId, {
+                message: describeError(error),
+                requestId: command.requestId,
+                type: 'ERROR'
+            });
+        }
+    };
+    const handleStreamAnswer = async (
+        senderId: string,
+        command: StreamAnswerCommand
+    ): Promise<void> => {
+        if (refuseNonOwner(senderId, command.requestId)) {
+            return;
+        }
+
+        if (activeSessionId === null || activeSessionId !== command.sessionId) {
+            reply(senderId, {
+                message: 'unknown or inactive stream session',
+                requestId: command.requestId,
+                type: 'ERROR'
+            });
+
+            return;
+        }
+
+        const myGeneration = streamGeneration;
+
+        try {
+            await deps.streamEngine.applyAnswer(command.sessionId, command.sdp);
+
+            if (stopped || streamGeneration !== myGeneration) {
+                return;
+            }
+
+            reply(senderId, {
+                requestId: command.requestId,
+                sessionId: command.sessionId,
+                type: 'STREAM_ACK'
+            });
+        } catch (error) {
+            if (stopped || streamGeneration !== myGeneration) {
+                return;
+            }
+
+            reply(senderId, {
+                message: describeError(error),
+                requestId: command.requestId,
+                type: 'ERROR'
+            });
+        }
+    };
+    const handleStreamIce = async (
+        senderId: string,
+        command: StreamIceCommand
+    ): Promise<void> => {
+        if (refuseNonOwner(senderId, command.requestId)) {
+            return;
+        }
+
+        if (activeSessionId === null || activeSessionId !== command.sessionId) {
+            reply(senderId, {
+                message: 'unknown or inactive stream session',
+                requestId: command.requestId,
+                type: 'ERROR'
+            });
+
+            return;
+        }
+
+        const myGeneration = streamGeneration;
+
+        try {
+            await deps.streamEngine.addIceCandidate(command.sessionId, {
+                candidate: command.candidate,
+                sdpMid: command.sdpMid,
+                sdpMLineIndex: command.sdpMLineIndex
+            });
+
+            if (
+                stopped ||
+                streamGeneration !== myGeneration ||
+                command.requestId === null
+            ) {
+                return;
+            }
+
+            reply(senderId, {
+                requestId: command.requestId,
+                sessionId: command.sessionId,
+                type: 'STREAM_ACK'
+            });
+        } catch (error) {
+            if (stopped || streamGeneration !== myGeneration) {
+                return;
+            }
+
+            reply(senderId, {
+                message: describeError(error),
+                requestId: command.requestId,
+                type: 'ERROR'
+            });
+        }
+    };
+    const handleStreamStats = async (
+        senderId: string,
+        requestId: string | null
+    ): Promise<void> => {
+        try {
+            const snapshot = await deps.streamEngine.getMetrics();
+
+            if (stopped) {
+                return;
+            }
+
+            reply(senderId, {
+                metrics: snapshot.metrics,
+                mode: snapshot.mode,
+                requestId,
+                sessionId: snapshot.sessionId,
+                state: snapshot.state,
+                type: 'STREAM_METRICS'
+            });
+        } catch (error) {
+            if (stopped) {
+                return;
+            }
+
+            reply(senderId, {
+                message: describeError(error),
+                requestId,
+                type: 'ERROR'
+            });
+        }
+    };
+    const handleStreamStop = (
+        senderId: string,
+        requestId: string | null
+    ): void => {
+        if (refuseNonOwner(senderId, requestId)) {
+            return;
+        }
+
+        stopStream(true);
+        reply(senderId, {
+            phase: ready ? 'ready' : 'starting',
+            requestId,
+            type: 'STATUS',
+            version: deps.version
+        });
+    };
     const onMessage = (message: CastCustomMessage): void => {
         if (stopped) {
             return;
@@ -214,19 +478,43 @@ export function createReceiver(deps: ReceiverDependencies): Receiver {
             return;
         }
 
-        const { requestId, type } = parsed.command;
+        const { command } = parsed;
 
-        if (type === 'PING') {
-            reply(message.senderId, {
-                phase: probing !== null ? 'probing' : phase,
-                requestId,
-                type: 'STATUS',
-                version: deps.version
-            });
-        } else if (type === 'PROBE') {
-            void answerProbe(message.senderId, requestId);
-        } else {
-            stopApplication();
+        switch (command.type) {
+            case 'PING':
+                reply(message.senderId, {
+                    phase:
+                        probing !== null
+                            ? 'probing'
+                            : activeSessionId !== null
+                              ? 'streaming'
+                              : phase,
+                    requestId: command.requestId,
+                    type: 'STATUS',
+                    version: deps.version
+                });
+                break;
+            case 'PROBE':
+                void answerProbe(message.senderId, command.requestId);
+                break;
+            case 'STOP':
+                stopApplication();
+                break;
+            case 'STREAM_START':
+                void handleStreamStart(message.senderId, command);
+                break;
+            case 'STREAM_ANSWER':
+                void handleStreamAnswer(message.senderId, command);
+                break;
+            case 'STREAM_ICE':
+                void handleStreamIce(message.senderId, command);
+                break;
+            case 'STREAM_STATS':
+                void handleStreamStats(message.senderId, command.requestId);
+                break;
+            case 'STREAM_STOP':
+                handleStreamStop(message.senderId, command.requestId);
+                break;
         }
     };
 
@@ -253,7 +541,7 @@ export function createReceiver(deps: ReceiverDependencies): Receiver {
 
                             ready = true;
 
-                            if (probing === null) {
+                            if (probing === null && activeSessionId === null) {
                                 showPhase('ready', 'Ready');
                             }
 
@@ -269,6 +557,14 @@ export function createReceiver(deps: ReceiverDependencies): Receiver {
                         onSenderDisconnected: (event): void => {
                             if (stopped) {
                                 return;
+                            }
+
+                            if (
+                                boundSenderId !== null &&
+                                (event.senderId === boundSenderId ||
+                                    event.remainingSenders === 0)
+                            ) {
+                                stopStream(true);
                             }
 
                             applyPresence(

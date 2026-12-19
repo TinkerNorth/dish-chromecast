@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-19
+
+### Added
+
+- **WebRTC Media streaming (`webrtc-media`)**: Added `STREAM_START`, `STREAM_ANSWER`, `STREAM_ICE`, `STREAM_STATS` and `STREAM_STOP` commands on `urn:x-cast:com.tinkernorth.northernlight` with recvonly video and optional audio transceivers, optional `playoutDelayHint`/`jitterBufferTarget` buffer hints, unreliable `'meta'` DataChannel RTT and draw-time matching, `requestVideoFrameCallback` and Chrome 90 legacy `track` stats fallback, and frozen `STREAM_METRICS` telemetry.
+- **WebCodecs-over-DataChannel streaming (`webcodecs-dc`)**: Added pure 24-byte `NLWC` framing/reassembly and 32-byte `NLPP` clock sync (`src/domain/nlwc.ts`), `VideoDecoder` pipeline with `immediate` and `raf` presentation modes, guaranteed `VideoFrame.close()` handling, and `2d`, `webgl2`, `webgpu` (`importExternalTexture`) and `mstg` (`MediaStreamTrackGenerator`) renderers under the existing strict Content-Security-Policy.
+- **Stream ownership and lifecycle cleanup**: Bound each active stream session to its requesting sender with generation-based restarts, hid the status screen once frames render and restored it on stop, and ensured full teardown of `RTCPeerConnection`, `VideoDecoder`, WebGL2 (`WEBGL_lose_context`) and WebGPU resources on `STREAM_STOP`, bound-sender disconnect, `STOP`, `SHUTDOWN` and `pagehide`.
+
 ## [0.2.0] - 2026-12-19
 
 ### Fixed

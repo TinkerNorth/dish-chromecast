@@ -11,17 +11,20 @@ flowchart TD
     Main["src/main.ts (receiver root)"] --> App["src/app/* (receiver.ts, probePage.ts)"]
     Main --> Cast["src/cast/* (cafRuntime.ts, types.ts)"]
     Main --> Probe["src/probe/* (runProbe, collectors, opusHead, guards, encodeReport, summary)"]
+    Main --> Stream["src/stream/* (streamEngine, webrtcMediaSession, webcodecsDcSession, renderers, stage, peerControl, guards)"]
     Main --> UI["src/ui/screen.ts"]
-    Main --> Domain["src/domain/* (protocol, report, reportTarget, senderPresence)"]
+    Main --> Domain["src/domain/* (protocol, nlwc, webrtcStats, report, reportTarget, senderPresence)"]
     ProbeEntry["src/probe.ts (probe root)"] --> App
     ProbeEntry --> Probe
     ProbeEntry --> UI
     ProbeEntry --> Domain
     App --> Domain
     App --> Probe
+    App --> Stream
     App --> Cast
     App --> UI
     Probe --> Domain
+    Stream --> Domain
     Cast --> Domain
 ```
 
@@ -48,7 +51,33 @@ sequenceDiagram
     Receiver->>CAF: stop()
 ```
 
-`src/domain/senderPresence.ts` decides when the receiver closes: at once when the last sender leaves on purpose, after 30 seconds when the last sender vanished or none connected after start, and never while a sender is connected. `src/app/receiver.ts` caps overlapping pending probe waiters (`MAX_PROBE_WAITERS = 16`) and cancels any in-flight probe, leave timer and CAF event subscription on `SHUTDOWN`, `STOP` or `pagehide`.
+`src/domain/senderPresence.ts` decides when the receiver closes: at once when the last sender leaves on purpose, after 30 seconds when the last sender vanished or none connected after start, and never while a sender is connected. `src/app/receiver.ts` caps overlapping pending probe waiters (`MAX_PROBE_WAITERS = 16`), binds active streaming sessions to the requesting sender so another sender cannot hijack a stream, hides the status card once frames render and cancels any in-flight probe, active stream engine, leave timer and CAF event subscription on `SHUTDOWN`, `STOP`, bound-sender disconnect or `pagehide`.
+
+## Streaming Session Flow
+
+Both `'webrtc-media'` and `'webcodecs-dc'` sessions signal over the same `urn:x-cast:com.tinkernorth.northernlight` custom namespace with zero CSP changes:
+
+```mermaid
+sequenceDiagram
+    participant Sender as "Cast sender (Northern Light)"
+    participant Receiver as "src/app/receiver.ts"
+    participant Stream as "src/stream/streamEngine.ts"
+
+    Sender->>Receiver: STREAM_START {mode, render, present, audio, hintMs, requestId}
+    Receiver->>Stream: start(sessionId, callbacks)
+    Stream-->>Receiver: SDP offer + local ICE candidates
+    Receiver->>Sender: STREAM_OFFER {sdp, sessionId, requestId}
+    Receiver->>Sender: STREAM_ICE {sessionId, candidate, sdpMid, sdpMLineIndex}
+    Sender->>Receiver: STREAM_ANSWER {sessionId, sdp, requestId}
+    Receiver->>Sender: STREAM_ACK {sessionId, requestId}
+    Sender->>Receiver: STREAM_ICE {sessionId, candidate, ...}
+    Stream-->>Receiver: onRendering (hides #screen, shows fullscreen #streamStage)
+    Sender->>Receiver: STREAM_STATS {requestId}
+    Receiver->>Sender: STREAM_METRICS {sessionId, mode, state, metrics, requestId}
+    Sender->>Receiver: STREAM_STOP {requestId}
+    Receiver->>Stream: stop() (closes PeerConnection, VideoDecoder, WebGL2/WebGPU, VideoFrames)
+    Receiver->>Sender: STATUS {phase: 'ready', version, requestId}
+```
 
 ## Probe Report Delivery
 
@@ -93,10 +122,12 @@ src/
 │   ├── cafRuntime.ts        # Adapter over cast.framework.CastReceiverContext (skipPlayersLoad, empty-sender guard)
 │   └── types.ts             # CastRuntimePort and CAF structural interfaces
 ├── domain/
-│   ├── protocol.ts          # Namespace, own-property command validation, outgoing message types
+│   ├── nlwc.ts              # 24-byte NLWC chunk framing/reassembly, 32-byte NLPP clock sync, rolling percentiles
+│   ├── protocol.ts          # Namespace, own-property command validation, streaming and status message types
 │   ├── report.ts            # Report schema, section names, deepFreeze, cycle-safe JSON conversion
 │   ├── reportTarget.ts      # Device label, canonical private-IPv4 report policy, ordered report URL
-│   └── senderPresence.ts    # When the receiver closes
+│   ├── senderPresence.ts    # When the receiver closes
+│   └── webrtcStats.ts       # WebRTC RTCStatsReport extraction (modern + Chrome 90 track fallback) and meta matching
 ├── probe/
 │   ├── types.ts             # ProbeScope and ProbeCancelSignal: browser surface read by the probe
 │   ├── guards.ts            # Run-time type guards for elements, canvas/WebGL contexts and media elements
@@ -107,8 +138,17 @@ src/
 │   ├── runProbe.ts          # Cancellable section runner, createProbeCancelController, createBrowserProbeRunner
 │   ├── encodeReport.ts      # Stream-safe zlib deflate and pure-ES2021 base64url for the report URL
 │   └── summary.ts           # Code-point-safe one-line section summaries for the screen
+├── stream/
+│   ├── types.ts             # StreamEnginePort, StreamScope and structural WebRTC/WebCodecs/GPU interfaces
+│   ├── guards.ts            # Chrome 90 feature-detection type guards, WebGPU adapter probe and latency hints
+│   ├── stage.ts             # Fullscreen #streamStage DOM adapter creating fresh video/canvas per session
+│   ├── renderers.ts         # 2D, WebGL2, WebGPU importExternalTexture and MediaStreamTrackGenerator renderers
+│   ├── peerControl.ts       # Local ICE forwarding, pre-answer ICE queueing and rAF FPS tracker
+│   ├── webrtcMediaSession.ts # WebRTC Media session (recvonly transceivers, 'meta' DC, rVFC and getStats)
+│   ├── webcodecsDcSession.ts # WebCodecs-over-DataChannel session (NLWC/NLPP, VideoDecoder, immediate/rAF)
+│   └── streamEngine.ts      # Single-session coordinator with clean restart and cancellation
 ├── ui/
-│   └── screen.ts            # Status, rows and version, written with textContent, createElement, replaceChildren & append
+│   └── screen.ts            # Status, rows, visibility and version via textContent, createElement, replaceChildren & append
 ├── css/
 │   └── screen.css           # TV-safe layout shared by both pages
 └── test/                    # Fakes for the browser scope, Cast runtime, screen and timers

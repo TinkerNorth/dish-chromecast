@@ -1,0 +1,392 @@
+import type {
+    StreamIceOutgoing,
+    StreamMode,
+    StreamPresentMode,
+    StreamRenderMode,
+    StreamState,
+    WebCodecsDcMetrics,
+    WebGpuAdapterInfo,
+    WebRtcMediaMetrics
+} from '../domain/protocol';
+import type { StatsReportLike } from '../domain/webrtcStats';
+
+export interface StreamIceInput {
+    readonly candidate: string | null;
+    readonly sdpMid: string | null;
+    readonly sdpMLineIndex: number | null;
+}
+
+export interface StreamStartRequest {
+    readonly audio: boolean;
+    readonly hintMs: number | null;
+    readonly mode: StreamMode;
+    readonly onIceCandidate: (candidate: StreamIceOutgoing) => void;
+    readonly onRendering: () => void;
+    readonly present: StreamPresentMode;
+    readonly render: StreamRenderMode;
+    readonly sessionId: string;
+}
+
+export interface StreamOfferResult {
+    readonly sdp: string;
+    readonly sessionId: string;
+}
+
+export interface StreamMetricsSnapshot {
+    readonly metrics: WebCodecsDcMetrics | WebRtcMediaMetrics | null;
+    readonly mode: StreamMode | null;
+    readonly sessionId: string | null;
+    readonly state: StreamState;
+}
+
+export interface StreamEnginePort {
+    readonly addIceCandidate: (
+        sessionId: string,
+        candidate: StreamIceInput
+    ) => Promise<void>;
+    readonly applyAnswer: (sessionId: string, sdp: string) => Promise<void>;
+    readonly getMetrics: () => Promise<StreamMetricsSnapshot>;
+    readonly start: (request: StreamStartRequest) => Promise<StreamOfferResult>;
+    readonly stop: () => void;
+}
+
+export interface ActiveStreamSession {
+    readonly addIceCandidate: (candidate: StreamIceInput) => Promise<void>;
+    readonly applyAnswer: (sdp: string) => Promise<void>;
+    readonly getMetrics: () => Promise<StreamMetricsSnapshot>;
+    readonly sessionId: string;
+    readonly stop: () => void;
+}
+
+export interface VideoPlaybackQualityLike {
+    readonly droppedVideoFrames: number;
+    readonly totalVideoFrames: number;
+}
+
+export interface VideoFrameMetadataLike {
+    readonly expectedDisplayTime?: number;
+    readonly presentationTime?: number;
+    readonly receiveTime?: number;
+    readonly rtpTimestamp?: number;
+}
+
+export interface StreamVideoHandle {
+    readonly cancelVideoFrameCallback: (handle: number) => void;
+    readonly getPlaybackQuality: () => VideoPlaybackQualityLike | null;
+    readonly hasRvfc: () => boolean;
+    readonly pause: () => void;
+    readonly play: () => Promise<void>;
+    readonly requestVideoFrameCallback: (
+        callback: (now: number, metadata: VideoFrameMetadataLike) => void
+    ) => number;
+    readonly setSrcObject: (stream: unknown) => void;
+}
+
+export interface StreamCanvasHandle {
+    readonly getContext: (contextId: string, options?: object) => unknown;
+    readonly getHeight: () => number;
+    readonly getWidth: () => number;
+    readonly resize: (width: number, height: number) => void;
+}
+
+export interface StreamStagePort {
+    readonly clear: () => void;
+    readonly mountCanvas: () => StreamCanvasHandle;
+    readonly mountVideo: (muted: boolean) => StreamVideoHandle;
+}
+
+export interface StreamVideoFrameLike {
+    readonly clone: () => StreamVideoFrameLike;
+    readonly close: () => void;
+    readonly displayHeight: number;
+    readonly displayWidth: number;
+    readonly timestamp: number;
+}
+
+export interface StreamCanvas2dContextLike {
+    readonly drawImage: (
+        image: unknown,
+        dx: number,
+        dy: number,
+        dw: number,
+        dh: number
+    ) => void;
+}
+
+export interface StreamWebGl2ContextLike {
+    readonly CLAMP_TO_EDGE: number;
+    readonly COMPILE_STATUS: number;
+    readonly FRAGMENT_SHADER: number;
+    readonly LINEAR: number;
+    readonly LINK_STATUS: number;
+    readonly RGBA: number;
+    readonly TEXTURE0: number;
+    readonly TEXTURE_2D: number;
+    readonly TEXTURE_MAG_FILTER: number;
+    readonly TEXTURE_MIN_FILTER: number;
+    readonly TEXTURE_WRAP_S: number;
+    readonly TEXTURE_WRAP_T: number;
+    readonly TRIANGLES: number;
+    readonly UNSIGNED_BYTE: number;
+    readonly VERTEX_SHADER: number;
+    readonly activeTexture: (texture: number) => void;
+    readonly attachShader: (program: unknown, shader: unknown) => void;
+    readonly bindTexture: (target: number, texture: unknown) => void;
+    readonly bindVertexArray: (vao: unknown) => void;
+    readonly compileShader: (shader: unknown) => void;
+    readonly createProgram: () => unknown;
+    readonly createShader: (type: number) => unknown;
+    readonly createTexture: () => unknown;
+    readonly createVertexArray: () => unknown;
+    readonly deleteProgram: (program: unknown) => void;
+    readonly deleteShader: (shader: unknown) => void;
+    readonly deleteTexture: (texture: unknown) => void;
+    readonly deleteVertexArray: (vao: unknown) => void;
+    readonly drawArrays: (mode: number, first: number, count: number) => void;
+    readonly getExtension: (name: string) => unknown;
+    readonly getProgramInfoLog: (program: unknown) => string | null;
+    readonly getProgramParameter: (program: unknown, pname: number) => unknown;
+    readonly getShaderInfoLog: (shader: unknown) => string | null;
+    readonly getShaderParameter: (shader: unknown, pname: number) => unknown;
+    readonly getUniformLocation: (program: unknown, name: string) => unknown;
+    readonly linkProgram: (program: unknown) => void;
+    readonly shaderSource: (shader: unknown, source: string) => void;
+    readonly texImage2D: (
+        target: number,
+        level: number,
+        internalformat: number,
+        format: number,
+        type: number,
+        source: unknown
+    ) => void;
+    readonly texParameteri: (
+        target: number,
+        pname: number,
+        param: number
+    ) => void;
+    readonly uniform1i: (location: unknown, value: number) => void;
+    readonly useProgram: (program: unknown) => void;
+    readonly viewport: (
+        x: number,
+        y: number,
+        width: number,
+        height: number
+    ) => void;
+}
+
+export interface StreamGpuRenderPassLike {
+    readonly draw: (vertexCount: number) => void;
+    readonly end: () => void;
+    readonly setBindGroup: (index: number, bindGroup: unknown) => void;
+    readonly setPipeline: (pipeline: unknown) => void;
+}
+
+export interface StreamGpuCommandEncoderLike {
+    readonly beginRenderPass: (descriptor: object) => StreamGpuRenderPassLike;
+    readonly finish: () => unknown;
+}
+
+export interface StreamGpuPipelineLike {
+    readonly getBindGroupLayout: (index: number) => unknown;
+}
+
+export interface StreamGpuDeviceLike {
+    readonly createBindGroup: (descriptor: object) => unknown;
+    readonly createCommandEncoder: () => StreamGpuCommandEncoderLike;
+    readonly createRenderPipeline: (
+        descriptor: object
+    ) => StreamGpuPipelineLike;
+    readonly createSampler: (descriptor: object) => unknown;
+    readonly createShaderModule: (descriptor: object) => unknown;
+    readonly destroy: () => void;
+    readonly importExternalTexture: (descriptor: object) => unknown;
+    readonly queue: {
+        readonly submit: (commandBuffers: readonly unknown[]) => void;
+    };
+}
+
+export interface StreamGpuAdapterLike {
+    readonly info?: {
+        readonly architecture?: string;
+        readonly description?: string;
+        readonly device?: string;
+        readonly isFallbackAdapter?: boolean;
+        readonly vendor?: string;
+    };
+    readonly isFallbackAdapter?: boolean;
+    readonly requestDevice: () => Promise<StreamGpuDeviceLike>;
+}
+
+export interface StreamGpuLike {
+    readonly getPreferredCanvasFormat: () => string;
+    readonly requestAdapter: (
+        options?: object
+    ) => Promise<StreamGpuAdapterLike | null>;
+}
+
+export interface StreamWebGpuContextLike {
+    readonly configure: (configuration: object) => void;
+    readonly getCurrentTexture: () => { readonly createView: () => unknown };
+    readonly unconfigure?: () => void;
+}
+
+export interface StreamMstgWriterLike {
+    readonly close: () => Promise<void>;
+    readonly write: (frame: StreamVideoFrameLike) => Promise<void>;
+}
+
+export interface StreamMstgLike {
+    readonly stop: () => void;
+    readonly writable: { readonly getWriter: () => StreamMstgWriterLike };
+}
+
+export type StreamMstgCtor = new (options: {
+    readonly kind: 'video';
+}) => StreamMstgLike;
+
+export interface StreamMediaTrackLike {
+    readonly kind: string;
+    readonly stop?: () => void;
+}
+
+export interface StreamMediaStreamLike {
+    readonly addTrack: (track: StreamMediaTrackLike) => void;
+    readonly getTracks: () => readonly StreamMediaTrackLike[];
+}
+
+export type StreamMediaStreamCtor = new (
+    tracks?: readonly unknown[]
+) => StreamMediaStreamLike;
+
+export interface StreamDataChannelLike {
+    binaryType: string;
+    readonly close: () => void;
+    readonly label: string;
+    onmessage: ((event: { readonly data: unknown }) => void) | null;
+    onopen: (() => void) | null;
+    readonly readyState: string;
+    readonly send: (data: ArrayBufferView | string) => void;
+}
+
+export interface StreamRtpReceiverLike {
+    jitterBufferTarget?: number | null;
+    playoutDelayHint?: number | null;
+}
+
+export interface StreamTransceiverLike {
+    readonly receiver: StreamRtpReceiverLike;
+}
+
+export interface StreamIceCandidateLike {
+    readonly candidate: string;
+    readonly sdpMid?: string | null;
+    readonly sdpMLineIndex?: number | null;
+}
+
+export interface StreamPeerConnectionLike {
+    readonly addIceCandidate: (
+        candidate?: RTCIceCandidateInit | null
+    ) => Promise<void>;
+    readonly addTransceiver: (
+        kind: 'audio' | 'video',
+        init: { readonly direction: 'recvonly' }
+    ) => StreamTransceiverLike;
+    readonly close: () => void;
+    readonly connectionState?: string | undefined;
+    readonly createDataChannel: (
+        label: string,
+        init?: {
+            readonly maxRetransmits?: number;
+            readonly ordered?: boolean;
+        }
+    ) => StreamDataChannelLike;
+    readonly createOffer: () => Promise<{ readonly sdp?: string }>;
+    readonly getStats: () => Promise<StatsReportLike>;
+    readonly iceConnectionState?: string | undefined;
+    onconnectionstatechange: (() => void) | null;
+    ondatachannel:
+        ((event: { readonly channel: StreamDataChannelLike }) => void) | null;
+    onicecandidate:
+        | ((event: {
+              readonly candidate: StreamIceCandidateLike | null;
+          }) => void)
+        | null;
+    oniceconnectionstatechange: (() => void) | null;
+    ontrack:
+        | ((event: {
+              readonly receiver?: StreamRtpReceiverLike;
+              readonly track: StreamMediaTrackLike;
+          }) => void)
+        | null;
+    readonly setLocalDescription: (description: {
+        readonly sdp?: string;
+        readonly type: 'offer';
+    }) => Promise<void>;
+    readonly setRemoteDescription: (description: {
+        readonly sdp: string;
+        readonly type: 'answer';
+    }) => Promise<void>;
+}
+
+export type StreamPeerConnectionCtor = new (configuration: {
+    readonly iceServers: readonly unknown[];
+}) => StreamPeerConnectionLike;
+
+export interface StreamVideoDecoderConfigLike {
+    readonly codec: string;
+    readonly description?: Uint8Array;
+    readonly hardwareAcceleration?: string;
+    readonly optimizeForLatency?: boolean;
+}
+
+export interface StreamVideoDecoderLike {
+    readonly close: () => void;
+    readonly configure: (config: StreamVideoDecoderConfigLike) => void;
+    readonly decode: (chunk: unknown) => void;
+    readonly decodeQueueSize: number;
+    readonly state: string;
+}
+
+export interface StreamVideoDecoderStatic {
+    new (init: {
+        readonly error: (error: unknown) => void;
+        readonly output: (frame: StreamVideoFrameLike) => void;
+    }): StreamVideoDecoderLike;
+    readonly isConfigSupported: (
+        config: StreamVideoDecoderConfigLike
+    ) => Promise<{
+        readonly config?: StreamVideoDecoderConfigLike;
+        readonly supported?: boolean;
+    }>;
+}
+
+export type StreamEncodedVideoChunkCtor = new (init: {
+    readonly data: Uint8Array;
+    readonly timestamp: number;
+    readonly type: 'delta' | 'key';
+}) => unknown;
+
+export interface StreamFrameRenderer {
+    readonly destroy: () => void;
+    readonly render: (frame: StreamVideoFrameLike) => void;
+    readonly webgpuAdapter: WebGpuAdapterInfo | null;
+}
+
+export interface StreamScope {
+    readonly cancelAnimationFrame: (id: number) => void;
+    readonly clearInterval: (id: number) => void;
+    readonly clearTimeout: (id: number) => void;
+    readonly EncodedVideoChunk?: unknown;
+    readonly GPUTextureUsage?: unknown;
+    readonly MediaStream?: unknown;
+    readonly MediaStreamTrackGenerator?: unknown;
+    readonly navigator: { readonly gpu?: unknown };
+    readonly performance: { readonly now: () => number };
+    readonly requestAnimationFrame: (
+        callback: (time: number) => void
+    ) => number;
+    readonly RTCPeerConnection?: unknown;
+    readonly setInterval: (handler: () => void, timeout: number) => number;
+    readonly setTimeout: (handler: () => void, timeout: number) => number;
+    readonly VideoDecoder?: unknown;
+}
