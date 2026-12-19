@@ -784,11 +784,8 @@ describe('startWebCodecsDcSession', () => {
         started.session.stop();
     });
 
-    test('creates unordered video-u DC, emits rate-limited STREAM_KEYFRAME on timeout/error, resolves auto render and handles DESC switches cleanly', async () => {
-        const glBundle = createFakeWebGl2();
-        const stage = createFakeStage({
-            canvasContext: (id) => (id === 'webgl2' ? glBundle.gl : null)
-        });
+    test('creates unordered video-u DC, emits rate-limited STREAM_KEYFRAME on timeout/error, resolves auto render to mstg and handles DESC switches cleanly', async () => {
+        const stage = createFakeStage();
         const keyframeRequests: StreamKeyframeOutgoing[] = [];
         const env = createFakeStreamEnv();
         const started = await startWebCodecsDcSession(env.scope, stage.port, {
@@ -985,9 +982,10 @@ describe('startWebCodecsDcSession', () => {
             frameHeight: 2160,
             frameWidth: 3840,
             keyframeRequests: 2,
-            render: 'webgl2',
+            render: 'mstg',
             unorderedVideo: true
         });
+        expect(env.mstgGenerators[0]?.written).toHaveLength(1);
 
         // Verify stop closes any remaining pending rAF frame on stop.
         const stopPendingFrame = createFakeVideoFrame(15 * 16_667, 3840, 2160);
@@ -1084,6 +1082,211 @@ describe('startWebCodecsDcSession', () => {
         await flush();
         expect(env.decoders[0]?.configs).toHaveLength(1);
         expect(env.decoders[0]?.configs[0]?.codec).toBe('avc1.640034');
+
+        started.session.stop();
+    });
+
+    test('drops delta chunks when decoder queue hits MAX_DECODER_QUEUE_SIZE, requests decoder-backlog keyframe and recovers on next keyframe', async () => {
+        const glBundle = createFakeWebGl2();
+        const stage = createFakeStage({
+            canvasContext: (id) => (id === 'webgl2' ? glBundle.gl : null)
+        });
+        const keyframeRequests: StreamKeyframeOutgoing[] = [];
+        const env = createFakeStreamEnv();
+        const started = await startWebCodecsDcSession(env.scope, stage.port, {
+            audio: false,
+            audioRender: 'auto',
+            hintMs: null,
+            mode: 'webcodecs-dc',
+            onIceCandidate: () => undefined,
+            onKeyframeRequest: (req) => {
+                keyframeRequests.push(req);
+            },
+            onRendering: () => undefined,
+            present: 'immediate',
+            render: 'webgl2',
+            sessionId: 's-backlog',
+            unorderedVideo: false
+        });
+        const pc = env.pcs[0];
+        const decoder = env.decoders[0];
+        const videoDc = pc?.channels.find((ch) => ch.label === 'video');
+
+        videoDc?.emitMessage(
+            encodeNlwcChunk(
+                {
+                    chunkCount: 1,
+                    chunkIdx: 0,
+                    codec: NLWC_CODEC_ID.VP9,
+                    flags: NLWC_FLAG.KEY,
+                    frameId: 1,
+                    hostDrawMs: 100
+                },
+                new Uint8Array([1])
+            )
+        );
+        await flush();
+        expect(decoder?.decodedChunks).toHaveLength(1);
+
+        // Queue size 3 (< 4) still decodes delta normally.
+        decoder?.setDecodeQueueSize(3);
+        videoDc?.emitMessage(
+            encodeNlwcChunk(
+                {
+                    chunkCount: 1,
+                    chunkIdx: 0,
+                    codec: NLWC_CODEC_ID.VP9,
+                    flags: 0,
+                    frameId: 2,
+                    hostDrawMs: 116
+                },
+                new Uint8Array([2])
+            )
+        );
+        expect(decoder?.decodedChunks).toHaveLength(2);
+        expect(keyframeRequests).toHaveLength(0);
+
+        // Queue size 4 (>= MAX_DECODER_QUEUE_SIZE): late stale delta still drops silently first.
+        decoder?.setDecodeQueueSize(4);
+        videoDc?.emitMessage(
+            encodeNlwcChunk(
+                {
+                    chunkCount: 1,
+                    chunkIdx: 0,
+                    codec: NLWC_CODEC_ID.VP9,
+                    flags: 0,
+                    frameId: 2,
+                    hostDrawMs: 120
+                },
+                new Uint8Array([2])
+            )
+        );
+        expect(decoder?.decodedChunks).toHaveLength(2);
+        expect(keyframeRequests).toHaveLength(0);
+
+        // Fresh delta at queue size 4 drops, latches waitingForKey and emits decoder-backlog keyframe request.
+        videoDc?.emitMessage(
+            encodeNlwcChunk(
+                {
+                    chunkCount: 1,
+                    chunkIdx: 0,
+                    codec: NLWC_CODEC_ID.VP9,
+                    flags: 0,
+                    frameId: 3,
+                    hostDrawMs: 133
+                },
+                new Uint8Array([3])
+            )
+        );
+        expect(decoder?.decodedChunks).toHaveLength(2);
+        expect(keyframeRequests).toEqual([
+            {
+                frameId: 3,
+                reason: 'decoder-backlog',
+                sessionId: 's-backlog',
+                type: 'STREAM_KEYFRAME'
+            }
+        ]);
+
+        // Even after queue drains below 4, subsequent delta is still dropped while waitingForKey is latched.
+        decoder?.setDecodeQueueSize(1);
+        env.advanceTime(300);
+        videoDc?.emitMessage(
+            encodeNlwcChunk(
+                {
+                    chunkCount: 1,
+                    chunkIdx: 0,
+                    codec: NLWC_CODEC_ID.VP9,
+                    flags: 0,
+                    frameId: 4,
+                    hostDrawMs: 150
+                },
+                new Uint8Array([4])
+            )
+        );
+        expect(decoder?.decodedChunks).toHaveLength(2);
+        expect(keyframeRequests).toHaveLength(2);
+        expect(keyframeRequests[1]).toEqual({
+            frameId: 4,
+            reason: 'decoder-backlog',
+            sessionId: 's-backlog',
+            type: 'STREAM_KEYFRAME'
+        });
+
+        // A failing keyframe leaves waitingForKey latched so dependent deltas stay dropped.
+        decoder?.setDecodeThrows(true);
+        env.advanceTime(300);
+        videoDc?.emitMessage(
+            encodeNlwcChunk(
+                {
+                    chunkCount: 1,
+                    chunkIdx: 0,
+                    codec: NLWC_CODEC_ID.VP9,
+                    flags: NLWC_FLAG.KEY,
+                    frameId: 5,
+                    hostDrawMs: 166
+                },
+                new Uint8Array([5])
+            )
+        );
+        decoder?.setDecodeThrows(false);
+        videoDc?.emitMessage(
+            encodeNlwcChunk(
+                {
+                    chunkCount: 1,
+                    chunkIdx: 0,
+                    codec: NLWC_CODEC_ID.VP9,
+                    flags: 0,
+                    frameId: 6,
+                    hostDrawMs: 183
+                },
+                new Uint8Array([6])
+            )
+        );
+        expect(decoder?.decodedChunks).toHaveLength(2);
+
+        // Keyframe is still submitted even when queue size >= 4, clearing waitingForKey on success.
+        decoder?.setDecodeQueueSize(4);
+        videoDc?.emitMessage(
+            encodeNlwcChunk(
+                {
+                    chunkCount: 1,
+                    chunkIdx: 0,
+                    codec: NLWC_CODEC_ID.VP9,
+                    flags: NLWC_FLAG.KEY,
+                    frameId: 7,
+                    hostDrawMs: 200
+                },
+                new Uint8Array([7])
+            )
+        );
+        expect(decoder?.decodedChunks).toHaveLength(3);
+
+        // Subsequent delta decodes again once queue drains below 4.
+        decoder?.setDecodeQueueSize(1);
+        videoDc?.emitMessage(
+            encodeNlwcChunk(
+                {
+                    chunkCount: 1,
+                    chunkIdx: 0,
+                    codec: NLWC_CODEC_ID.VP9,
+                    flags: 0,
+                    frameId: 8,
+                    hostDrawMs: 216
+                },
+                new Uint8Array([8])
+            )
+        );
+        expect(decoder?.decodedChunks).toHaveLength(4);
+
+        const metrics = await started.session.getMetrics();
+
+        expect(metrics.metrics).toMatchObject({
+            framesDropped: 5,
+            keyframeRequests: 3,
+            qMax: 4,
+            render: 'webgl2'
+        });
 
         started.session.stop();
     });

@@ -247,10 +247,19 @@ describe('createWebCodecsRenderer', () => {
 
     test('creates mstg renderer, closes clone on write failure and cleans up writer/generator', async () => {
         const noMstg = createFakeStreamEnv({ noMstg: true });
+        const noMediaStream = createFakeStreamEnv({ noMediaStream: true });
         const stage = createFakeStage();
 
         await expect(
             createWebCodecsRenderer('mstg', noMstg.scope, stage.port, null)
+        ).rejects.toThrow('MediaStreamTrackGenerator unavailable');
+        await expect(
+            createWebCodecsRenderer(
+                'mstg',
+                noMediaStream.scope,
+                stage.port,
+                null
+            )
         ).rejects.toThrow('MediaStreamTrackGenerator unavailable');
 
         const env = createFakeStreamEnv();
@@ -299,26 +308,61 @@ describe('createWebCodecsRenderer', () => {
         expect(failStage.clearCalls()).toBe(1);
     });
 
-    test('resolves auto renderer to webgl2 when available and falls back to 2d otherwise', async () => {
-        const env = createFakeStreamEnv();
+    test('resolves auto renderer in order mstg -> webgl2 -> 2d when earlier backends are unavailable or throw', async () => {
         const glBundle = createFakeWebGl2();
         const webglStage = createFakeStage({
             canvasContext: (id) => (id === 'webgl2' ? glBundle.gl : null)
         });
-        const autoGl = await createWebCodecsRenderer(
+        const fullEnv = createFakeStreamEnv();
+        const autoMstg = await createWebCodecsRenderer(
             'auto',
-            env.scope,
+            fullEnv.scope,
             webglStage.port,
             null
         );
 
-        expect(autoGl.kind).toBe('webgl2');
-        autoGl.destroy();
+        expect(autoMstg.kind).toBe('mstg');
+        autoMstg.destroy();
+
+        const noMstgEnv = createFakeStreamEnv({ noMstg: true });
+        const autoNoMstgGl = await createWebCodecsRenderer(
+            'auto',
+            noMstgEnv.scope,
+            webglStage.port,
+            null
+        );
+
+        expect(autoNoMstgGl.kind).toBe('webgl2');
+        autoNoMstgGl.destroy();
+
+        const noMediaStreamEnv = createFakeStreamEnv({ noMediaStream: true });
+        const autoNoStreamGl = await createWebCodecsRenderer(
+            'auto',
+            noMediaStreamEnv.scope,
+            webglStage.port,
+            null
+        );
+
+        expect(autoNoStreamGl.kind).toBe('webgl2');
+        autoNoStreamGl.destroy();
+
+        const throwingMstgEnv = createFakeStreamEnv({
+            videoMstgCtorThrows: true
+        });
+        const autoThrowingMstgGl = await createWebCodecsRenderer(
+            'auto',
+            throwingMstgEnv.scope,
+            webglStage.port,
+            null
+        );
+
+        expect(autoThrowingMstgGl.kind).toBe('webgl2');
+        autoThrowingMstgGl.destroy();
 
         const fallbackStage = createFakeStage();
         const auto2d = await createWebCodecsRenderer(
             'auto',
-            env.scope,
+            throwingMstgEnv.scope,
             fallbackStage.port,
             null
         );
