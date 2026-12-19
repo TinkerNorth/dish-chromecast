@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-19
+
+### Added
+
+- **Unordered video DataChannel (`video-u`) and rate-limited `STREAM_KEYFRAME`**: Added `unorderedVideo` (default `false`) to `STREAM_START` to open an unreliable `'video-u'` DataChannel (`{ maxRetransmits: 0, ordered: false }`) alongside reliable `'video'`, timed NLWC frame reassembly (`maxAgeMs = 80`) with `pruneExpired()` and `drainDrops()`, `createKeyframeRequestGate(250)` limiting unsolicited `STREAM_KEYFRAME` requests (`incomplete-frame`, `reassembly-timeout`, `missing-keyframe`, `decoder-error`) to at most 4 per second, and self-healing `VideoDecoder` recovery (up to 5 recoveries before transitioning to `failed`).
+- **4K60 and mid-stream resolution reconfiguration**: Added `deriveNlwcCodecCandidates()` (`src/domain/nlwc.ts`) parsing exact `avcC`/`hvcC` profile and level strings with 4K60-first fallback (`avc1.640034`, `hvc1.1.6.L153.B0`, `vp09.00.51.08`) before 1080p60 levels, `bytesEqual()` zero-stall no-op handling for repeated `FLAG.DESC`, generation-guarded `decoder.reset()` and pending-frame cleanup on changed `FLAG.DESC`, zero-leak WebGL2 texture reallocation on coded-dimension changes, WebGPU swapchain reconfigure on resize, and `frameWidth`, `frameHeight`, `keyframeRequests` and `unorderedVideo` fields on `WebCodecsDcMetrics`.
+- **Automatic renderer selection (`render: 'auto'`)**: Extended `STREAM_START` `render` with `'auto'`, normalizing `webrtc-media` to `'video'` and `webcodecs-dc` to `'auto'` (resolving to `'webgl2'` with automatic fallback to `'2d'`, while always reporting the resolved concrete backend in `STREAM_METRICS`).
+- **On-screen stats overlay HUD (`overlay: 'off' | 'intro' | 'pinned'`)**: Added pure HUD view-model formatting (`src/domain/overlay.ts`), a text-only DOM projector (`src/ui/overlay.ts`) isolated from `src/domain`, `#streamOverlay` markup in `src/index.html` with camelCase CSS in `src/css/screen.css` under the unchanged strict Content-Security-Policy, and recursive 500 ms receiver polling that automatically fades and stops after 9.2 seconds in `'intro'` mode.
+
+### Fixed
+
+- **NLWA audio timestamp adaptation and FIFO E2E correlation (`src/stream/audioRenderers.ts`)**: Replaced the hardcoded 20 ms `AUDIO_FRAME_STEP_US` with codec-aware defaults (10 ms for Opus, `1024 / sampleRate` for AAC) that adapt dynamically from decoded `AudioData.duration` across 5 ms, 10 ms and 20 ms Opus and AAC frames while preserving `frameId`-gap spacing, and added a FIFO fallback in `AudioDecoder.output` so `audioDecodeP50Ms` and `audioArrivalE2eP50Ms` stay populated even when Chromium or MediaCodec shifts output timestamps for Opus pre-skip or AAC priming.
+
 ## [0.4.0] - 2026-12-19
 
 ### Added

@@ -1,5 +1,5 @@
 import type {
-    WebCodecsRenderMode,
+    WebCodecsRenderRequest,
     WebGpuAdapterInfo
 } from '../domain/protocol';
 import {
@@ -133,6 +133,23 @@ function createWebGl2Program(gl: StreamWebGl2ContextLike): unknown {
 }
 
 /**
+ * Bind and configure a WebGL2 2D texture for linear clamped video frame uploads.
+ * @param gl - Active WebGL2 context.
+ * @param texture - Texture handle to bind and configure.
+ */
+function configureWebGl2Texture(
+    gl: StreamWebGl2ContextLike,
+    texture: unknown
+): void {
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, texture);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+}
+
+/**
  * Create a desynchronized 2D canvas VideoFrame renderer.
  * @param stage - Stage container port.
  * @param webgpuAdapter - Probed WebGPU adapter metadata.
@@ -157,7 +174,12 @@ function create2dRenderer(
         destroy: (): void => {
             stage.clear();
         },
+        kind: '2d',
         render: (frame: StreamVideoFrameLike): void => {
+            if (frame.displayWidth <= 0 || frame.displayHeight <= 0) {
+                return;
+            }
+
             if (
                 canvas.getWidth() !== frame.displayWidth ||
                 canvas.getHeight() !== frame.displayHeight
@@ -179,7 +201,8 @@ function create2dRenderer(
 
 /**
  * Create a desynchronized WebGL2 fullscreen-triangle VideoFrame renderer that
- * releases GPU resources and calls WEBGL_lose_context on destroy.
+ * reallocates its texture cleanly on coded-dimension switches and releases GPU
+ * resources plus WEBGL_lose_context on destroy.
  * @param stage - Stage container port.
  * @param webgpuAdapter - Probed WebGPU adapter metadata.
  * @returns Frozen StreamFrameRenderer.
@@ -215,32 +238,13 @@ function createWebGl2Renderer(
     }
 
     const vao = rawGl.createVertexArray();
-    const texture = rawGl.createTexture();
+    let lastTexHeight = 0;
+    let lastTexWidth = 0;
+    let texture = rawGl.createTexture();
 
     rawGl.useProgram(program);
     rawGl.bindVertexArray(vao);
-    rawGl.activeTexture(rawGl.TEXTURE0);
-    rawGl.bindTexture(rawGl.TEXTURE_2D, texture);
-    rawGl.texParameteri(
-        rawGl.TEXTURE_2D,
-        rawGl.TEXTURE_WRAP_S,
-        rawGl.CLAMP_TO_EDGE
-    );
-    rawGl.texParameteri(
-        rawGl.TEXTURE_2D,
-        rawGl.TEXTURE_WRAP_T,
-        rawGl.CLAMP_TO_EDGE
-    );
-    rawGl.texParameteri(
-        rawGl.TEXTURE_2D,
-        rawGl.TEXTURE_MIN_FILTER,
-        rawGl.LINEAR
-    );
-    rawGl.texParameteri(
-        rawGl.TEXTURE_2D,
-        rawGl.TEXTURE_MAG_FILTER,
-        rawGl.LINEAR
-    );
+    configureWebGl2Texture(rawGl, texture);
     rawGl.uniform1i(rawGl.getUniformLocation(program, 'uTex'), 0);
 
     return Object.freeze({
@@ -251,7 +255,12 @@ function createWebGl2Renderer(
             releaseWebGl2Context(rawGl);
             stage.clear();
         },
+        kind: 'webgl2',
         render: (frame: StreamVideoFrameLike): void => {
+            if (frame.displayWidth <= 0 || frame.displayHeight <= 0) {
+                return;
+            }
+
             if (
                 canvas.getWidth() !== frame.displayWidth ||
                 canvas.getHeight() !== frame.displayHeight
@@ -259,6 +268,21 @@ function createWebGl2Renderer(
                 canvas.resize(frame.displayWidth, frame.displayHeight);
                 rawGl.viewport(0, 0, frame.displayWidth, frame.displayHeight);
             }
+
+            const texWidth = frame.codedWidth ?? frame.displayWidth;
+            const texHeight = frame.codedHeight ?? frame.displayHeight;
+
+            if (
+                lastTexWidth !== 0 &&
+                (texWidth !== lastTexWidth || texHeight !== lastTexHeight)
+            ) {
+                rawGl.deleteTexture(texture);
+                texture = rawGl.createTexture();
+                configureWebGl2Texture(rawGl, texture);
+            }
+
+            lastTexWidth = texWidth;
+            lastTexHeight = texHeight;
 
             rawGl.texImage2D(
                 rawGl.TEXTURE_2D,
@@ -307,13 +331,14 @@ async function createWebGpuRenderer(
     }
 
     const format = scope.navigator.gpu.getPreferredCanvasFormat();
-
-    rawContext.configure({
+    const canvasConfig = {
         alphaMode: 'opaque',
         device,
         format,
         usage: readRenderAttachmentUsage(scope.GPUTextureUsage)
-    });
+    };
+
+    rawContext.configure(canvasConfig);
 
     const shaderModule = device.createShaderModule({ code: WEBGPU_SHADER });
     const pipeline = device.createRenderPipeline({
@@ -339,12 +364,18 @@ async function createWebGpuRenderer(
             device.destroy();
             stage.clear();
         },
+        kind: 'webgpu',
         render: (frame: StreamVideoFrameLike): void => {
+            if (frame.displayWidth <= 0 || frame.displayHeight <= 0) {
+                return;
+            }
+
             if (
                 canvas.getWidth() !== frame.displayWidth ||
                 canvas.getHeight() !== frame.displayHeight
             ) {
                 canvas.resize(frame.displayWidth, frame.displayHeight);
+                rawContext.configure(canvasConfig);
             }
 
             const extTex = device.importExternalTexture({ source: frame });
@@ -441,6 +472,7 @@ function createMstgRenderer(
             video.setSrcObject(null);
             stage.clear();
         },
+        kind: 'mstg',
         render: (frame: StreamVideoFrameLike): void => {
             const clone = frame.clone();
 
@@ -451,19 +483,28 @@ function createMstgRenderer(
 }
 
 /**
- * Instantiate the requested WebCodecs video frame renderer.
- * @param kind - Render backend (2d, webgl2, webgpu or mstg).
+ * Instantiate the requested WebCodecs video frame renderer. Auto selects
+ * WebGL2 with automatic fallback to 2D canvas when WebGL2 is unavailable.
+ * @param kind - Render request (auto, 2d, webgl2, webgpu or mstg).
  * @param scope - Injected browser scope.
  * @param stage - Stage container port.
  * @param webgpuAdapter - Probed WebGPU adapter metadata.
  * @returns Frozen StreamFrameRenderer.
  */
 export async function createWebCodecsRenderer(
-    kind: WebCodecsRenderMode,
+    kind: WebCodecsRenderRequest,
     scope: StreamScope,
     stage: StreamStagePort,
     webgpuAdapter: WebGpuAdapterInfo | null
 ): Promise<StreamFrameRenderer> {
+    if (kind === 'auto') {
+        try {
+            return createWebGl2Renderer(stage, webgpuAdapter);
+        } catch {
+            return create2dRenderer(stage, webgpuAdapter);
+        }
+    }
+
     if (kind === '2d') {
         return create2dRenderer(stage, webgpuAdapter);
     }

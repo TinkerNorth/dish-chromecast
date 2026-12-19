@@ -34,11 +34,12 @@ import type {
 
 export type { StreamAudioSink };
 
-const AUDIO_FRAME_STEP_US = 20_000;
+const AAC_SAMPLES_PER_FRAME = 1024;
 const AUDIO_METRIC_WINDOW_SIZE = 256;
 const MAX_IN_FLIGHT_AUDIO_DECODE = 120;
 const MAX_MSTG_IN_FLIGHT_WRITES = 8;
 const MAX_PENDING_AUDIO_DURING_CONFIG = 16;
+const OPUS_DEFAULT_FRAME_STEP_US = 10_000;
 const WEBAUDIO_MAX_ACTIVE_SOURCES = 16;
 const WEBAUDIO_MAX_LEAD_SEC = 0.12;
 const WEBAUDIO_MIN_LEAD_SEC = 0.005;
@@ -108,6 +109,24 @@ async function closeAudioMstgWriter(
     } catch {
         return;
     }
+}
+
+/**
+ * Compute an initial frame duration estimate in microseconds for a codec and
+ * sample rate before decoded AudioData.duration is observed.
+ * @param codec - Wire NLWA codec id.
+ * @param sampleRate - Audio sample rate in Hz.
+ * @returns Estimated frame duration in microseconds.
+ */
+function defaultFrameStepUs(codec: number, sampleRate: number): number {
+    if (codec === NLWA_CODEC_ID.AAC) {
+        return Math.max(
+            1,
+            Math.round((AAC_SAMPLES_PER_FRAME / sampleRate) * 1_000_000)
+        );
+    }
+
+    return OPUS_DEFAULT_FRAME_STEP_US;
 }
 
 /**
@@ -427,7 +446,6 @@ export function createWebCodecsAudioPipeline(
     const pendingDuringConfig: PendingAudioPacket[] = [];
 
     let audioError: string | null = null;
-    let baseFrameId = -1;
     let configuredChannels: number | null = null;
     let configuredCodecName: string | null = null;
     let configuredDescription: Uint8Array | null = null;
@@ -440,7 +458,9 @@ export function createWebCodecsAudioPipeline(
     let framesDecoded = 0;
     let framesDropped = 0;
     let lastSubmittedFrameId = -1;
+    let lastTimestampUs = -1;
     let needsKeyFrame = true;
+    let observedFrameStepUs = OPUS_DEFAULT_FRAME_STEP_US;
 
     const decoder = new AudioDecoderCtor({
         error: (error: unknown): void => {
@@ -449,13 +469,31 @@ export function createWebCodecsAudioPipeline(
         },
         output: (audioData: StreamAudioDataLike): void => {
             const decodeDoneMs = scope.performance.now();
-            const meta = inFlightDecode.get(audioData.timestamp);
+            let meta = inFlightDecode.get(audioData.timestamp);
 
-            inFlightDecode.delete(audioData.timestamp);
+            if (meta !== undefined) {
+                inFlightDecode.delete(audioData.timestamp);
+            } else {
+                const oldest = inFlightDecode.entries().next();
+
+                if (!oldest.done) {
+                    const [oldestKey, oldestMeta] = oldest.value;
+
+                    inFlightDecode.delete(oldestKey);
+                    meta = oldestMeta;
+                }
+            }
 
             try {
                 if (destroyed) {
                     return;
+                }
+
+                if (
+                    Number.isFinite(audioData.duration) &&
+                    audioData.duration > 0
+                ) {
+                    observedFrameStepUs = audioData.duration;
                 }
 
                 framesDecoded += 1;
@@ -525,14 +563,16 @@ export function createWebCodecsAudioPipeline(
             return;
         }
 
-        if (baseFrameId < 0) {
-            baseFrameId = packet.frameId;
-        }
+        const stepUs = Math.max(1, Math.round(observedFrameStepUs));
+        const timestampUs =
+            lastTimestampUs < 0
+                ? 0
+                : lastTimestampUs +
+                  (packet.frameId - lastSubmittedFrameId) * stepUs;
 
         lastSubmittedFrameId = packet.frameId;
+        lastTimestampUs = timestampUs;
 
-        const timestampUs =
-            (packet.frameId - baseFrameId) * AUDIO_FRAME_STEP_US;
         const decodeStartMs = scope.performance.now();
 
         inFlightDecode.set(timestampUs, {
@@ -627,6 +667,10 @@ export function createWebCodecsAudioPipeline(
                     ? null
                     : new Uint8Array(resolved.description);
             needsKeyFrame = true;
+            observedFrameStepUs = defaultFrameStepUs(
+                packet.codec,
+                packet.sampleRate
+            );
             audioError = null;
 
             return true;

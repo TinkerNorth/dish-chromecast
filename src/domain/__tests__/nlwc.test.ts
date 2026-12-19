@@ -1,14 +1,17 @@
 import { describe, expect, test } from 'vitest';
 import {
     buildAacLcAudioSpecificConfig,
+    bytesEqual,
     chunkNlwcFrame,
     computePercentiles,
     createClockSync,
     createFrameReassembler,
+    createKeyframeRequestGate,
     createSampleWindow,
     decodeClockPacket,
     decodeNlwaPacket,
     decodeNlwcChunk,
+    deriveNlwcCodecCandidates,
     encodeClockPacket,
     encodeNlwaPacket,
     encodeNlwcChunk,
@@ -66,6 +69,96 @@ describe('NLWC codec lookup and rounding helpers', () => {
         expect(roundOrNull(null)).toBeNull();
         expect(roundOrNull(Number.NaN)).toBeNull();
         expect(roundOrNull(Number.POSITIVE_INFINITY)).toBeNull();
+    });
+
+    test('bytesEqual compares nullable Uint8Array buffers byte-for-byte', () => {
+        const a = new Uint8Array([1, 2, 3]);
+        const same = new Uint8Array([1, 2, 3]);
+        const diff = new Uint8Array([1, 9, 3]);
+        const shorter = new Uint8Array([1, 2]);
+
+        expect(bytesEqual(null, null)).toBe(true);
+        expect(bytesEqual(a, a)).toBe(true);
+        expect(bytesEqual(a, same)).toBe(true);
+        expect(bytesEqual(a, null)).toBe(false);
+        expect(bytesEqual(null, a)).toBe(false);
+        expect(bytesEqual(a, shorter)).toBe(false);
+        expect(bytesEqual(a, diff)).toBe(false);
+    });
+
+    test('deriveNlwcCodecCandidates parses avcC/hvcC levels and falls back from 4K60 to 1080p60', () => {
+        const avcSpec = lookupNlwcCodec(NLWC_CODEC_ID.H264_AVCC);
+        const avcAnnexbSpec = lookupNlwcCodec(NLWC_CODEC_ID.H264_ANNEXB);
+        const hevcSpec = lookupNlwcCodec(NLWC_CODEC_ID.HEVC_AVCC);
+        const vp9Spec = lookupNlwcCodec(NLWC_CODEC_ID.VP9);
+
+        expect(avcSpec).not.toBeNull();
+        expect(avcAnnexbSpec).not.toBeNull();
+        expect(hevcSpec).not.toBeNull();
+        expect(vp9Spec).not.toBeNull();
+
+        if (
+            avcSpec !== null &&
+            avcAnnexbSpec !== null &&
+            hevcSpec !== null &&
+            vp9Spec !== null
+        ) {
+            const avc51 = deriveNlwcCodecCandidates(
+                avcSpec,
+                new Uint8Array([0x01, 0x64, 0x00, 0x33])
+            );
+
+            expect(avc51).toEqual([
+                'avc1.640033',
+                'avc1.640034',
+                'avc1.64002a'
+            ]);
+            expect(Object.isFrozen(avc51)).toBe(true);
+
+            expect(
+                deriveNlwcCodecCandidates(
+                    avcSpec,
+                    new Uint8Array([0x01, 0x64, 0x00, 0x34])
+                )
+            ).toEqual(['avc1.640034', 'avc1.64002a']);
+
+            expect(
+                deriveNlwcCodecCandidates(avcSpec, new Uint8Array([0x02, 0x64]))
+            ).toEqual(['avc1.640034', 'avc1.64002a']);
+
+            expect(deriveNlwcCodecCandidates(avcAnnexbSpec)).toEqual([
+                'avc1.640034',
+                'avc1.64002a'
+            ]);
+
+            const hvcc = new Uint8Array(13);
+
+            hvcc[0] = 1;
+            hvcc[12] = 150;
+            expect(deriveNlwcCodecCandidates(hevcSpec, hvcc)).toEqual([
+                'hvc1.1.6.L150.B0',
+                'hvc1.1.6.L153.B0',
+                'hvc1.1.6.L120.90'
+            ]);
+
+            const hvccZeroLevel = new Uint8Array(13);
+
+            hvccZeroLevel[0] = 1;
+            hvccZeroLevel[12] = 0;
+            expect(deriveNlwcCodecCandidates(hevcSpec, hvccZeroLevel)).toEqual([
+                'hvc1.1.6.L153.B0',
+                'hvc1.1.6.L120.90'
+            ]);
+
+            expect(
+                deriveNlwcCodecCandidates(hevcSpec, new Uint8Array([1, 2, 3]))
+            ).toEqual(['hvc1.1.6.L153.B0', 'hvc1.1.6.L120.90']);
+
+            expect(deriveNlwcCodecCandidates(vp9Spec, null)).toEqual([
+                'vp09.00.51.08',
+                'vp09.00.41.08'
+            ]);
+        }
     });
 });
 
@@ -322,10 +415,138 @@ describe('createFrameReassembler', () => {
             expect(reassembler.droppedIncomplete()).toBe(0);
             expect(reassembler.push(p2)).toBeNull();
             expect(reassembler.droppedIncomplete()).toBe(1);
+            expect(reassembler.drainDrops()).toEqual([
+                { frameId: 1, reason: 'incomplete-frame' }
+            ]);
+            expect(reassembler.drainDrops()).toEqual([]);
         }
 
         reassembler.reset();
         expect(reassembler.droppedIncomplete()).toBe(0);
+    });
+
+    test('prunes expired pending frames, reports reassembly-timeout and purges older frames on keyframe without drop notifications', () => {
+        const reassembler = createFrameReassembler(8, 80);
+        const mkPartial = (
+            frameId: number,
+            flags = 0,
+            chunkIdx = 0
+        ): NonNullable<ReturnType<typeof decodeNlwcChunk>> => {
+            const decoded = decodeNlwcChunk(
+                encodeNlwcChunk(
+                    {
+                        chunkCount: 2,
+                        chunkIdx,
+                        codec: NLWC_CODEC_ID.VP9,
+                        flags,
+                        frameId,
+                        hostDrawMs: frameId * 16
+                    },
+                    new Uint8Array([frameId, chunkIdx])
+                )
+            );
+
+            if (decoded === null) {
+                throw new Error('expected valid chunk');
+            }
+
+            return decoded;
+        };
+        const mkSingle = (
+            frameId: number,
+            flags: number
+        ): NonNullable<ReturnType<typeof decodeNlwcChunk>> => {
+            const decoded = decodeNlwcChunk(
+                encodeNlwcChunk(
+                    {
+                        chunkCount: 1,
+                        chunkIdx: 0,
+                        codec: NLWC_CODEC_ID.VP9,
+                        flags,
+                        frameId,
+                        hostDrawMs: frameId * 16
+                    },
+                    new Uint8Array([frameId])
+                )
+            );
+
+            if (decoded === null) {
+                throw new Error('expected valid single chunk');
+            }
+
+            return decoded;
+        };
+
+        expect(reassembler.pruneExpired(0)).toBe(0);
+        expect(reassembler.pruneExpired(Number.NaN)).toBe(0);
+
+        reassembler.push(mkPartial(10), 100);
+        expect(reassembler.pruneExpired(179)).toBe(0);
+        expect(reassembler.pruneExpired(180)).toBe(1);
+        expect(reassembler.droppedIncomplete()).toBe(1);
+        expect(reassembler.drainDrops()).toEqual([
+            { frameId: 10, reason: 'reassembly-timeout' }
+        ]);
+
+        reassembler.push(mkPartial(11), 200);
+        reassembler.push(mkPartial(12), 285);
+        expect(reassembler.drainDrops()).toEqual([
+            { frameId: 11, reason: 'reassembly-timeout' }
+        ]);
+
+        // Newer single-chunk keyframe purges older frame 12 without firing a drop event.
+        expect(
+            reassembler.push(mkSingle(15, NLWC_FLAG.KEY), 300)?.frameId
+        ).toBe(15);
+        expect(reassembler.drainDrops()).toEqual([]);
+
+        // Newer multi-chunk keyframe purges older frame 16 while preserving newer frame 20.
+        reassembler.push(mkPartial(16), 400);
+        reassembler.push(mkPartial(20), 410);
+        reassembler.push(mkPartial(18, NLWC_FLAG.KEY, 0), 420);
+        expect(
+            reassembler.push(mkPartial(18, NLWC_FLAG.KEY, 1), 430)?.frameId
+        ).toBe(18);
+        expect(reassembler.drainDrops()).toEqual([]);
+        expect(reassembler.pruneExpired(500)).toBe(1);
+        expect(reassembler.drainDrops()).toEqual([
+            { frameId: 20, reason: 'reassembly-timeout' }
+        ]);
+
+        // Multi-chunk delta frame completes without purging older entries.
+        reassembler.push(mkPartial(21, 0, 0), 500);
+        expect(reassembler.push(mkPartial(21, 0, 1), 505)?.frameId).toBe(21);
+
+        const disabledTimeout = createFrameReassembler(4, 0);
+
+        disabledTimeout.push(mkPartial(1), 100);
+        expect(disabledTimeout.pruneExpired(5000)).toBe(0);
+    });
+});
+
+describe('createKeyframeRequestGate', () => {
+    test('rate-limits emissions to minIntervalMs, rejects non-finite timestamps and resets', () => {
+        const gate = createKeyframeRequestGate(250);
+
+        expect(Object.isFrozen(gate)).toBe(true);
+        expect(gate.count()).toBe(0);
+        expect(gate.tryAcquire(Number.NaN)).toBe(false);
+        expect(gate.tryAcquire(Number.POSITIVE_INFINITY)).toBe(false);
+        expect(gate.count()).toBe(0);
+
+        expect(gate.tryAcquire(1000)).toBe(true);
+        expect(gate.count()).toBe(1);
+        expect(gate.tryAcquire(1100)).toBe(false);
+        expect(gate.tryAcquire(1249)).toBe(false);
+        expect(gate.count()).toBe(1);
+
+        expect(gate.tryAcquire(1250)).toBe(true);
+        expect(gate.count()).toBe(2);
+
+        gate.reset();
+        expect(gate.count()).toBe(0);
+        expect(gate.tryAcquire(0)).toBe(true);
+        expect(gate.count()).toBe(1);
     });
 });
 

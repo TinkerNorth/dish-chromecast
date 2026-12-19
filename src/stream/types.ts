@@ -1,12 +1,14 @@
 import type {
     ResolvedAudioRenderMode,
     StreamIceOutgoing,
+    StreamKeyframeOutgoing,
     StreamMode,
     StreamPresentMode,
     StreamRenderMode,
     StreamState,
     WebCodecsAudioRenderMode,
     WebCodecsDcMetrics,
+    WebCodecsRenderMode,
     WebGpuAdapterInfo,
     WebRtcMediaMetrics
 } from '../domain/protocol';
@@ -24,10 +26,12 @@ export interface StreamStartRequest {
     readonly hintMs: number | null;
     readonly mode: StreamMode;
     readonly onIceCandidate: (candidate: StreamIceOutgoing) => void;
+    readonly onKeyframeRequest: (request: StreamKeyframeOutgoing) => void;
     readonly onRendering: () => void;
     readonly present: StreamPresentMode;
     readonly render: StreamRenderMode;
     readonly sessionId: string;
+    readonly unorderedVideo: boolean;
 }
 
 export interface StreamOfferResult {
@@ -109,6 +113,8 @@ export interface StreamStagePort {
 export interface StreamVideoFrameLike {
     readonly clone: () => StreamVideoFrameLike;
     readonly close: () => void;
+    readonly codedHeight?: number | undefined;
+    readonly codedWidth?: number | undefined;
     readonly displayHeight: number;
     readonly displayWidth: number;
     readonly timestamp: number;
@@ -355,6 +361,7 @@ export interface StreamVideoDecoderLike {
     readonly configure: (config: StreamVideoDecoderConfigLike) => void;
     readonly decode: (chunk: unknown) => void;
     readonly decodeQueueSize: number;
+    readonly reset: () => void;
     readonly state: string;
 }
 
@@ -492,6 +499,7 @@ export interface StreamAudioSink {
 
 export interface StreamFrameRenderer {
     readonly destroy: () => void;
+    readonly kind: WebCodecsRenderMode;
     readonly render: (frame: StreamVideoFrameLike) => void;
     readonly webgpuAdapter: WebGpuAdapterInfo | null;
 }

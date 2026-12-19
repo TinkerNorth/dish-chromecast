@@ -6,6 +6,7 @@ import { describeError } from './domain/report';
 import { createBrowserProbeRunner } from './probe/runProbe';
 import { createDomStreamStage, requireStreamStage } from './stream/stage';
 import { createStreamEngine } from './stream/streamEngine';
+import { createOverlayRenderer } from './ui/overlay';
 import { createScreenRenderer } from './ui/screen';
 
 const renderer = createScreenRenderer(document);
@@ -23,6 +24,8 @@ try {
     );
     const receiver = createReceiver({
         castRuntime: createCafRuntime(cast),
+        now: (): number => window.performance.now(),
+        overlay: createOverlayRenderer(document),
         renderer,
         runProbe: createBrowserProbeRunner(window, version),
         streamEngine: createStreamEngine(window, streamStage),

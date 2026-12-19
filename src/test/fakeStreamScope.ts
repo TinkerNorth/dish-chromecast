@@ -327,17 +327,24 @@ export function createFakeAudioData(
     };
 }
 
+export interface FakeVideoFrameOptions {
+    readonly codedHeight?: number | undefined;
+    readonly codedWidth?: number | undefined;
+}
+
 /**
  * Create a fake WebCodecs VideoFrame tracking close() and clone() calls.
  * @param timestamp - Frame timestamp in microseconds.
  * @param displayWidth - Frame display width.
  * @param displayHeight - Frame display height.
+ * @param options - Optional coded width and height overrides.
  * @returns Controllable FakeVideoFrame.
  */
 export function createFakeVideoFrame(
     timestamp: number,
     displayWidth = 1920,
-    displayHeight = 1080
+    displayHeight = 1080,
+    options: FakeVideoFrameOptions = {}
 ): FakeVideoFrame {
     const clones: FakeVideoFrame[] = [];
     let closes = 0;
@@ -347,7 +354,8 @@ export function createFakeVideoFrame(
             const copy = createFakeVideoFrame(
                 timestamp,
                 displayWidth,
-                displayHeight
+                displayHeight,
+                options
             );
 
             clones.push(copy);
@@ -359,6 +367,12 @@ export function createFakeVideoFrame(
             closes += 1;
         },
         closedCount: (): number => closes,
+        ...(options.codedHeight !== undefined
+            ? { codedHeight: options.codedHeight }
+            : {}),
+        ...(options.codedWidth !== undefined
+            ? { codedWidth: options.codedWidth }
+            : {}),
         displayHeight,
         displayWidth,
         timestamp
@@ -410,7 +424,11 @@ export function createFakeWebGl2(
         },
         createProgram: (): unknown => ({ kind: 'program' }),
         createShader: (type: number): unknown => ({ kind: 'shader', type }),
-        createTexture: (): unknown => ({ kind: 'texture' }),
+        createTexture: (): unknown => {
+            ops.push('createTexture');
+
+            return { kind: 'texture' };
+        },
         createVertexArray: (): unknown => ({ kind: 'vao' }),
         deleteProgram: (): void => {
             ops.push('deleteProgram');
@@ -812,9 +830,11 @@ export interface FakeDecoderInstance {
     readonly decodedChunks: unknown[];
     readonly emitError: (error: unknown) => void;
     readonly emitOutput: (frame: StreamVideoFrameLike) => void;
+    readonly resetCount: () => number;
     readonly setCloseThrows: (throws: boolean) => void;
     readonly setDecodeQueueSize: (size: number) => void;
     readonly setDecodeThrows: (throws: boolean) => void;
+    readonly setResetThrows: (throws: boolean) => void;
     readonly setState: (state: string) => void;
 }
 
@@ -969,10 +989,12 @@ export function createFakeStreamEnv(
         private closeCount = 0;
         private closeThrows = false;
         private readonly configs: StreamVideoDecoderConfigLike[] = [];
+        private currentState = 'unconfigured';
         private readonly decodedChunks: unknown[] = [];
         private decodeThrows = false;
         private queueSize = 0;
-        private currentState = 'unconfigured';
+        private resets = 0;
+        private resetThrows = false;
 
         public constructor(init: {
             readonly error: (error: unknown) => void;
@@ -988,6 +1010,7 @@ export function createFakeStreamEnv(
                 emitOutput: (frame: StreamVideoFrameLike): void => {
                     init.output(frame);
                 },
+                resetCount: (): number => this.resets,
                 setCloseThrows: (throws: boolean): void => {
                     this.closeThrows = throws;
                 },
@@ -996,6 +1019,9 @@ export function createFakeStreamEnv(
                 },
                 setDecodeThrows: (throws: boolean): void => {
                     this.decodeThrows = throws;
+                },
+                setResetThrows: (throws: boolean): void => {
+                    this.resetThrows = throws;
                 },
                 setState: (state: string): void => {
                     this.currentState = state;
@@ -1031,6 +1057,16 @@ export function createFakeStreamEnv(
             }
 
             this.decodedChunks.push(chunk);
+        }
+
+        public reset(): void {
+            this.resets += 1;
+            this.queueSize = 0;
+            this.currentState = 'unconfigured';
+
+            if (this.resetThrows) {
+                throw new Error('decoder reset failed');
+            }
         }
     }
 

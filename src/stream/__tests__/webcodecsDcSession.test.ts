@@ -11,12 +11,14 @@ import {
     NLWC_CODEC_ID,
     NLWC_FLAG
 } from '../../domain/nlwc';
+import type { StreamKeyframeOutgoing } from '../../domain/protocol';
 import {
     createFakeAudioData,
     createFakeDataChannel,
     createFakeStage,
     createFakeStreamEnv,
     createFakeVideoFrame,
+    createFakeWebGl2,
     createFakeWebGpu
 } from '../../test/fakeStreamScope';
 import { startWebCodecsDcSession } from '../webcodecsDcSession';
@@ -40,10 +42,12 @@ describe('startWebCodecsDcSession', () => {
             hintMs: null,
             mode: 'webcodecs-dc' as const,
             onIceCandidate: (): void => undefined,
+            onKeyframeRequest: (): void => undefined,
             onRendering: (): void => undefined,
             present: 'immediate' as const,
             render: '2d' as const,
-            sessionId: 's-1'
+            sessionId: 's-1',
+            unorderedVideo: false
         };
 
         await expect(
@@ -88,12 +92,14 @@ describe('startWebCodecsDcSession', () => {
             hintMs: null,
             mode: 'webcodecs-dc',
             onIceCandidate: () => undefined,
+            onKeyframeRequest: () => undefined,
             onRendering: () => {
                 renderingCalls += 1;
             },
             present: 'immediate',
             render: '2d',
-            sessionId: 's-dc-1'
+            sessionId: 's-dc-1',
+            unorderedVideo: false
         });
         const pc = env.pcs[0];
         const decoder = env.decoders[0];
@@ -246,9 +252,9 @@ describe('startWebCodecsDcSession', () => {
         );
         decoder?.setDecodeThrows(false);
 
-        const f1 = createFakeVideoFrame(16_667);
-        const f2 = createFakeVideoFrame(25 * 16_667);
-        const fUntracked = createFakeVideoFrame(999_999);
+        const f1 = createFakeVideoFrame(16_667, 1920, 1080);
+        const f2 = createFakeVideoFrame(25 * 16_667, 1920, 1080);
+        const fUntracked = createFakeVideoFrame(999_999, 0, 0);
 
         env.advanceTime(4);
         decoder?.emitOutput(f1);
@@ -277,11 +283,15 @@ describe('startWebCodecsDcSession', () => {
         expect(metrics.state).toBe('connected');
         expect(metrics.metrics).toMatchObject({
             codec: 'h264_avcc',
+            frameHeight: 1080,
             framesDecoded: 3,
+            frameWidth: 1920,
+            keyframeRequests: 1,
             present: 'immediate',
             qMax: 3,
             render: '2d',
-            rttMs: 2
+            rttMs: 2,
+            unorderedVideo: false
         });
 
         for (let frameId = 30; frameId <= 160; frameId += 1) {
@@ -357,10 +367,12 @@ describe('startWebCodecsDcSession', () => {
             hintMs: null,
             mode: 'webcodecs-dc',
             onIceCandidate: () => undefined,
+            onKeyframeRequest: () => undefined,
             onRendering: () => undefined,
             present: 'raf',
             render: 'webgpu',
-            sessionId: 's-raf'
+            sessionId: 's-raf',
+            unorderedVideo: false
         });
         const pc = env.pcs[0];
         const decoder = env.decoders[0];
@@ -453,7 +465,15 @@ describe('startWebCodecsDcSession', () => {
 
         decoder?.emitOutput(fPendingOnStop);
 
-        decoder?.emitError(new Error('hardware fault'));
+        // Exhaust MAX_DECODER_RECOVERIES (5) so the 6th error marks the session failed.
+        for (let errIdx = 0; errIdx <= 5; errIdx += 1) {
+            const activeDecoder = env.decoders[env.decoders.length - 1];
+
+            activeDecoder?.emitError(new Error(`hardware fault ${errIdx}`));
+        }
+
+        expect(fPendingOnStop.closedCount()).toBe(1);
+
         videoDc?.emitMessage(
             encodeNlwcChunk(
                 {
@@ -472,7 +492,7 @@ describe('startWebCodecsDcSession', () => {
 
         expect(failedMetrics.state).toBe('failed');
         expect(failedMetrics.metrics).toMatchObject({
-            codec: 'vp9',
+            codec: null,
             fps: null,
             present: 'raf',
             render: 'webgpu'
@@ -484,8 +504,9 @@ describe('startWebCodecsDcSession', () => {
         const savedOnDc = pc?.ondatachannel;
 
         started.session.stop();
-        expect(fPendingOnStop.closedCount()).toBe(1);
 
+        // Late error after stop on an earlier decoder is ignored cleanly.
+        decoder?.emitError(new Error('late error after stop'));
         savedVideoMsg?.({ data: new Uint8Array(0) });
         savedClockMsg?.({ data: new Uint8Array(0) });
         savedClockOpen?.();
@@ -505,10 +526,12 @@ describe('startWebCodecsDcSession', () => {
                 hintMs: null,
                 mode: 'webcodecs-dc',
                 onIceCandidate: () => undefined,
+                onKeyframeRequest: () => undefined,
                 onRendering: () => undefined,
                 present: 'immediate',
                 render: '2d',
-                sessionId: 's-offer-fail'
+                sessionId: 's-offer-fail',
+                unorderedVideo: false
             })
         ).rejects.toThrow('sdp failed');
         expect(offerFailEnv.decoders[0]?.closedCount()).toBe(1);
@@ -531,10 +554,12 @@ describe('startWebCodecsDcSession', () => {
                 hintMs: null,
                 mode: 'webcodecs-dc',
                 onIceCandidate: () => undefined,
+                onKeyframeRequest: () => undefined,
                 onRendering: () => undefined,
                 present: 'immediate',
                 render: '2d',
-                sessionId: 's-mid'
+                sessionId: 's-mid',
+                unorderedVideo: false
             }
         );
         const videoDc = stopMidConfigEnv.pcs[0]?.channels.find(
@@ -570,10 +595,12 @@ describe('startWebCodecsDcSession', () => {
                 hintMs: null,
                 mode: 'webcodecs-dc',
                 onIceCandidate: () => undefined,
+                onKeyframeRequest: () => undefined,
                 onRendering: () => undefined,
                 present: 'immediate',
                 render: '2d',
-                sessionId: 's-unsup'
+                sessionId: 's-unsup',
+                unorderedVideo: false
             }
         );
 
@@ -610,10 +637,12 @@ describe('startWebCodecsDcSession', () => {
             hintMs: null,
             mode: 'webcodecs-dc',
             onIceCandidate: () => undefined,
+            onKeyframeRequest: () => undefined,
             onRendering: () => undefined,
             present: 'immediate',
             render: '2d',
-            sessionId: 's-audio'
+            sessionId: 's-audio',
+            unorderedVideo: false
         });
         const pc = env.pcs[0];
         const audioDc = pc?.channels.find((ch) => ch.label === 'audio');
@@ -693,10 +722,12 @@ describe('startWebCodecsDcSession', () => {
             hintMs: null,
             mode: 'webcodecs-dc',
             onIceCandidate: () => undefined,
+            onKeyframeRequest: () => undefined,
             onRendering: () => undefined,
             present: 'immediate',
             render: '2d',
-            sessionId: 's-audio-degraded'
+            sessionId: 's-audio-degraded',
+            unorderedVideo: false
         });
         const pc = env.pcs[0];
         const videoDc = pc?.channels.find((ch) => ch.label === 'video');
@@ -749,6 +780,310 @@ describe('startWebCodecsDcSession', () => {
             audioRender: null,
             framesDecoded: 1
         });
+
+        started.session.stop();
+    });
+
+    test('creates unordered video-u DC, emits rate-limited STREAM_KEYFRAME on timeout/error, resolves auto render and handles DESC switches cleanly', async () => {
+        const glBundle = createFakeWebGl2();
+        const stage = createFakeStage({
+            canvasContext: (id) => (id === 'webgl2' ? glBundle.gl : null)
+        });
+        const keyframeRequests: StreamKeyframeOutgoing[] = [];
+        const env = createFakeStreamEnv();
+        const started = await startWebCodecsDcSession(env.scope, stage.port, {
+            audio: false,
+            audioRender: 'auto',
+            hintMs: null,
+            mode: 'webcodecs-dc',
+            onIceCandidate: () => undefined,
+            onKeyframeRequest: (req) => {
+                keyframeRequests.push(req);
+            },
+            onRendering: () => undefined,
+            present: 'raf',
+            render: 'auto',
+            sessionId: 's-unordered',
+            unorderedVideo: true
+        });
+        const pc = env.pcs[0];
+        const videoDc = pc?.channels.find((ch) => ch.label === 'video');
+        const videoUDc = pc?.channels.find((ch) => ch.label === 'video-u');
+
+        expect(videoDc?.init).toEqual({ ordered: true });
+        expect(videoUDc?.init).toEqual({ maxRetransmits: 0, ordered: false });
+
+        // Accept remote 'video-u' channel as well.
+        const remoteVideoUDc = createFakeDataChannel('video-u', 'open');
+
+        pc?.emitDataChannel(remoteVideoUDc);
+
+        // Send incomplete 2-chunk frame on 'video-u', advance >= 80 ms, sweep -> STREAM_KEYFRAME.
+        videoUDc?.emitMessage(
+            encodeNlwcChunk(
+                {
+                    chunkCount: 2,
+                    chunkIdx: 0,
+                    codec: NLWC_CODEC_ID.H264_AVCC,
+                    flags: 0,
+                    frameId: 7,
+                    hostDrawMs: 100
+                },
+                new Uint8Array([1, 2])
+            )
+        );
+        env.advanceTime(90);
+        env.fireIntervals();
+
+        expect(keyframeRequests).toEqual([
+            {
+                frameId: 7,
+                reason: 'reassembly-timeout',
+                sessionId: 's-unordered',
+                type: 'STREAM_KEYFRAME'
+            }
+        ]);
+
+        // Initial avcC DESC (1080p L4.2) + keyframe -> configures decoder with exact codec string.
+        const desc1080 = new Uint8Array([0x01, 0x64, 0x00, 0x2a]);
+
+        videoDc?.emitMessage(
+            encodeNlwcChunk(
+                {
+                    chunkCount: 1,
+                    chunkIdx: 0,
+                    codec: NLWC_CODEC_ID.H264_AVCC,
+                    flags: NLWC_FLAG.DESC,
+                    frameId: 0,
+                    hostDrawMs: 101
+                },
+                desc1080
+            )
+        );
+        videoDc?.emitMessage(
+            encodeNlwcChunk(
+                {
+                    chunkCount: 1,
+                    chunkIdx: 0,
+                    codec: NLWC_CODEC_ID.H264_AVCC,
+                    flags: NLWC_FLAG.KEY,
+                    frameId: 10,
+                    hostDrawMs: 102
+                },
+                new Uint8Array([0x65, 0x01])
+            )
+        );
+        await flush();
+
+        const firstDecoder = env.decoders[0];
+
+        expect(firstDecoder?.configs[0]?.codec).toBe('avc1.64002a');
+        expect(firstDecoder?.resetCount()).toBe(0);
+
+        // Identical repeated DESC is a zero-stall no-op.
+        videoDc?.emitMessage(
+            encodeNlwcChunk(
+                {
+                    chunkCount: 1,
+                    chunkIdx: 0,
+                    codec: NLWC_CODEC_ID.H264_AVCC,
+                    flags: NLWC_FLAG.DESC,
+                    frameId: 11,
+                    hostDrawMs: 103
+                },
+                new Uint8Array([0x01, 0x64, 0x00, 0x2a])
+            )
+        );
+        expect(firstDecoder?.resetCount()).toBe(0);
+
+        // Queue a pending rAF frame and send a changed 4K DESC -> closes pending frame & calls reset().
+        const pendingFrame = createFakeVideoFrame(10 * 16_667, 1920, 1080);
+
+        firstDecoder?.emitOutput(pendingFrame);
+        expect(pendingFrame.closedCount()).toBe(0);
+
+        firstDecoder?.setResetThrows(true);
+        videoDc?.emitMessage(
+            encodeNlwcChunk(
+                {
+                    chunkCount: 1,
+                    chunkIdx: 0,
+                    codec: NLWC_CODEC_ID.H264_AVCC,
+                    flags: NLWC_FLAG.DESC,
+                    frameId: 12,
+                    hostDrawMs: 104
+                },
+                new Uint8Array([0x01, 0x64, 0x00, 0x34])
+            )
+        );
+        expect(pendingFrame.closedCount()).toBe(1);
+        expect(firstDecoder?.resetCount()).toBe(1);
+
+        // New keyframe reconfigures at 4K60 Level 5.2 (avc1.640034).
+        remoteVideoUDc.emitMessage(
+            encodeNlwcChunk(
+                {
+                    chunkCount: 1,
+                    chunkIdx: 0,
+                    codec: NLWC_CODEC_ID.H264_AVCC,
+                    flags: NLWC_FLAG.KEY,
+                    frameId: 13,
+                    hostDrawMs: 105
+                },
+                new Uint8Array([0x65, 0x02])
+            )
+        );
+        await flush();
+        expect(firstDecoder?.configs[1]?.codec).toBe('avc1.640034');
+
+        // Self-healing recovery: first decoder error spawns decoder #2, closes old decoder and emits STREAM_KEYFRAME.
+        env.advanceTime(300);
+        firstDecoder?.emitError(new Error('corrupt unordered packet'));
+        expect(firstDecoder?.closedCount()).toBe(1);
+        expect(env.decoders).toHaveLength(2);
+        expect(keyframeRequests.slice(-1)[0]).toEqual({
+            frameId: null,
+            reason: 'decoder-error',
+            sessionId: 's-unordered',
+            type: 'STREAM_KEYFRAME'
+        });
+
+        // Stale output/error from replaced decoder #1 is safely closed/ignored.
+        const staleFrame = createFakeVideoFrame(13 * 16_667, 3840, 2160);
+
+        firstDecoder?.emitOutput(staleFrame);
+        firstDecoder?.emitError(new Error('stale error'));
+        expect(staleFrame.closedCount()).toBe(1);
+        expect(env.decoders).toHaveLength(2);
+
+        // Recovered decoder #2 configures and renders a 4K frame.
+        videoDc?.emitMessage(
+            encodeNlwcChunk(
+                {
+                    chunkCount: 1,
+                    chunkIdx: 0,
+                    codec: NLWC_CODEC_ID.H264_AVCC,
+                    flags: NLWC_FLAG.KEY,
+                    frameId: 14,
+                    hostDrawMs: 106
+                },
+                new Uint8Array([0x65, 0x03])
+            )
+        );
+        await flush();
+
+        const recoveredFrame = createFakeVideoFrame(14 * 16_667, 3840, 2160);
+
+        env.decoders[1]?.emitOutput(recoveredFrame);
+        env.fireRaf();
+        expect(recoveredFrame.closedCount()).toBe(1);
+
+        const metrics = await started.session.getMetrics();
+
+        expect(metrics.state).not.toBe('failed');
+        expect(metrics.metrics).toMatchObject({
+            frameHeight: 2160,
+            frameWidth: 3840,
+            keyframeRequests: 2,
+            render: 'webgl2',
+            unorderedVideo: true
+        });
+
+        // Verify stop closes any remaining pending rAF frame on stop.
+        const stopPendingFrame = createFakeVideoFrame(15 * 16_667, 3840, 2160);
+
+        env.decoders[1]?.emitOutput(stopPendingFrame);
+        started.session.stop();
+        expect(stopPendingFrame.closedCount()).toBe(1);
+    });
+
+    test('aborts stale in-flight isConfigSupported when a newer DESC supersedes it', async () => {
+        const resolvers: ((v: { supported: boolean }) => void)[] = [];
+        const env = createFakeStreamEnv({
+            isConfigSupported: () =>
+                new Promise((resolve) => {
+                    resolvers.push(resolve);
+                })
+        });
+        const stage = createFakeStage();
+        const started = await startWebCodecsDcSession(env.scope, stage.port, {
+            audio: false,
+            audioRender: 'auto',
+            hintMs: null,
+            mode: 'webcodecs-dc',
+            onIceCandidate: () => undefined,
+            onKeyframeRequest: () => undefined,
+            onRendering: () => undefined,
+            present: 'immediate',
+            render: '2d',
+            sessionId: 's-gen',
+            unorderedVideo: false
+        });
+        const videoDc = env.pcs[0]?.channels.find((ch) => ch.label === 'video');
+
+        videoDc?.emitMessage(
+            encodeNlwcChunk(
+                {
+                    chunkCount: 1,
+                    chunkIdx: 0,
+                    codec: NLWC_CODEC_ID.H264_AVCC,
+                    flags: NLWC_FLAG.DESC,
+                    frameId: 0,
+                    hostDrawMs: 1
+                },
+                new Uint8Array([0x01, 0x64, 0x00, 0x2a])
+            )
+        );
+        videoDc?.emitMessage(
+            encodeNlwcChunk(
+                {
+                    chunkCount: 1,
+                    chunkIdx: 0,
+                    codec: NLWC_CODEC_ID.H264_AVCC,
+                    flags: NLWC_FLAG.KEY,
+                    frameId: 1,
+                    hostDrawMs: 2
+                },
+                new Uint8Array([1])
+            )
+        );
+        // Newer DESC arrives while gen 1 isConfigSupported is still pending.
+        videoDc?.emitMessage(
+            encodeNlwcChunk(
+                {
+                    chunkCount: 1,
+                    chunkIdx: 0,
+                    codec: NLWC_CODEC_ID.H264_AVCC,
+                    flags: NLWC_FLAG.DESC,
+                    frameId: 2,
+                    hostDrawMs: 3
+                },
+                new Uint8Array([0x01, 0x64, 0x00, 0x34])
+            )
+        );
+        videoDc?.emitMessage(
+            encodeNlwcChunk(
+                {
+                    chunkCount: 1,
+                    chunkIdx: 0,
+                    codec: NLWC_CODEC_ID.H264_AVCC,
+                    flags: NLWC_FLAG.KEY,
+                    frameId: 3,
+                    hostDrawMs: 4
+                },
+                new Uint8Array([2])
+            )
+        );
+
+        // Resolve stale gen 1 first, then gen 2.
+        resolvers[0]?.({ supported: true });
+        await flush();
+        expect(env.decoders[0]?.configs).toHaveLength(0);
+
+        resolvers[1]?.({ supported: true });
+        await flush();
+        expect(env.decoders[0]?.configs).toHaveLength(1);
+        expect(env.decoders[0]?.configs[0]?.codec).toBe('avc1.640034');
 
         started.session.stop();
     });

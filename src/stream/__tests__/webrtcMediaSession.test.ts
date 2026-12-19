@@ -18,10 +18,12 @@ describe('startWebRtcMediaSession', () => {
                 hintMs: null,
                 mode: 'webrtc-media',
                 onIceCandidate: () => undefined,
+                onKeyframeRequest: () => undefined,
                 onRendering: () => undefined,
                 present: 'immediate',
                 render: 'video',
-                sessionId: 's-1'
+                sessionId: 's-1',
+                unorderedVideo: false
             })
         ).rejects.toThrow('WebRTC is not supported on this device');
 
@@ -34,10 +36,12 @@ describe('startWebRtcMediaSession', () => {
                 hintMs: null,
                 mode: 'webrtc-media',
                 onIceCandidate: () => undefined,
+                onKeyframeRequest: () => undefined,
                 onRendering: () => undefined,
                 present: 'immediate',
                 render: 'video',
-                sessionId: 's-2'
+                sessionId: 's-2',
+                unorderedVideo: false
             })
         ).rejects.toThrow('WebRTC is not supported on this device');
     });
@@ -52,12 +56,14 @@ describe('startWebRtcMediaSession', () => {
             hintMs: 10,
             mode: 'webrtc-media',
             onIceCandidate: () => undefined,
+            onKeyframeRequest: () => undefined,
             onRendering: () => {
                 renderingCalls += 1;
             },
             present: 'immediate',
             render: 'video',
-            sessionId: 's-1'
+            sessionId: 's-1',
+            unorderedVideo: false
         });
         const pc = env.pcs[0];
 
@@ -226,10 +232,12 @@ describe('startWebRtcMediaSession', () => {
                 hintMs: null,
                 mode: 'webrtc-media',
                 onIceCandidate: () => undefined,
+                onKeyframeRequest: () => undefined,
                 onRendering: () => undefined,
                 present: 'immediate',
                 render: 'video',
-                sessionId: 's-fail'
+                sessionId: 's-fail',
+                unorderedVideo: false
             })
         ).rejects.toThrow('offer failed');
         expect(failStage.clearCalls()).toBe(1);
@@ -242,10 +250,12 @@ describe('startWebRtcMediaSession', () => {
             hintMs: null,
             mode: 'webrtc-media',
             onIceCandidate: () => undefined,
+            onKeyframeRequest: () => undefined,
             onRendering: () => undefined,
             present: 'immediate',
             render: 'video',
-            sessionId: 's-stop-guard'
+            sessionId: 's-stop-guard',
+            unorderedVideo: false
         });
         const pc = env.pcs[0];
         const metaChannel = pc?.channels[0];
@@ -302,10 +312,12 @@ describe('startWebRtcMediaSession', () => {
                 hintMs: null,
                 mode: 'webrtc-media',
                 onIceCandidate: () => undefined,
+                onKeyframeRequest: () => undefined,
                 onRendering: () => undefined,
                 present: 'immediate',
                 render: 'video',
-                sessionId: 's-rvfc-guard'
+                sessionId: 's-rvfc-guard',
+                unorderedVideo: false
             }
         );
         const leakyPc = env.pcs[1];

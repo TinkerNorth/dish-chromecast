@@ -16,6 +16,7 @@ import type {
     StreamOfferResult,
     StreamStartRequest
 } from '../stream/types';
+import type { OverlayDisplayModel, OverlayRenderer } from '../ui/overlay';
 import type { ScreenRenderer } from '../ui/screen';
 
 export type FakeCastCall =
@@ -48,6 +49,12 @@ export interface FakeCastRuntime {
     readonly setSendThrows: (error: Error | undefined) => void;
     readonly startedWith: string[];
     readonly stopCalls: () => number;
+}
+
+export interface FakeOverlayRenderer {
+    readonly hideCalls: () => number;
+    readonly overlay: OverlayRenderer;
+    readonly rendered: OverlayDisplayModel[];
 }
 
 export interface FakeRenderer {
@@ -223,6 +230,28 @@ export function createFakeCastRuntime(
         },
         startedWith,
         stopCalls: (): number => stops
+    };
+}
+
+/**
+ * Create an overlay renderer fake recording renders and hide calls.
+ * @returns The fake and its OverlayRenderer port.
+ */
+export function createFakeOverlayRenderer(): FakeOverlayRenderer {
+    const rendered: OverlayDisplayModel[] = [];
+    let hides = 0;
+
+    return {
+        hideCalls: (): number => hides,
+        overlay: {
+            hide: (): void => {
+                hides += 1;
+            },
+            render: (model: OverlayDisplayModel): void => {
+                rendered.push(model);
+            }
+        },
+        rendered
     };
 }
 

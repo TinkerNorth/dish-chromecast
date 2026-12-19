@@ -1,11 +1,17 @@
 import type { CastCustomMessage, CastRuntimePort } from '../cast/types';
 import {
+    buildOverlayViewModel,
+    computeOverlayPhase,
+    OVERLAY_REFRESH_MS
+} from '../domain/overlay';
+import {
     NORTHERN_LIGHT_NAMESPACE,
     parseCommand,
     type OutgoingMessage,
     type ReceiverPhase,
     type StreamAnswerCommand,
     type StreamIceCommand,
+    type StreamOverlayMode,
     type StreamStartCommand
 } from '../domain/protocol';
 import {
@@ -24,7 +30,8 @@ import {
     type ProbeRunner
 } from '../probe/runProbe';
 import { summarizeOutcome } from '../probe/summary';
-import type { StreamEnginePort } from '../stream/types';
+import type { StreamEnginePort, StreamMetricsSnapshot } from '../stream/types';
+import type { OverlayRenderer } from '../ui/overlay';
 import type { ScreenRenderer } from '../ui/screen';
 
 export type { ProbeRunner };
@@ -38,6 +45,8 @@ export interface TimerPort {
 
 export interface ReceiverDependencies {
     readonly castRuntime: CastRuntimePort;
+    readonly now: () => number;
+    readonly overlay: OverlayRenderer;
     readonly renderer: ScreenRenderer;
     readonly runProbe: ProbeRunner;
     readonly streamEngine: StreamEnginePort;
@@ -63,6 +72,7 @@ export function createReceiver(deps: ReceiverDependencies): Receiver {
     let activeSessionId: string | null = null;
     let boundSenderId: string | null = null;
     let leaveTimer: number | null = null;
+    let overlayTimer: number | null = null;
     let phase: ReceiverPhase = 'starting';
     let probeCancel: ReturnType<typeof createProbeCancelController> | null =
         null;
@@ -102,10 +112,66 @@ export function createReceiver(deps: ReceiverDependencies): Receiver {
             leaveTimer = null;
         }
     };
+    const stopOverlay = (): void => {
+        if (overlayTimer !== null) {
+            deps.timers.clear(overlayTimer);
+            overlayTimer = null;
+        }
+
+        deps.overlay.hide();
+    };
+    const refreshOverlay = async (
+        myGeneration: number,
+        mode: StreamOverlayMode,
+        startedAtMs: number
+    ): Promise<void> => {
+        const scheduleNext = (): void => {
+            overlayTimer = deps.timers.schedule(() => {
+                overlayTimer = null;
+                void refreshOverlay(myGeneration, mode, startedAtMs);
+            }, OVERLAY_REFRESH_MS);
+        };
+
+        let snapshot: StreamMetricsSnapshot;
+
+        try {
+            snapshot = await deps.streamEngine.getMetrics();
+        } catch {
+            if (
+                !stopped &&
+                streamGeneration === myGeneration &&
+                computeOverlayPhase(
+                    mode,
+                    Math.max(0, deps.now() - startedAtMs)
+                ) !== 'hidden'
+            ) {
+                scheduleNext();
+            }
+
+            return;
+        }
+
+        if (stopped || streamGeneration !== myGeneration) {
+            return;
+        }
+
+        const model = buildOverlayViewModel(
+            mode,
+            snapshot,
+            Math.max(0, deps.now() - startedAtMs)
+        );
+
+        deps.overlay.render(model);
+
+        if (model.phase !== 'hidden') {
+            scheduleNext();
+        }
+    };
     const stopStream = (restoreUi: boolean): void => {
         streamGeneration += 1;
         activeSessionId = null;
         boundSenderId = null;
+        stopOverlay();
 
         try {
             deps.streamEngine.stop();
@@ -268,6 +334,7 @@ export function createReceiver(deps: ReceiverDependencies): Receiver {
 
         boundSenderId = senderId;
         activeSessionId = sessionId;
+        stopOverlay();
         deps.renderer.setHidden(false);
         showPhase('streaming', 'Starting stream');
 
@@ -284,16 +351,33 @@ export function createReceiver(deps: ReceiverDependencies): Receiver {
 
                     reply(senderId, ice);
                 },
+                onKeyframeRequest: (keyframe): void => {
+                    if (stopped || streamGeneration !== myGeneration) {
+                        return;
+                    }
+
+                    reply(senderId, keyframe);
+                },
                 onRendering: (): void => {
                     if (stopped || streamGeneration !== myGeneration) {
                         return;
                     }
 
                     deps.renderer.setHidden(true);
+
+                    if (command.overlay !== 'off') {
+                        stopOverlay();
+                        void refreshOverlay(
+                            myGeneration,
+                            command.overlay,
+                            deps.now()
+                        );
+                    }
                 },
                 present: command.present,
                 render: command.render,
-                sessionId
+                sessionId,
+                unorderedVideo: command.unorderedVideo
             });
 
             if (stopped || streamGeneration !== myGeneration) {
