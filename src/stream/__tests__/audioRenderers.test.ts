@@ -428,27 +428,38 @@ describe('createWebCodecsAudioPipeline', () => {
         );
 
         expect(env.encodedAudioChunks[1]?.type).toBe('delta');
-        expect(env.encodedAudioChunks[1]?.timestamp).toBe(20_000);
+        expect(env.encodedAudioChunks[1]?.timestamp).toBe(10_000);
         expect(env.encodedAudioChunks[2]?.type).toBe('key');
-        expect(env.encodedAudioChunks[2]?.timestamp).toBe(60_000);
+        expect(env.encodedAudioChunks[2]?.timestamp).toBe(30_000);
 
-        const out1 = createFakeAudioData(0, { numberOfChannels: 6 });
-        const outUntracked = createFakeAudioData(999_999, {
+        const out1 = createFakeAudioData(0, {
+            duration: 5000,
             numberOfChannels: 6
         });
-        const outThrow = createFakeAudioData(20_000, {
+        const outShiftedFifo = createFakeAudioData(4999, {
+            duration: 0,
+            numberOfChannels: 6
+        });
+        const outThrow = createFakeAudioData(30_000, {
             copyThrows: true,
+            duration: 5000,
+            numberOfChannels: 6
+        });
+        const outEmptyQueue = createFakeAudioData(999_999, {
+            duration: Number.NaN,
             numberOfChannels: 6
         });
 
         env.advanceTime(3);
         decoder?.emitOutput(out1);
-        decoder?.emitOutput(outUntracked);
+        decoder?.emitOutput(outShiftedFifo);
         decoder?.emitOutput(outThrow);
+        decoder?.emitOutput(outEmptyQueue);
 
         expect(out1.closedCount()).toBe(1);
-        expect(outUntracked.closedCount()).toBe(1);
+        expect(outShiftedFifo.closedCount()).toBe(1);
         expect(outThrow.closedCount()).toBe(1);
+        expect(outEmptyQueue.closedCount()).toBe(1);
 
         const metricsAfter = pipeline.getMetrics();
 
@@ -457,7 +468,7 @@ describe('createWebCodecsAudioPipeline', () => {
             audioChannels: 6,
             audioCodec: 'opus',
             audioError: 'copyTo failed',
-            audioFramesDecoded: 3,
+            audioFramesDecoded: 4,
             audioFramesDropped: 2,
             audioOutputLatencyMs: 20,
             audioRender: 'webaudio'
@@ -465,12 +476,25 @@ describe('createWebCodecsAudioPipeline', () => {
         expect(metricsAfter.audioDecodeP50Ms).not.toBeNull();
         expect(metricsAfter.audioArrivalE2eP50Ms).not.toBeNull();
 
+        // Next Opus packet before reconfiguration uses observed 5000 us step from out1.
+        pipeline.pushPacket(
+            makePacket({
+                channels: 6,
+                codec: NLWA_CODEC_ID.OPUS,
+                flags: 0,
+                frameId: 14,
+                hostCaptureMs: 5066
+            }),
+            1070
+        );
+        expect(env.encodedAudioChunks[3]?.timestamp).toBe(35_000);
+
         pipeline.pushPacket(
             makePacket({
                 channels: 2,
                 codec: NLWA_CODEC_ID.OPUS,
                 flags: 0,
-                frameId: 14
+                frameId: 15
             }),
             1080
         );
@@ -478,6 +502,8 @@ describe('createWebCodecsAudioPipeline', () => {
 
         expect(decoder?.configs).toHaveLength(2);
         expect(decoder?.configs[1]?.description).toBeUndefined();
+        // Reconfigure reset Opus default step to 10_000 us.
+        expect(env.encodedAudioChunks[4]?.timestamp).toBe(45_000);
 
         const descA = new Uint8Array([0x11, 0x90]);
         const descB = new Uint8Array([0x11, 0x91]);
@@ -498,7 +524,7 @@ describe('createWebCodecsAudioPipeline', () => {
                 channels: 2,
                 codec: NLWA_CODEC_ID.AAC,
                 flags: NLWA_FLAG.KEY,
-                frameId: 15,
+                frameId: 16,
                 payload: new Uint8Array([0x21, 0x00])
             }),
             1091
@@ -509,6 +535,8 @@ describe('createWebCodecsAudioPipeline', () => {
         expect([...(decoder?.configs[2]?.description ?? [])]).toEqual([
             0x11, 0x90
         ]);
+        // AAC 48 kHz initializes default step to round(1024 / 48000 * 1e6) = 21333 us.
+        expect(env.encodedAudioChunks[5]?.timestamp).toBe(66_333);
 
         pipeline.pushPacket(
             makePacket({
@@ -525,7 +553,7 @@ describe('createWebCodecsAudioPipeline', () => {
                 channels: 2,
                 codec: NLWA_CODEC_ID.AAC,
                 flags: NLWA_FLAG.KEY,
-                frameId: 16,
+                frameId: 17,
                 payload: new Uint8Array([0x21, 0x01])
             }),
             1093
@@ -548,7 +576,7 @@ describe('createWebCodecsAudioPipeline', () => {
                 channels: 2,
                 codec: NLWA_CODEC_ID.AAC,
                 flags: NLWA_FLAG.KEY,
-                frameId: 17,
+                frameId: 18,
                 payload: new Uint8Array([0x21, 0x02])
             }),
             1095
@@ -571,7 +599,7 @@ describe('createWebCodecsAudioPipeline', () => {
                 channels: 2,
                 codec: NLWA_CODEC_ID.AAC,
                 flags: NLWA_FLAG.KEY,
-                frameId: 18,
+                frameId: 19,
                 payload: new Uint8Array([0x21, 0x03])
             }),
             1097
@@ -584,7 +612,7 @@ describe('createWebCodecsAudioPipeline', () => {
                 channels: 2,
                 codec: NLWA_CODEC_ID.AAC,
                 flags: NLWA_FLAG.KEY,
-                frameId: 19,
+                frameId: 20,
                 payload: new Uint8Array([0xff, 0xf1, 0x50, 0x80, 0x00, 0x1f]),
                 sampleRate: 44_100
             }),
@@ -610,7 +638,7 @@ describe('createWebCodecsAudioPipeline', () => {
                 channels: 2,
                 codec: NLWA_CODEC_ID.AAC,
                 flags: NLWA_FLAG.KEY,
-                frameId: 20,
+                frameId: 21,
                 payload: new Uint8Array([0x21, 0x04]),
                 sampleRate: 44_100
             }),
@@ -624,7 +652,7 @@ describe('createWebCodecsAudioPipeline', () => {
                 channels: 6,
                 codec: NLWA_CODEC_ID.AAC,
                 flags: NLWA_FLAG.KEY,
-                frameId: 21,
+                frameId: 22,
                 payload: new Uint8Array([0x21, 0x05]),
                 sampleRate: 48_000
             }),
@@ -642,7 +670,7 @@ describe('createWebCodecsAudioPipeline', () => {
                 channels: 6,
                 codec: NLWA_CODEC_ID.AAC,
                 flags: NLWA_FLAG.KEY,
-                frameId: 22
+                frameId: 23
             }),
             1104
         );

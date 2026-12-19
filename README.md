@@ -59,17 +59,18 @@ The report is JSON with `schema: 1`, `receiverVersion`, `startedAt`, `finishedAt
 
 Senders talk to the receiver on `urn:x-cast:com.tinkernorth.northernlight`. Every message is a JSON object with a `type` and an optional `requestId` (1 to 64 letters, digits or `_.:-`, or `null` when absent), which the reply carries back.
 
-| Message         | Reply                                                                                                                       |
-| --------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| `PING`          | `STATUS` with `phase` (`starting`, `ready`, `probing` or `streaming`) and `version`                                         |
-| `PROBE`         | `CAPABILITIES` with `report`, the same report the probe page produces                                                       |
-| `STREAM_START`  | `STREAM_OFFER` with `sdp` and `sessionId` (supports `webrtc-media` and `webcodecs-dc`, optional `audio` and `audioRender`)  |
-| `STREAM_ANSWER` | `STREAM_ACK` after applying the sender's SDP answer                                                                         |
-| `STREAM_ICE`    | Trickles remote ICE candidates to the active session (`STREAM_ACK` when `requestId` is set)                                 |
-| `STREAM_STATS`  | `STREAM_METRICS` with live video and WebCodecs audio telemetry (`audioCodec`, `audioRender`, `audioFramesDecoded`, latency) |
-| `STREAM_STOP`   | `STATUS` after tearing down the active stream session and restoring the idle screen                                         |
-| `STOP`          | None; the receiver closes                                                                                                   |
-| Other           | `ERROR` with `message`                                                                                                      |
+| Message           | Direction          | Description                                                                                                                                                                                                                                                        |
+| ----------------- | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `PING`            | Sender -> Receiver | Replies with `STATUS` (`phase`: `starting`, `ready`, `probing` or `streaming`, and `version`)                                                                                                                                                                      |
+| `PROBE`           | Sender -> Receiver | Replies with `CAPABILITIES` containing `report`, the same capability report produced by `probe.html`                                                                                                                                                               |
+| `STREAM_START`    | Sender -> Receiver | Replies with `STREAM_OFFER` (`sdp`, `sessionId`); supports `webrtc-media` and `webcodecs-dc`, `render` (`auto`, `video`, `2d`, `webgl2`, `webgpu`, `mstg`), `present`, `audio`, `audioRender`, `unorderedVideo`, `overlay` (`off`, `intro`, `pinned`) and `hintMs` |
+| `STREAM_ANSWER`   | Sender -> Receiver | Replies with `STREAM_ACK` after applying the sender's SDP answer                                                                                                                                                                                                   |
+| `STREAM_ICE`      | Bidirectional      | Trickles ICE candidates (`STREAM_ACK` returned for inbound candidates when `requestId` is set)                                                                                                                                                                     |
+| `STREAM_KEYFRAME` | Receiver -> Sender | Unsolicited rate-limited keyframe request (`sessionId`, `reason`, `frameId`) on unordered reassembly timeout, missing keyframe or decoder recovery                                                                                                                 |
+| `STREAM_STATS`    | Sender -> Receiver | Replies with `STREAM_METRICS` carrying live video, resolution, IDR counter and WebCodecs audio telemetry                                                                                                                                                           |
+| `STREAM_STOP`     | Sender -> Receiver | Tears down the active stream session, hides the overlay HUD, restores the idle screen and replies with `STATUS`                                                                                                                                                    |
+| `STOP`            | Sender -> Receiver | Closes the receiver with no reply                                                                                                                                                                                                                                  |
+| Other             | Sender -> Receiver | Replies with `ERROR` and a validation `message`                                                                                                                                                                                                                    |
 
 The receiver closes itself when its last sender disconnects on purpose, and 30 seconds after the last sender vanished without saying so, so it is never left running on a shared TV.
 

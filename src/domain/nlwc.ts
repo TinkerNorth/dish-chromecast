@@ -167,6 +167,13 @@ const CODEC_TABLE: ReadonlyMap<number, NlwcCodecSpec> = new Map<
     ]
 ]);
 
+const CODEC_FALLBACKS: Record<NlwcCodecFamily, readonly string[]> =
+    Object.freeze({
+        avc: Object.freeze(['avc1.640034', 'avc1.64002a']),
+        hevc: Object.freeze(['hvc1.1.6.L153.B0', 'hvc1.1.6.L120.90']),
+        vp9: Object.freeze(['vp09.00.51.08', 'vp09.00.41.08'])
+    });
+
 export interface NlwcChunkHeader {
     readonly chunkCount: number;
     readonly chunkIdx: number;
@@ -189,10 +196,28 @@ export interface NlwcFrame {
     readonly payload: Uint8Array;
 }
 
+export type NlwcDropReason = 'incomplete-frame' | 'reassembly-timeout';
+
+export interface NlwcDroppedFrame {
+    readonly frameId: number;
+    readonly reason: NlwcDropReason;
+}
+
 export interface NlwcFrameReassembler {
+    readonly drainDrops: () => readonly NlwcDroppedFrame[];
     readonly droppedIncomplete: () => number;
-    readonly push: (message: NlwcChunkMessage) => NlwcFrame | null;
+    readonly pruneExpired: (nowMs: number) => number;
+    readonly push: (
+        message: NlwcChunkMessage,
+        nowMs?: number
+    ) => NlwcFrame | null;
     readonly reset: () => void;
+}
+
+export interface KeyframeRequestGate {
+    readonly count: () => number;
+    readonly reset: () => void;
+    readonly tryAcquire: (nowMs: number) => boolean;
 }
 
 export interface NlwaHeader {
@@ -268,6 +293,120 @@ export interface SampleWindow {
  */
 export function lookupNlwcCodec(codecId: number): NlwcCodecSpec | null {
     return CODEC_TABLE.get(codecId) ?? null;
+}
+
+/**
+ * Compare two nullable byte arrays for exact byte-for-byte equality.
+ * @param left - First byte array or null.
+ * @param right - Second byte array or null.
+ * @returns True when both are null or have identical lengths and bytes.
+ */
+export function bytesEqual(
+    left: Uint8Array | null,
+    right: Uint8Array | null
+): boolean {
+    if (left === right) {
+        return true;
+    }
+
+    if (left === null || right === null) {
+        return false;
+    }
+
+    if (left.byteLength !== right.byteLength) {
+        return false;
+    }
+
+    for (let idx = 0; idx < left.byteLength; idx += 1) {
+        if (left[idx] !== right[idx]) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+/**
+ * Parse an exact WebCodecs codec string from an ISO avcC or hvcC description.
+ * @param spec - NLWC video codec specification.
+ * @param description - Optional codec configuration record bytes.
+ * @returns Exact codec string when recognized, or null.
+ */
+function parseExactNlwcCodec(
+    spec: NlwcCodecSpec,
+    description: Uint8Array | null
+): string | null {
+    if (description === null) {
+        return null;
+    }
+
+    if (
+        spec.family === 'avc' &&
+        description.byteLength >= 4 &&
+        description[0] === 1
+    ) {
+        const view = new DataView(
+            description.buffer,
+            description.byteOffset,
+            4
+        );
+        const profile = view.getUint8(1).toString(16).padStart(2, '0');
+        const compat = view.getUint8(2).toString(16).padStart(2, '0');
+        const level = view.getUint8(3).toString(16).padStart(2, '0');
+
+        return `avc1.${profile}${compat}${level}`;
+    }
+
+    if (
+        spec.family === 'hevc' &&
+        description.byteLength >= 13 &&
+        description[0] === 1
+    ) {
+        const level = new DataView(
+            description.buffer,
+            description.byteOffset,
+            13
+        ).getUint8(12);
+
+        if (level > 0) {
+            return `hvc1.1.6.L${level}.B0`;
+        }
+    }
+
+    return null;
+}
+
+/**
+ * Derive ordered WebCodecs VideoDecoder codec candidates for an NLWC stream:
+ * exact profile/level parsed from avcC/hvcC when available, followed by
+ * 4K60-capable levels and then 1080p60 fallback levels.
+ * @param spec - NLWC video codec specification.
+ * @param description - Optional avcC or hvcC configuration record bytes.
+ * @returns Frozen deduplicated array of candidate codec strings.
+ */
+export function deriveNlwcCodecCandidates(
+    spec: NlwcCodecSpec,
+    description: Uint8Array | null = null
+): readonly string[] {
+    const candidates: string[] = [];
+    const add = (codec: string): void => {
+        if (!candidates.includes(codec)) {
+            candidates.push(codec);
+        }
+    };
+    const exact = parseExactNlwcCodec(spec, description);
+
+    if (exact !== null) {
+        add(exact);
+    }
+
+    for (const fallback of CODEC_FALLBACKS[spec.family]) {
+        add(fallback);
+    }
+
+    add(spec.codec);
+
+    return Object.freeze(candidates);
 }
 
 /**
@@ -599,6 +738,7 @@ interface PendingFrameEntry {
     readonly chunkCount: number;
     readonly chunks: Map<number, Uint8Array>;
     readonly codec: number;
+    readonly firstSeenMs: number;
     readonly flags: number;
     readonly frameId: number;
     readonly hostDrawMs: number;
@@ -606,31 +746,90 @@ interface PendingFrameEntry {
 }
 
 /**
- * Create a bounded reassembler for single-chunk and multi-chunk NLWC frames.
+ * Create a bounded timed reassembler for single-chunk and multi-chunk NLWC frames.
  * @param maxPending - Maximum incomplete frames retained simultaneously.
+ * @param maxAgeMs - Maximum milliseconds an incomplete frame stays pending before timeout.
  * @returns Frozen NlwcFrameReassembler.
  */
-export function createFrameReassembler(maxPending = 32): NlwcFrameReassembler {
+export function createFrameReassembler(
+    maxPending = 32,
+    maxAgeMs = 80
+): NlwcFrameReassembler {
     const limit = Math.max(1, Math.floor(maxPending));
+    const ageLimitMs = Math.max(0, maxAgeMs);
+    const drops: NlwcDroppedFrame[] = [];
     const pending = new Map<string, PendingFrameEntry>();
     let incompleteDropped = 0;
 
+    const pruneExpired = (nowMs: number): number => {
+        if (ageLimitMs <= 0 || !Number.isFinite(nowMs) || nowMs <= 0) {
+            return 0;
+        }
+
+        let expired = 0;
+
+        for (const [entryKey, entry] of pending) {
+            if (
+                entry.firstSeenMs > 0 &&
+                nowMs - entry.firstSeenMs >= ageLimitMs
+            ) {
+                pending.delete(entryKey);
+                incompleteDropped += 1;
+                drops.push(
+                    Object.freeze({
+                        frameId: entry.frameId,
+                        reason: 'reassembly-timeout'
+                    })
+                );
+                expired += 1;
+            }
+        }
+
+        return expired;
+    };
+    const purgeOlderPending = (keyFrameId: number): void => {
+        for (const [entryKey, entry] of pending) {
+            if (entry.frameId < keyFrameId) {
+                pending.delete(entryKey);
+                incompleteDropped += 1;
+            }
+        }
+    };
     const evictOldest = (): void => {
         while (pending.size > limit) {
             const oldestKey = expectDefined(
                 pending.keys().next().value,
                 'oldest frame key'
             );
+            const oldest = expectDefined(
+                pending.get(oldestKey),
+                'oldest frame entry'
+            );
 
             pending.delete(oldestKey);
             incompleteDropped += 1;
+            drops.push(
+                Object.freeze({
+                    frameId: oldest.frameId,
+                    reason: 'incomplete-frame'
+                })
+            );
         }
     };
 
     return Object.freeze({
+        drainDrops: (): readonly NlwcDroppedFrame[] =>
+            Object.freeze(drops.splice(0)),
         droppedIncomplete: (): number => incompleteDropped,
-        push: (message: NlwcChunkMessage): NlwcFrame | null => {
+        pruneExpired,
+        push: (message: NlwcChunkMessage, nowMs = 0): NlwcFrame | null => {
             if (message.chunkCount === 1) {
+                if ((message.flags & NLWC_FLAG.KEY) !== 0) {
+                    purgeOlderPending(message.frameId);
+                }
+
+                pruneExpired(nowMs);
+
                 return Object.freeze({
                     codec: message.codec,
                     flags: message.flags,
@@ -640,6 +839,8 @@ export function createFrameReassembler(maxPending = 32): NlwcFrameReassembler {
                 });
             }
 
+            pruneExpired(nowMs);
+
             const key = `${message.frameId}:${message.flags}`;
             let entry = pending.get(key);
 
@@ -648,6 +849,7 @@ export function createFrameReassembler(maxPending = 32): NlwcFrameReassembler {
                     chunkCount: message.chunkCount,
                     chunks: new Map<number, Uint8Array>(),
                     codec: message.codec,
+                    firstSeenMs: nowMs,
                     flags: message.flags,
                     frameId: message.frameId,
                     hostDrawMs: message.hostDrawMs,
@@ -674,6 +876,10 @@ export function createFrameReassembler(maxPending = 32): NlwcFrameReassembler {
 
             pending.delete(key);
 
+            if ((entry.flags & NLWC_FLAG.KEY) !== 0) {
+                purgeOlderPending(entry.frameId);
+            }
+
             const merged = new Uint8Array(entry.totalBytes);
             let offset = 0;
 
@@ -697,7 +903,44 @@ export function createFrameReassembler(maxPending = 32): NlwcFrameReassembler {
         },
         reset: (): void => {
             pending.clear();
+            drops.length = 0;
             incompleteDropped = 0;
+        }
+    });
+}
+
+/**
+ * Create a rate limiter gating receiver-to-sender STREAM_KEYFRAME requests to
+ * at most one emission per minIntervalMs window.
+ * @param minIntervalMs - Minimum milliseconds between permitted emissions (default 250).
+ * @returns Frozen KeyframeRequestGate.
+ */
+export function createKeyframeRequestGate(
+    minIntervalMs = 250
+): KeyframeRequestGate {
+    const intervalMs = Math.max(0, minIntervalMs);
+    let lastSentAtMs: number | null = null;
+    let sentCount = 0;
+
+    return Object.freeze({
+        count: (): number => sentCount,
+        reset: (): void => {
+            lastSentAtMs = null;
+            sentCount = 0;
+        },
+        tryAcquire: (nowMs: number): boolean => {
+            if (!Number.isFinite(nowMs)) {
+                return false;
+            }
+
+            if (lastSentAtMs !== null && nowMs - lastSentAtMs < intervalMs) {
+                return false;
+            }
+
+            lastSentAtMs = nowMs;
+            sentCount += 1;
+
+            return true;
         }
     });
 }

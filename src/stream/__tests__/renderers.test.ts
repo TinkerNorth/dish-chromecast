@@ -20,10 +20,13 @@ describe('createWebCodecsRenderer', () => {
         );
 
         expect(Object.isFrozen(renderer)).toBe(true);
+        expect(renderer.kind).toBe('2d');
 
         const frame1 = createFakeVideoFrame(1, 1280, 720);
         const frame2 = createFakeVideoFrame(2, 1280, 720);
+        const zeroFrame = createFakeVideoFrame(3, 0, 720);
 
+        renderer.render(zeroFrame);
         renderer.render(frame1);
         renderer.render(frame2);
         expect(stage.drawnFrames).toHaveLength(2);
@@ -52,16 +55,40 @@ describe('createWebCodecsRenderer', () => {
             null
         );
 
+        expect(renderer.kind).toBe('webgl2');
+        renderer.render(createFakeVideoFrame(0, 0, 0));
         renderer.render(createFakeVideoFrame(1, 1920, 1080));
         renderer.render(createFakeVideoFrame(2, 1920, 1080));
         expect(glBundle.ops).toContain('viewport:1920x1080');
         expect(glBundle.ops).toContain('texImage2D');
         expect(glBundle.ops).toContain('drawArrays');
 
+        // Transition 1080p -> 1440p -> 4K and verify zero leaked textures.
+        renderer.render(
+            createFakeVideoFrame(3, 2560, 1440, {
+                codedHeight: 1440,
+                codedWidth: 2560
+            })
+        );
+        renderer.render(
+            createFakeVideoFrame(4, 3840, 2160, {
+                codedHeight: 2160,
+                codedWidth: 3840
+            })
+        );
+        expect(glBundle.ops).toContain('viewport:2560x1440');
+        expect(glBundle.ops).toContain('viewport:3840x2160');
+
         renderer.destroy();
         expect(glBundle.ops).toContain('deleteTexture');
         expect(glBundle.ops).toContain('deleteVertexArray');
         expect(glBundle.ops).toContain('deleteProgram');
+        expect(
+            glBundle.ops.filter((op) => op === 'deleteTexture')
+        ).toHaveLength(3);
+        expect(
+            glBundle.ops.filter((op) => op === 'createTexture')
+        ).toHaveLength(3);
         expect(glBundle.lostCount()).toBe(1);
         expect(stage.clearCalls()).toBe(1);
 
@@ -180,11 +207,17 @@ describe('createWebCodecsRenderer', () => {
             null
         );
 
+        expect(renderer.kind).toBe('webgpu');
         expect(renderer.webgpuAdapter?.available).toBe(true);
+        renderer.render(createFakeVideoFrame(0, 1920, 0));
         renderer.render(createFakeVideoFrame(1, 1920, 1080));
         renderer.render(createFakeVideoFrame(2, 1920, 1080));
+        renderer.render(createFakeVideoFrame(3, 3840, 2160));
         expect(gpuBundle.ops).toContain('importExternalTexture');
         expect(gpuBundle.ops).toContain('submit');
+        expect(gpuBundle.ops.filter((op) => op === 'configure')).toHaveLength(
+            3
+        );
 
         renderer.destroy();
         expect(gpuBundle.unconfiguredCount()).toBe(1);
@@ -227,6 +260,9 @@ describe('createWebCodecsRenderer', () => {
             stage.port,
             null
         );
+
+        expect(renderer.kind).toBe('mstg');
+
         const frame = createFakeVideoFrame(1);
 
         renderer.render(frame);
@@ -261,5 +297,33 @@ describe('createWebCodecsRenderer', () => {
             setTimeout(resolve, 0);
         });
         expect(failStage.clearCalls()).toBe(1);
+    });
+
+    test('resolves auto renderer to webgl2 when available and falls back to 2d otherwise', async () => {
+        const env = createFakeStreamEnv();
+        const glBundle = createFakeWebGl2();
+        const webglStage = createFakeStage({
+            canvasContext: (id) => (id === 'webgl2' ? glBundle.gl : null)
+        });
+        const autoGl = await createWebCodecsRenderer(
+            'auto',
+            env.scope,
+            webglStage.port,
+            null
+        );
+
+        expect(autoGl.kind).toBe('webgl2');
+        autoGl.destroy();
+
+        const fallbackStage = createFakeStage();
+        const auto2d = await createWebCodecsRenderer(
+            'auto',
+            env.scope,
+            fallbackStage.port,
+            null
+        );
+
+        expect(auto2d.kind).toBe('2d');
+        auto2d.destroy();
     });
 });

@@ -1,7 +1,9 @@
 import { describe, expect, test } from 'vitest';
 import {
+    isStreamOverlayMode,
     isWebCodecsAudioRenderMode,
     isWebCodecsRenderMode,
+    isWebCodecsRenderRequest,
     NORTHERN_LIGHT_NAMESPACE,
     parseCommand
 } from '../protocol';
@@ -14,14 +16,29 @@ describe('NORTHERN_LIGHT_NAMESPACE', () => {
     });
 });
 
-describe('isWebCodecsRenderMode', () => {
-    test('recognizes 2d, webgl2, webgpu and mstg and rejects others', () => {
+describe('isWebCodecsRenderMode and isWebCodecsRenderRequest', () => {
+    test('recognizes 2d, webgl2, webgpu, mstg and auto appropriately', () => {
         expect(isWebCodecsRenderMode('2d')).toBe(true);
         expect(isWebCodecsRenderMode('webgl2')).toBe(true);
         expect(isWebCodecsRenderMode('webgpu')).toBe(true);
         expect(isWebCodecsRenderMode('mstg')).toBe(true);
+        expect(isWebCodecsRenderMode('auto')).toBe(false);
         expect(isWebCodecsRenderMode('video')).toBe(false);
         expect(isWebCodecsRenderMode(123)).toBe(false);
+
+        expect(isWebCodecsRenderRequest('auto')).toBe(true);
+        expect(isWebCodecsRenderRequest('webgl2')).toBe(true);
+        expect(isWebCodecsRenderRequest('video')).toBe(false);
+    });
+});
+
+describe('isStreamOverlayMode', () => {
+    test('recognizes off, intro and pinned and rejects others', () => {
+        expect(isStreamOverlayMode('off')).toBe(true);
+        expect(isStreamOverlayMode('intro')).toBe(true);
+        expect(isStreamOverlayMode('pinned')).toBe(true);
+        expect(isStreamOverlayMode('hud')).toBe(false);
+        expect(isStreamOverlayMode(null)).toBe(false);
     });
 });
 
@@ -182,10 +199,12 @@ describe('parseCommand', () => {
                 audioRender: 'auto',
                 hintMs: null,
                 mode: 'webrtc-media',
+                overlay: 'off',
                 present: 'immediate',
                 render: 'video',
                 requestId: 's1',
-                type: 'STREAM_START'
+                type: 'STREAM_START',
+                unorderedVideo: false
             },
             ok: true
         });
@@ -201,9 +220,11 @@ describe('parseCommand', () => {
                 audioRender: 'webaudio',
                 hintMs: 0,
                 mode: 'webrtc-media',
+                overlay: 'intro',
                 present: 'raf',
-                render: 'video',
-                type: 'STREAM_START'
+                render: 'auto',
+                type: 'STREAM_START',
+                unorderedVideo: true
             })
         ).toEqual({
             command: {
@@ -211,10 +232,34 @@ describe('parseCommand', () => {
                 audioRender: 'webaudio',
                 hintMs: 0,
                 mode: 'webrtc-media',
+                overlay: 'intro',
                 present: 'raf',
                 render: 'video',
                 requestId: null,
+                type: 'STREAM_START',
+                unorderedVideo: true
+            },
+            ok: true
+        });
+
+        expect(
+            parseCommand({
+                mode: 'webrtc-media',
+                render: 'video',
                 type: 'STREAM_START'
+            })
+        ).toEqual({
+            command: {
+                audio: false,
+                audioRender: 'auto',
+                hintMs: null,
+                mode: 'webrtc-media',
+                overlay: 'off',
+                present: 'immediate',
+                render: 'video',
+                requestId: null,
+                type: 'STREAM_START',
+                unorderedVideo: false
             },
             ok: true
         });
@@ -225,9 +270,11 @@ describe('parseCommand', () => {
                 audioRender: null,
                 hintMs: null,
                 mode: 'webcodecs-dc',
+                overlay: null,
                 present: null,
                 render: null,
-                type: 'STREAM_START'
+                type: 'STREAM_START',
+                unorderedVideo: null
             })
         ).toEqual({
             command: {
@@ -235,21 +282,31 @@ describe('parseCommand', () => {
                 audioRender: 'auto',
                 hintMs: null,
                 mode: 'webcodecs-dc',
+                overlay: 'off',
                 present: 'immediate',
-                render: '2d',
+                render: 'auto',
                 requestId: null,
-                type: 'STREAM_START'
+                type: 'STREAM_START',
+                unorderedVideo: false
             },
             ok: true
         });
 
-        for (const render of ['2d', 'webgl2', 'webgpu', 'mstg'] as const) {
+        for (const render of [
+            'auto',
+            '2d',
+            'webgl2',
+            'webgpu',
+            'mstg'
+        ] as const) {
             expect(
                 parseCommand({
                     audioRender: 'mstg',
                     mode: 'webcodecs-dc',
+                    overlay: 'pinned',
                     render,
-                    type: 'STREAM_START'
+                    type: 'STREAM_START',
+                    unorderedVideo: true
                 })
             ).toEqual({
                 command: {
@@ -257,10 +314,12 @@ describe('parseCommand', () => {
                     audioRender: 'mstg',
                     hintMs: null,
                     mode: 'webcodecs-dc',
+                    overlay: 'pinned',
                     present: 'immediate',
                     render,
                     requestId: null,
-                    type: 'STREAM_START'
+                    type: 'STREAM_START',
+                    unorderedVideo: true
                 },
                 ok: true
             });
@@ -282,7 +341,7 @@ describe('parseCommand', () => {
                 type: 'STREAM_START'
             })
         ).toEqual({
-            error: 'render must be video for webrtc-media',
+            error: 'render must be auto or video for webrtc-media',
             ok: false,
             requestId: null
         });
@@ -293,7 +352,7 @@ describe('parseCommand', () => {
                 type: 'STREAM_START'
             })
         ).toEqual({
-            error: 'render must be 2d, webgl2, webgpu or mstg for webcodecs-dc',
+            error: 'render must be auto, 2d, webgl2, webgpu or mstg for webcodecs-dc',
             ok: false,
             requestId: null
         });
@@ -330,6 +389,30 @@ describe('parseCommand', () => {
             error: 'audioRender must be auto, mstg or webaudio',
             ok: false,
             requestId: 'ar1'
+        });
+        expect(
+            parseCommand({
+                mode: 'webcodecs-dc',
+                overlay: 'always',
+                requestId: 'ov1',
+                type: 'STREAM_START'
+            })
+        ).toEqual({
+            error: 'overlay must be off, intro or pinned',
+            ok: false,
+            requestId: 'ov1'
+        });
+        expect(
+            parseCommand({
+                mode: 'webcodecs-dc',
+                requestId: 'uv1',
+                type: 'STREAM_START',
+                unorderedVideo: 'yes'
+            })
+        ).toEqual({
+            error: 'unorderedVideo must be a boolean',
+            ok: false,
+            requestId: 'uv1'
         });
         expect(
             parseCommand({

@@ -36,10 +36,12 @@ describe('createStreamEngine', () => {
             hintMs: null,
             mode: 'webrtc-media',
             onIceCandidate: () => undefined,
+            onKeyframeRequest: () => undefined,
             onRendering: () => undefined,
             present: 'immediate',
             render: 'video',
-            sessionId: 's-1'
+            sessionId: 's-1',
+            unorderedVideo: false
         });
 
         expect(offer1.sessionId).toBe('s-1');
@@ -67,10 +69,12 @@ describe('createStreamEngine', () => {
             hintMs: null,
             mode: 'webcodecs-dc',
             onIceCandidate: () => undefined,
+            onKeyframeRequest: () => undefined,
             onRendering: () => undefined,
             present: 'immediate',
             render: '2d',
-            sessionId: 's-2'
+            sessionId: 's-2',
+            unorderedVideo: false
         });
 
         expect(offer2.sessionId).toBe('s-2');
@@ -112,10 +116,12 @@ describe('createStreamEngine', () => {
             hintMs: null,
             mode: 'webcodecs-dc',
             onIceCandidate: () => undefined,
+            onKeyframeRequest: () => undefined,
             onRendering: () => undefined,
             present: 'immediate',
             render: 'webgpu',
-            sessionId: 's-race'
+            sessionId: 's-race',
+            unorderedVideo: false
         });
 
         engine.stop();

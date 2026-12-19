@@ -4,6 +4,11 @@ import type {
     CastRuntimePort,
     CastSystemCallbacks
 } from '../../cast/types';
+import {
+    OVERLAY_INTRO_FADE_MS,
+    OVERLAY_INTRO_HOLD_MS,
+    OVERLAY_REFRESH_MS
+} from '../../domain/overlay';
 import { NORTHERN_LIGHT_NAMESPACE } from '../../domain/protocol';
 import type {
     CapabilityReport,
@@ -14,6 +19,7 @@ import { SENDER_GRACE_MS } from '../../domain/senderPresence';
 import type { ProbeCancelSignal } from '../../probe/runProbe';
 import {
     createFakeCastRuntime,
+    createFakeOverlayRenderer,
     createFakeRenderer,
     createFakeStreamEngine,
     createFakeTimers,
@@ -92,6 +98,7 @@ function createDeferredProbe(): DeferredProbe {
 interface SetupOptions {
     readonly autoStart?: boolean | undefined;
     readonly castOptions?: FakeCastRuntimeOptions | undefined;
+    readonly now?: (() => number) | undefined;
     readonly runProbe?: ProbeRunner | undefined;
     readonly streamOptions?: FakeStreamEngineOptions | undefined;
     readonly timers?: TimerPort | undefined;
@@ -103,13 +110,17 @@ interface SetupOptions {
  * @returns The receiver and its fakes.
  */
 function setup(options: SetupOptions = {}): {
+    readonly advanceNow: (ms: number) => void;
     readonly cast: ReturnType<typeof createFakeCastRuntime>;
+    readonly overlay: ReturnType<typeof createFakeOverlayRenderer>;
     readonly receiver: ReturnType<typeof createReceiver>;
     readonly screen: ReturnType<typeof createFakeRenderer>;
     readonly stream: ReturnType<typeof createFakeStreamEngine>;
     readonly timers: ReturnType<typeof createFakeTimers>;
 } {
+    let nowMs = 1000;
     const cast = createFakeCastRuntime(options.castOptions);
+    const overlay = createFakeOverlayRenderer();
     const screen = createFakeRenderer();
     const stream = createFakeStreamEngine(options.streamOptions);
     const timers = createFakeTimers();
@@ -122,6 +133,8 @@ function setup(options: SetupOptions = {}): {
         });
     const receiver = createReceiver({
         castRuntime: cast.port,
+        now: options.now ?? ((): number => nowMs),
+        overlay: overlay.overlay,
         renderer: screen.renderer,
         runProbe,
         streamEngine: stream.port,
@@ -133,7 +146,17 @@ function setup(options: SetupOptions = {}): {
         receiver.start();
     }
 
-    return { cast, receiver, screen, stream, timers };
+    return {
+        advanceNow: (ms: number): void => {
+            nowMs += ms;
+        },
+        cast,
+        overlay,
+        receiver,
+        screen,
+        stream,
+        timers
+    };
 }
 
 /**
@@ -726,8 +749,11 @@ describe('createReceiver', () => {
                 }
             };
             const stream = createFakeStreamEngine();
+            const overlay = createFakeOverlayRenderer();
             const receiver = createReceiver({
                 castRuntime,
+                now: () => 1000,
+                overlay: overlay.overlay,
                 renderer: screen.renderer,
                 runProbe: () => Promise.resolve(REPORT),
                 streamEngine: stream.port,
@@ -1537,5 +1563,214 @@ describe('createReceiver', () => {
         hooks.rejectStats?.(new Error('late stats'));
         await flush();
         expect(fourth.cast.sent).toHaveLength(1);
+    });
+
+    test('forwards unorderedVideo and generation-guarded STREAM_KEYFRAME requests', async () => {
+        const { cast, stream } = setup();
+
+        cast.deliver({
+            data: {
+                mode: 'webcodecs-dc',
+                render: 'auto',
+                requestId: 's-kf-1',
+                type: 'STREAM_START',
+                unorderedVideo: true
+            },
+            senderId: 's1'
+        });
+        await flush();
+
+        expect(stream.starts[0]?.unorderedVideo).toBe(true);
+        expect(stream.starts[0]?.render).toBe('auto');
+
+        stream.starts[0]?.onKeyframeRequest({
+            frameId: 42,
+            reason: 'reassembly-timeout',
+            sessionId: 's-1',
+            type: 'STREAM_KEYFRAME'
+        });
+
+        expect(cast.sent.slice(-1)[0]).toEqual({
+            message: {
+                frameId: 42,
+                reason: 'reassembly-timeout',
+                sessionId: 's-1',
+                type: 'STREAM_KEYFRAME'
+            },
+            namespace: NORTHERN_LIGHT_NAMESPACE,
+            senderId: 's1'
+        });
+
+        // Restart stream -> stale generation keyframe request is suppressed.
+        cast.deliver({
+            data: {
+                mode: 'webcodecs-dc',
+                requestId: 's-kf-2',
+                type: 'STREAM_START'
+            },
+            senderId: 's1'
+        });
+        await flush();
+
+        const sentBeforeStale = cast.sent.length;
+
+        stream.starts[0]?.onKeyframeRequest({
+            frameId: 99,
+            reason: 'decoder-error',
+            sessionId: 's-1',
+            type: 'STREAM_KEYFRAME'
+        });
+        expect(cast.sent).toHaveLength(sentBeforeStale);
+    });
+
+    test('manages intro and pinned overlay HUD lifecycles, auto-stop, cleanup and getMetrics errors', async () => {
+        let shouldRejectMetrics = false;
+        const { advanceNow, cast, overlay, receiver, stream, timers } = setup({
+            streamOptions: {
+                onGetMetrics: () => {
+                    if (shouldRejectMetrics) {
+                        return Promise.reject(new Error('metrics transient'));
+                    }
+
+                    return Promise.resolve(
+                        Object.freeze({
+                            metrics: null,
+                            mode: 'webcodecs-dc',
+                            sessionId: 's-1',
+                            state: 'connected'
+                        })
+                    );
+                }
+            }
+        });
+
+        // Intro mode: renders visible, retries after transient error, fades, then auto-stops at 9.2s.
+        cast.deliver({
+            data: {
+                mode: 'webcodecs-dc',
+                overlay: 'intro',
+                requestId: 'ov-intro',
+                type: 'STREAM_START'
+            },
+            senderId: 's1'
+        });
+        await flush();
+
+        stream.starts[0]?.onRendering();
+        await flush();
+
+        expect(overlay.rendered).toHaveLength(1);
+        expect(overlay.rendered[0]?.phase).toBe('visible');
+        expect(timers.pendingDelays()).toEqual([OVERLAY_REFRESH_MS]);
+
+        // Transient getMetrics rejection while intro still active keeps polling alive.
+        shouldRejectMetrics = true;
+        advanceNow(500);
+        timers.fireAll();
+        await flush();
+        expect(timers.pending()).toBe(1);
+
+        // Next tick succeeds at fading window (8000ms).
+        shouldRejectMetrics = false;
+        advanceNow(OVERLAY_INTRO_HOLD_MS - 500);
+        timers.fireAll();
+        await flush();
+        expect(overlay.rendered.slice(-1)[0]?.phase).toBe('fading');
+        expect(timers.pending()).toBe(1);
+
+        // Past hold + fade (9200ms) -> renders hidden and stops polling automatically.
+        advanceNow(OVERLAY_INTRO_FADE_MS);
+        timers.fireAll();
+        await flush();
+        expect(overlay.rendered.slice(-1)[0]?.phase).toBe('hidden');
+        expect(timers.pending()).toBe(0);
+
+        // Intro error after expiry stops rescheduling cleanly.
+        shouldRejectMetrics = true;
+        cast.deliver({
+            data: {
+                mode: 'webcodecs-dc',
+                overlay: 'intro',
+                requestId: 'ov-intro-err',
+                type: 'STREAM_START'
+            },
+            senderId: 's1'
+        });
+        await flush();
+        stream.starts[1]?.onRendering();
+        advanceNow(OVERLAY_INTRO_HOLD_MS + OVERLAY_INTRO_FADE_MS);
+        await flush();
+        expect(timers.pending()).toBe(0);
+
+        // Pinned mode stays alive across ticks and hides cleanly on STREAM_STOP and shutdown.
+        shouldRejectMetrics = false;
+        cast.deliver({
+            data: {
+                mode: 'webcodecs-dc',
+                overlay: 'pinned',
+                requestId: 'ov-pinned',
+                type: 'STREAM_START'
+            },
+            senderId: 's1'
+        });
+        await flush();
+
+        const hidesBeforeRender = overlay.hideCalls();
+
+        stream.starts[2]?.onRendering();
+        await flush();
+        expect(overlay.rendered.slice(-1)[0]?.phase).toBe('visible');
+        expect(timers.pending()).toBe(1);
+
+        advanceNow(60_000);
+        timers.fireAll();
+        await flush();
+        expect(overlay.rendered.slice(-1)[0]?.phase).toBe('visible');
+        expect(timers.pending()).toBe(1);
+
+        cast.deliver({
+            data: { requestId: 'ov-stop', type: 'STREAM_STOP' },
+            senderId: 's1'
+        });
+        expect(timers.pending()).toBe(0);
+        expect(overlay.hideCalls()).toBeGreaterThan(hidesBeforeRender);
+
+        // Late getMetrics resolution after stop/shutdown does not render or reschedule.
+        const deferredMetrics: { resolve: (() => void) | null } = {
+            resolve: null
+        };
+        const lateCase = setup({
+            streamOptions: {
+                onGetMetrics: () =>
+                    new Promise((resolve) => {
+                        deferredMetrics.resolve = (): void => {
+                            resolve({
+                                metrics: null,
+                                mode: 'webcodecs-dc',
+                                sessionId: 's-1',
+                                state: 'connected'
+                            });
+                        };
+                    })
+            }
+        });
+
+        lateCase.cast.deliver({
+            data: {
+                mode: 'webcodecs-dc',
+                overlay: 'pinned',
+                requestId: 'ov-late',
+                type: 'STREAM_START'
+            },
+            senderId: 's1'
+        });
+        await flush();
+        lateCase.stream.starts[0]?.onRendering();
+        lateCase.receiver.shutdown();
+        deferredMetrics.resolve?.();
+        await flush();
+        expect(lateCase.overlay.rendered).toEqual([]);
+        expect(lateCase.timers.pending()).toBe(0);
+        expect(receiver).toBeDefined();
     });
 });

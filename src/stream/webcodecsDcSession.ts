@@ -1,10 +1,13 @@
 import {
+    bytesEqual,
     createClockSync,
     createFrameReassembler,
+    createKeyframeRequestGate,
     createSampleWindow,
     decodeClockPacket,
     decodeNlwaPacket,
     decodeNlwcChunk,
+    deriveNlwcCodecCandidates,
     encodeClockPacket,
     lookupNlwcCodec,
     NLPP_KIND_PING,
@@ -14,7 +17,8 @@ import {
     type NlwcFrame
 } from '../domain/nlwc';
 import {
-    isWebCodecsRenderMode,
+    isWebCodecsRenderRequest,
+    type KeyframeReason,
     type WebCodecsDcMetrics
 } from '../domain/protocol';
 import { deepFreeze, describeError, expectDefined } from '../domain/report';
@@ -41,6 +45,7 @@ import type {
     StreamStagePort,
     StreamStartRequest,
     StreamVideoDecoderConfigLike,
+    StreamVideoDecoderLike,
     StreamVideoFrameLike
 } from './types';
 import type { StartedStreamSession } from './webrtcMediaSession';
@@ -49,10 +54,14 @@ const CLOCK_BURST_COUNT = 16;
 const CLOCK_BURST_INTERVAL_MS = 25;
 const CLOCK_REFRESH_INTERVAL_MS = 1000;
 const FRAME_TIMESTAMP_STEP_US = 16_667;
+const KEYFRAME_MIN_INTERVAL_MS = 250;
+const MAX_DECODER_RECOVERIES = 5;
 const MAX_IN_FLIGHT_DECODE = 120;
 const MAX_PENDING_DURING_CONFIG = 16;
 const METRIC_WINDOW_SIZE = 256;
+const REASSEMBLER_MAX_AGE_MS = 80;
 const REASSEMBLER_MAX_PENDING = 32;
+const REASSEMBLER_SWEEP_INTERVAL_MS = 40;
 
 const HARDWARE_PREFERENCES = Object.freeze([
     'prefer-hardware',
@@ -103,18 +112,18 @@ export async function startWebCodecsDcSession(
         throw new Error('VideoDecoder is not supported on this device');
     }
 
-    if (!isWebCodecsRenderMode(request.render)) {
+    if (!isWebCodecsRenderRequest(request.render)) {
         throw new Error(`Unsupported WebCodecs renderer: ${request.render}`);
     }
 
-    const renderMode = request.render;
+    const renderRequest = request.render;
     const EncodedVideoChunkCtor = scope.EncodedVideoChunk;
     const PeerConnectionCtor = scope.RTCPeerConnection;
     const VideoDecoderCtor = scope.VideoDecoder;
     const probedAdapter =
-        renderMode === 'webgpu' ? null : await probeWebGpuAdapter(scope);
+        renderRequest === 'webgpu' ? null : await probeWebGpuAdapter(scope);
     const renderer = await createWebCodecsRenderer(
-        renderMode,
+        renderRequest,
         scope,
         stage,
         probedAdapter
@@ -122,15 +131,19 @@ export async function startWebCodecsDcSession(
 
     const arrivalE2eWindow = createSampleWindow(METRIC_WINDOW_SIZE);
     const channels = new Set<StreamDataChannelLike>();
-    const clockIntervals: number[] = [];
     const clockSync = createClockSync(16);
     const decodeWindow = createSampleWindow(METRIC_WINDOW_SIZE);
     const drawWindow = createSampleWindow(METRIC_WINDOW_SIZE);
     const inFlightDecode = new Map<number, InFlightDecodeMeta>();
+    const intervals: number[] = [];
+    const keyframeGate = createKeyframeRequestGate(KEYFRAME_MIN_INTERVAL_MS);
     const pendingDuringConfig: PendingConfigFrame[] = [];
     const presentE2eWindow = createSampleWindow(METRIC_WINDOW_SIZE);
     const rafTracker = createRafTracker(scope);
-    const reassembler = createFrameReassembler(REASSEMBLER_MAX_PENDING);
+    const reassembler = createFrameReassembler(
+        REASSEMBLER_MAX_PENDING,
+        REASSEMBLER_MAX_AGE_MS
+    );
 
     let audioInitError: string | null = null;
     let audioPipeline: WebCodecsAudioPipeline | null = null;
@@ -148,13 +161,17 @@ export async function startWebCodecsDcSession(
         }
     }
 
+    let configGeneration = 0;
     let configuring = false;
     let decoderConfiguredCodec = 0;
     let decoderDescription: Uint8Array | null = null;
     let decoderFailed = false;
+    let decoderRecoveries = 0;
     let firstDecodeAtMs = 0;
+    let frameHeight: number | null = null;
     let framesDecoded = 0;
     let framesDropped = 0;
+    let frameWidth: number | null = null;
     let lastDecodeAtMs = 0;
     let lastSubmittedFrameId = -1;
     let pendingRafEntry: PendingRafFrame | null = null;
@@ -170,6 +187,54 @@ export async function startWebCodecsDcSession(
 
         rendered = true;
         request.onRendering();
+    };
+    const requestKeyframe = (
+        reason: KeyframeReason,
+        frameId: number | null,
+        nowMs: number
+    ): void => {
+        if (!keyframeGate.tryAcquire(nowMs)) {
+            return;
+        }
+
+        request.onKeyframeRequest(
+            Object.freeze({
+                frameId,
+                reason,
+                sessionId: request.sessionId,
+                type: 'STREAM_KEYFRAME'
+            })
+        );
+    };
+    const flushReassemblerDrops = (nowMs: number): void => {
+        const dropped = reassembler.drainDrops();
+
+        if (dropped.length === 0) {
+            return;
+        }
+
+        const latest = expectDefined(
+            dropped[dropped.length - 1],
+            'dropped frame'
+        );
+
+        requestKeyframe(latest.reason, latest.frameId, nowMs);
+    };
+    const sweepExpiredFrames = (): void => {
+        const nowMs = scope.performance.now();
+
+        if (reassembler.pruneExpired(nowMs) > 0) {
+            flushReassemblerDrops(nowMs);
+        }
+    };
+    const closeDecoderSafely = (target: StreamVideoDecoderLike): void => {
+        try {
+            if (target.state !== 'closed') {
+                target.close();
+            }
+        } catch {
+            // Ignore close races during recovery or shutdown.
+        }
     };
     const renderAndClose = (
         frame: StreamVideoFrameLike,
@@ -198,56 +263,97 @@ export async function startWebCodecsDcSession(
         }
     };
 
-    const decoder = new VideoDecoderCtor({
-        error: (): void => {
-            decoderFailed = true;
-        },
-        output: (frame: StreamVideoFrameLike): void => {
-            const decodeDoneMs = scope.performance.now();
-            const meta = inFlightDecode.get(frame.timestamp);
+    let decoder: StreamVideoDecoderLike;
 
-            inFlightDecode.delete(frame.timestamp);
+    const createDecoderInstance = (): StreamVideoDecoderLike => {
+        const instance = new VideoDecoderCtor({
+            error: (): void => {
+                if (stopped || decoder !== instance) {
+                    return;
+                }
 
-            if (stopped) {
-                frame.close();
+                recoverDecoder(scope.performance.now());
+            },
+            output: (frame: StreamVideoFrameLike): void => {
+                const decodeDoneMs = scope.performance.now();
+                const meta = inFlightDecode.get(frame.timestamp);
 
-                return;
-            }
+                inFlightDecode.delete(frame.timestamp);
 
-            if (firstDecodeAtMs === 0) {
-                firstDecodeAtMs = decodeDoneMs;
-            }
+                if (stopped || decoder !== instance) {
+                    frame.close();
 
-            lastDecodeAtMs = decodeDoneMs;
-            framesDecoded += 1;
-            notifyRendering();
+                    return;
+                }
 
-            if (meta !== undefined) {
-                decodeWindow.push(decodeDoneMs - meta.decodeStartMs);
+                if (frame.displayWidth > 0 && frame.displayHeight > 0) {
+                    frameWidth = frame.displayWidth;
+                    frameHeight = frame.displayHeight;
+                }
 
-                const expectedClientDrawMs = clockSync.hostToClientMs(
-                    meta.hostDrawMs
-                );
+                if (firstDecodeAtMs === 0) {
+                    firstDecodeAtMs = decodeDoneMs;
+                }
 
-                if (expectedClientDrawMs !== null) {
-                    arrivalE2eWindow.push(
-                        meta.arrivalMs - expectedClientDrawMs
+                lastDecodeAtMs = decodeDoneMs;
+                framesDecoded += 1;
+                notifyRendering();
+
+                if (meta !== undefined) {
+                    decodeWindow.push(decodeDoneMs - meta.decodeStartMs);
+
+                    const expectedClientDrawMs = clockSync.hostToClientMs(
+                        meta.hostDrawMs
                     );
-                }
-            }
 
-            if (request.present === 'immediate') {
-                renderAndClose(frame, meta);
-            } else {
-                if (pendingRafEntry !== null) {
-                    pendingRafEntry.frame.close();
-                    framesDropped += 1;
+                    if (expectedClientDrawMs !== null) {
+                        arrivalE2eWindow.push(
+                            meta.arrivalMs - expectedClientDrawMs
+                        );
+                    }
                 }
 
-                pendingRafEntry = { frame, meta };
+                if (request.present === 'immediate') {
+                    renderAndClose(frame, meta);
+                } else {
+                    if (pendingRafEntry !== null) {
+                        pendingRafEntry.frame.close();
+                        framesDropped += 1;
+                    }
+
+                    pendingRafEntry = { frame, meta };
+                }
             }
+        });
+
+        return instance;
+    };
+    const recoverDecoder = (nowMs: number): void => {
+        inFlightDecode.clear();
+        pendingDuringConfig.length = 0;
+        configuring = false;
+        configGeneration += 1;
+        decoderConfiguredCodec = 0;
+
+        if (pendingRafEntry !== null) {
+            pendingRafEntry.frame.close();
+            pendingRafEntry = null;
         }
-    });
+
+        closeDecoderSafely(decoder);
+        decoderRecoveries += 1;
+        requestKeyframe('decoder-error', null, nowMs);
+
+        if (decoderRecoveries > MAX_DECODER_RECOVERIES) {
+            decoderFailed = true;
+
+            return;
+        }
+
+        decoder = createDecoderInstance();
+    };
+
+    decoder = createDecoderInstance();
 
     const pc = new PeerConnectionCtor({ iceServers: [] });
 
@@ -259,7 +365,7 @@ export async function startWebCodecsDcSession(
         stopped = true;
         rafTracker.stop();
 
-        for (const id of clockIntervals.splice(0)) {
+        for (const id of intervals.splice(0)) {
             scope.clearInterval(id);
         }
 
@@ -286,15 +392,7 @@ export async function startWebCodecsDcSession(
         pc.onconnectionstatechange = null;
         pc.oniceconnectionstatechange = null;
         pc.close();
-
-        try {
-            if (decoder.state !== 'closed') {
-                decoder.close();
-            }
-        } catch {
-            // Ignore close races during shutdown.
-        }
-
+        closeDecoderSafely(decoder);
         audioPipeline?.destroy();
         renderer.destroy();
     };
@@ -347,11 +445,13 @@ export async function startWebCodecsDcSession(
         } catch {
             inFlightDecode.delete(timestampUs);
             framesDropped += 1;
+            requestKeyframe('decoder-error', frameId, scope.performance.now());
         }
     };
 
     const ensureDecoderConfigured = async (
-        codecId: number
+        codecId: number,
+        generation: number
     ): Promise<boolean> => {
         const spec = lookupNlwcCodec(codecId);
 
@@ -366,43 +466,56 @@ export async function startWebCodecsDcSession(
             return false;
         }
 
-        for (const preference of HARDWARE_PREFERENCES) {
-            const config: StreamVideoDecoderConfigLike = {
-                codec: spec.codec,
-                hardwareAcceleration: preference,
-                optimizeForLatency: true,
-                ...(needsDescription && decoderDescription !== null
-                    ? { description: decoderDescription }
-                    : {})
-            };
+        const description = decoderDescription;
+        const candidates = deriveNlwcCodecCandidates(spec, description);
 
-            try {
-                const support =
-                    await VideoDecoderCtor.isConfigSupported(config);
+        for (const codec of candidates) {
+            for (const preference of HARDWARE_PREFERENCES) {
+                const config: StreamVideoDecoderConfigLike = {
+                    codec,
+                    hardwareAcceleration: preference,
+                    optimizeForLatency: true,
+                    ...(needsDescription && description !== null
+                        ? { description }
+                        : {})
+                };
 
-                if (stopped) {
-                    return false;
+                try {
+                    const support =
+                        await VideoDecoderCtor.isConfigSupported(config);
+
+                    if (stopped || generation !== configGeneration) {
+                        return false;
+                    }
+
+                    if (support.supported === true) {
+                        decoder.configure(support.config ?? config);
+                        decoderConfiguredCodec = codecId;
+
+                        return true;
+                    }
+                } catch {
+                    continue;
                 }
-
-                if (support.supported === true) {
-                    decoder.configure(support.config ?? config);
-                    decoderConfiguredCodec = codecId;
-
-                    return true;
-                }
-            } catch {
-                continue;
             }
         }
 
         return false;
     };
 
-    const configureAndDrain = async (codecId: number): Promise<void> => {
+    const configureAndDrain = async (
+        codecId: number,
+        generation: number
+    ): Promise<void> => {
         try {
-            const ok = await ensureDecoderConfigured(codecId);
+            const ok = await ensureDecoderConfigured(codecId, generation);
 
-            if (ok && !stopped && decoder.state === 'configured') {
+            if (
+                ok &&
+                !stopped &&
+                generation === configGeneration &&
+                decoder.state === 'configured'
+            ) {
                 for (const item of pendingDuringConfig) {
                     submitChunk(
                         item.frameId,
@@ -414,8 +527,10 @@ export async function startWebCodecsDcSession(
                 }
             }
         } finally {
-            pendingDuringConfig.length = 0;
-            configuring = false;
+            if (generation === configGeneration) {
+                pendingDuringConfig.length = 0;
+                configuring = false;
+            }
         }
     };
 
@@ -425,8 +540,35 @@ export async function startWebCodecsDcSession(
         }
 
         if ((frame.flags & NLWC_FLAG.DESC) !== 0) {
-            decoderDescription = new Uint8Array(frame.payload);
+            const nextDescription = new Uint8Array(frame.payload);
+
+            if (
+                decoderConfiguredCodec === frame.codec &&
+                decoder.state === 'configured' &&
+                bytesEqual(decoderDescription, nextDescription)
+            ) {
+                return;
+            }
+
+            decoderDescription = nextDescription;
             decoderConfiguredCodec = 0;
+            configuring = false;
+            configGeneration += 1;
+            pendingDuringConfig.length = 0;
+            inFlightDecode.clear();
+
+            if (pendingRafEntry !== null) {
+                pendingRafEntry.frame.close();
+                pendingRafEntry = null;
+            }
+
+            if (decoder.state === 'configured') {
+                try {
+                    decoder.reset();
+                } catch {
+                    // Ignore reset races before reconfiguration.
+                }
+            }
 
             return;
         }
@@ -440,11 +582,19 @@ export async function startWebCodecsDcSession(
             if (!configuring) {
                 if (!isKey) {
                     framesDropped += 1;
+                    requestKeyframe(
+                        'missing-keyframe',
+                        frame.frameId,
+                        arrivalMs
+                    );
 
                     return;
                 }
 
                 configuring = true;
+
+                const generation = configGeneration;
+
                 pendingDuringConfig.length = 0;
                 pendingDuringConfig.push({
                     arrivalMs,
@@ -453,7 +603,7 @@ export async function startWebCodecsDcSession(
                     isKey: true,
                     payload: frame.payload
                 });
-                void configureAndDrain(frame.codec);
+                void configureAndDrain(frame.codec, generation);
 
                 return;
             }
@@ -524,7 +674,9 @@ export async function startWebCodecsDcSession(
                 return;
             }
 
-            const complete = reassembler.push(chunk);
+            const complete = reassembler.push(chunk, arrivalMs);
+
+            flushReassemblerDrops(arrivalMs);
 
             if (complete !== null) {
                 onCompleteFrame(complete, arrivalMs);
@@ -573,8 +725,8 @@ export async function startWebCodecsDcSession(
                 }
             }, CLOCK_BURST_INTERVAL_MS);
 
-            clockIntervals.push(burstId);
-            clockIntervals.push(
+            intervals.push(burstId);
+            intervals.push(
                 scope.setInterval(() => {
                     sendClockPing(channel);
                 }, CLOCK_REFRESH_INTERVAL_MS)
@@ -612,6 +764,16 @@ export async function startWebCodecsDcSession(
     };
 
     attachVideoChannel(pc.createDataChannel('video', { ordered: true }));
+
+    if (request.unorderedVideo) {
+        attachVideoChannel(
+            pc.createDataChannel('video-u', {
+                maxRetransmits: 0,
+                ordered: false
+            })
+        );
+    }
+
     attachClockChannel(
         pc.createDataChannel('clock', { maxRetransmits: 0, ordered: false })
     );
@@ -627,7 +789,10 @@ export async function startWebCodecsDcSession(
             return;
         }
 
-        if (event.channel.label === 'video') {
+        if (
+            event.channel.label === 'video' ||
+            event.channel.label === 'video-u'
+        ) {
             attachVideoChannel(event.channel);
         } else if (event.channel.label === 'clock') {
             attachClockChannel(event.channel);
@@ -636,7 +801,13 @@ export async function startWebCodecsDcSession(
         }
     };
 
+    intervals.push(
+        scope.setInterval(sweepExpiredFrames, REASSEMBLER_SWEEP_INTERVAL_MS)
+    );
+
     rafTracker.start(() => {
+        sweepExpiredFrames();
+
         if (request.present === 'raf' && pendingRafEntry !== null) {
             const entry = pendingRafEntry;
 
@@ -716,15 +887,19 @@ export async function startWebCodecsDcSession(
                 drawP50Ms: drawStats.p50,
                 drawP95Ms: drawStats.p95,
                 fps,
+                frameHeight,
                 framesDecoded,
                 framesDropped: framesDropped + reassembler.droppedIncomplete(),
+                frameWidth,
+                keyframeRequests: keyframeGate.count(),
                 present: request.present,
                 presentE2eP50Ms: presentStats.p50,
                 presentE2eP95Ms: presentStats.p95,
                 qMax,
                 rafFps: rafTracker.fps(),
-                render: renderMode,
+                render: renderer.kind,
                 rttMs: clockSync.summary().rttMinMs,
+                unorderedVideo: request.unorderedVideo,
                 webgpuAdapter: renderer.webgpuAdapter
             };
 

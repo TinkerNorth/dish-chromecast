@@ -24,11 +24,21 @@ export type StreamMode = 'webcodecs-dc' | 'webrtc-media';
 
 export type WebCodecsRenderMode = '2d' | 'mstg' | 'webgl2' | 'webgpu';
 
+export type WebCodecsRenderRequest = 'auto' | WebCodecsRenderMode;
+
 export type WebCodecsAudioRenderMode = 'auto' | 'mstg' | 'webaudio';
 
 export type ResolvedAudioRenderMode = 'mstg' | 'webaudio';
 
-export type StreamRenderMode = 'video' | WebCodecsRenderMode;
+export type StreamRenderMode = 'video' | WebCodecsRenderRequest;
+
+export type StreamOverlayMode = 'intro' | 'off' | 'pinned';
+
+export type KeyframeReason =
+    | 'decoder-error'
+    | 'incomplete-frame'
+    | 'missing-keyframe'
+    | 'reassembly-timeout';
 
 export type StreamPresentMode = 'immediate' | 'raf';
 
@@ -45,10 +55,12 @@ export interface StreamStartCommand {
     readonly audioRender: WebCodecsAudioRenderMode;
     readonly hintMs: number | null;
     readonly mode: StreamMode;
+    readonly overlay: StreamOverlayMode;
     readonly present: StreamPresentMode;
     readonly render: StreamRenderMode;
     readonly requestId: string | null;
     readonly type: 'STREAM_START';
+    readonly unorderedVideo: boolean;
 }
 
 export interface StreamAnswerCommand {
@@ -128,8 +140,11 @@ export interface WebCodecsDcMetrics {
     readonly drawP50Ms: number | null;
     readonly drawP95Ms: number | null;
     readonly fps: number | null;
+    readonly frameHeight: number | null;
     readonly framesDecoded: number;
     readonly framesDropped: number;
+    readonly frameWidth: number | null;
+    readonly keyframeRequests: number;
     readonly present: StreamPresentMode;
     readonly presentE2eP50Ms: number | null;
     readonly presentE2eP95Ms: number | null;
@@ -137,7 +152,15 @@ export interface WebCodecsDcMetrics {
     readonly rafFps: number | null;
     readonly render: WebCodecsRenderMode;
     readonly rttMs: number | null;
+    readonly unorderedVideo: boolean;
     readonly webgpuAdapter: WebGpuAdapterInfo | null;
+}
+
+export interface StreamKeyframeOutgoing {
+    readonly frameId: number | null;
+    readonly reason: KeyframeReason;
+    readonly sessionId: string;
+    readonly type: 'STREAM_KEYFRAME';
 }
 
 export type StreamIceOutgoing =
@@ -178,6 +201,7 @@ export type OutgoingMessage =
           readonly type: 'STREAM_OFFER';
       }
     | StreamIceOutgoing
+    | StreamKeyframeOutgoing
     | {
           readonly requestId: string | null;
           readonly sessionId: string;
@@ -278,6 +302,17 @@ export function isWebCodecsRenderMode(
 }
 
 /**
+ * Tell whether a value is a supported WebCodecs render request.
+ * @param value - Candidate render request.
+ * @returns True for auto, 2d, webgl2, webgpu or mstg.
+ */
+export function isWebCodecsRenderRequest(
+    value: unknown
+): value is WebCodecsRenderRequest {
+    return value === 'auto' || isWebCodecsRenderMode(value);
+}
+
+/**
  * Tell whether a value is a supported WebCodecs audio render mode.
  * @param value - Candidate audioRender field.
  * @returns True for auto, mstg or webaudio.
@@ -286,6 +321,17 @@ export function isWebCodecsAudioRenderMode(
     value: unknown
 ): value is WebCodecsAudioRenderMode {
     return value === 'auto' || value === 'mstg' || value === 'webaudio';
+}
+
+/**
+ * Tell whether a value is a supported stream overlay mode.
+ * @param value - Candidate overlay field.
+ * @returns True for off, intro or pinned.
+ */
+export function isStreamOverlayMode(
+    value: unknown
+): value is StreamOverlayMode {
+    return value === 'off' || value === 'intro' || value === 'pinned';
 }
 
 /**
@@ -316,19 +362,31 @@ function parseStreamStart(
     const renderRaw = readOwn(data, 'render');
     let render: StreamRenderMode;
 
-    if (renderRaw === undefined || renderRaw === null) {
-        render = mode === 'webrtc-media' ? 'video' : '2d';
-    } else if (mode === 'webrtc-media') {
-        if (renderRaw !== 'video') {
-            return refuse('render must be video for webrtc-media', requestId);
+    if (mode === 'webrtc-media') {
+        if (
+            renderRaw === undefined ||
+            renderRaw === null ||
+            renderRaw === 'auto' ||
+            renderRaw === 'video'
+        ) {
+            render = 'video';
+        } else {
+            return refuse(
+                'render must be auto or video for webrtc-media',
+                requestId
+            );
         }
-
-        render = 'video';
+    } else if (
+        renderRaw === undefined ||
+        renderRaw === null ||
+        renderRaw === 'auto'
+    ) {
+        render = 'auto';
     } else if (isWebCodecsRenderMode(renderRaw)) {
         render = renderRaw;
     } else {
         return refuse(
-            'render must be 2d, webgl2, webgpu or mstg for webcodecs-dc',
+            'render must be auto, 2d, webgl2, webgpu or mstg for webcodecs-dc',
             requestId
         );
     }
@@ -366,6 +424,28 @@ function parseStreamStart(
         return refuse('audioRender must be auto, mstg or webaudio', requestId);
     }
 
+    const overlayRaw = readOwn(data, 'overlay');
+    let overlay: StreamOverlayMode;
+
+    if (overlayRaw === undefined || overlayRaw === null) {
+        overlay = 'off';
+    } else if (isStreamOverlayMode(overlayRaw)) {
+        overlay = overlayRaw;
+    } else {
+        return refuse('overlay must be off, intro or pinned', requestId);
+    }
+
+    const unorderedVideoRaw = readOwn(data, 'unorderedVideo');
+    let unorderedVideo: boolean;
+
+    if (unorderedVideoRaw === undefined || unorderedVideoRaw === null) {
+        unorderedVideo = false;
+    } else if (typeof unorderedVideoRaw === 'boolean') {
+        unorderedVideo = unorderedVideoRaw;
+    } else {
+        return refuse('unorderedVideo must be a boolean', requestId);
+    }
+
     const hintRaw = readOwn(data, 'hintMs');
     let hintMs: number | null;
 
@@ -391,10 +471,12 @@ function parseStreamStart(
             audioRender,
             hintMs,
             mode,
+            overlay,
             present,
             render,
             requestId,
-            type: 'STREAM_START'
+            type: 'STREAM_START',
+            unorderedVideo
         }),
         ok: true
     });
