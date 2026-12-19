@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-19
+
 ### Fixed
 
 - **Opus 5.1 WebCodecs probing**: Generate a valid RFC 7845 `OpusHead` identification header when probing 6-channel Opus so WebCodecs decoders do not reject multichannel Opus configurations for missing header bytes.
