@@ -11,7 +11,7 @@ export type SectionOutcome =
     | { readonly ok: true; readonly value: JsonValue }
     | { readonly error: string; readonly ok: false };
 
-export const SECTION_NAMES = [
+export const SECTION_NAMES = Object.freeze([
     'identity',
     'screen',
     'frameRate',
@@ -23,7 +23,7 @@ export const SECTION_NAMES = [
     'audio',
     'video',
     'apis'
-] as const;
+] as const);
 
 export type SectionName = (typeof SECTION_NAMES)[number];
 
@@ -31,25 +31,108 @@ export interface CapabilityReport {
     readonly finishedAt: string;
     readonly receiverVersion: string;
     readonly schema: typeof REPORT_SCHEMA;
-    readonly sections: Readonly<Record<string, SectionOutcome>>;
+    readonly sections: Readonly<Record<SectionName, SectionOutcome>>;
     readonly startedAt: string;
 }
 
 /**
- * Describe a thrown value in one line.
- * @param error - Value caught from a rejected promise or a throw.
- * @returns The error message, or the value as text.
+ * Recursively freeze every reachable object and array in place, stopping on
+ * references already visited during this traversal and skipping ArrayBufferView
+ * instances because Object.freeze throws on non-empty typed arrays.
+ * @param value - Value to inspect and freeze.
+ * @param seen - Objects already visited during this traversal.
  */
-export function describeError(error: unknown): string {
-    return error instanceof Error ? error.message : String(error);
+function freezeGraph(value: unknown, seen: WeakSet<object>): void {
+    if (
+        typeof value !== 'object' ||
+        value === null ||
+        ArrayBuffer.isView(value) ||
+        seen.has(value)
+    ) {
+        return;
+    }
+
+    seen.add(value);
+    Object.freeze(value);
+
+    for (const key of Object.keys(value)) {
+        const child: unknown = Reflect.get(value, key);
+
+        freezeGraph(child, seen);
+    }
 }
 
 /**
- * Convert any value a browser API returned into plain JSON data.
- * @param value - Value of unknown shape.
- * @returns JSON data. Undefined object fields are dropped; a bigint becomes its digits; any other non-JSON value becomes the name of its type.
+ * Deeply freeze an object or array graph in place so callers cannot mutate it.
+ * @param value - Value to freeze.
+ * @returns The same value, deeply frozen.
  */
-export function toJsonValue(value: unknown): JsonValue {
+export function deepFreeze<T>(value: T): T {
+    freezeGraph(value, new WeakSet());
+
+    return value;
+}
+
+/**
+ * Collapse line breaks into single spaces and trim surrounding whitespace.
+ * @param text - Raw text to normalize.
+ * @returns Single-line trimmed text.
+ */
+function singleLine(text: string): string {
+    return text.replace(/[\r\n]+/gu, ' ').trim();
+}
+
+/**
+ * Describe a thrown value in one line without throwing on null-prototype or
+ * otherwise unprintable objects.
+ * @param error - Value caught from a rejected promise or a throw.
+ * @returns A non-empty single-line error description.
+ */
+export function describeError(error: unknown): string {
+    try {
+        if (error instanceof Error) {
+            const message = singleLine(error.message);
+
+            if (message.length > 0) {
+                return message;
+            }
+
+            const name = singleLine(error.name);
+
+            return name.length > 0 ? name : 'Error';
+        }
+
+        const text = singleLine(String(error));
+
+        return text.length > 0 ? text : 'unknown error';
+    } catch {
+        return 'unknown error';
+    }
+}
+
+/**
+ * Narrow an object to an iterable ArrayBufferView (all typed arrays, excluding
+ * DataView which has no iterator).
+ * @param value - Candidate object.
+ * @returns True when value is a TypedArray instance.
+ */
+function isTypedArray(
+    value: object
+): value is ArrayBufferView & Iterable<unknown> {
+    return (
+        ArrayBuffer.isView(value) &&
+        typeof Reflect.get(value, Symbol.iterator) === 'function'
+    );
+}
+
+/**
+ * Recursively convert an unknown value into frozen plain JSON data while
+ * breaking reference cycles on the active recursion stack.
+ * @param value - Value of unknown shape.
+ * @param seen - Active ancestor objects on the current recursion path.
+ * @returns Frozen JSON data.
+ */
+function convertToJson(value: unknown, seen: WeakSet<object>): JsonValue {
     if (
         value === null ||
         typeof value === 'boolean' ||
@@ -62,36 +145,79 @@ export function toJsonValue(value: unknown): JsonValue {
         return Number.isFinite(value) ? value : String(value);
     }
 
-    if (Array.isArray(value)) {
-        return value.map((item: unknown) =>
-            item === undefined ? null : toJsonValue(item)
-        );
-    }
-
     if (typeof value === 'object') {
-        const fields: [string, JsonValue][] = [];
-
-        for (const [key, field] of Object.entries(value)) {
-            if (field !== undefined) {
-                fields.push([key, toJsonValue(field)]);
-            }
+        if (value instanceof Date) {
+            return Number.isNaN(value.getTime())
+                ? 'Invalid Date'
+                : value.toISOString();
         }
 
-        return Object.fromEntries(fields);
+        if (value instanceof Error) {
+            return describeError(value);
+        }
+
+        if (isTypedArray(value)) {
+            const items: JsonValue[] = [];
+
+            for (const item of value) {
+                items.push(convertToJson(item, seen));
+            }
+
+            return Object.freeze(items);
+        }
+
+        if (seen.has(value)) {
+            return '[Circular]';
+        }
+
+        seen.add(value);
+
+        try {
+            if (Array.isArray(value)) {
+                return Object.freeze(
+                    Array.from(value, (item: unknown): JsonValue =>
+                        item === undefined ? null : convertToJson(item, seen)
+                    )
+                );
+            }
+
+            const fields: [string, JsonValue][] = [];
+
+            for (const [key, field] of Object.entries(value)) {
+                if (field !== undefined) {
+                    fields.push([key, convertToJson(field, seen)]);
+                }
+            }
+
+            return Object.freeze(Object.fromEntries(fields));
+        } finally {
+            seen.delete(value);
+        }
     }
 
     return typeof value === 'bigint' ? value.toString() : typeof value;
 }
 
 /**
+ * Convert any value a browser API returned into frozen plain JSON data.
+ * Handles reference cycles, Dates, Errors, typed arrays, non-finite numbers
+ * and bigints safely.
+ * @param value - Value of unknown shape.
+ * @returns Frozen JSON data. Undefined object fields are dropped; a bigint becomes its digits; any other non-JSON value becomes the name of its type.
+ */
+export function toJsonValue(value: unknown): JsonValue {
+    return convertToJson(value, new WeakSet());
+}
+
+/**
  * Return a value that the caller knows is present, failing loudly when it is not.
  * @param value - Value that may be undefined by its type only.
- * @param what - Name used in the error.
+ * @param label - Name used in the error message.
  * @returns The value.
  */
-export function expectDefined<T>(value: T | undefined, what: string): T {
+export function expectDefined<T>(value: T | undefined, label: string): T {
     if (value === undefined) {
-        throw new Error(`${what} is missing`);
+        throw new Error(`${label} is missing`);
     }
 
     return value;

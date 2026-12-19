@@ -1,12 +1,21 @@
+import type { TimerPort } from '../app/receiver';
 import type {
     CastCustomMessage,
     CastRuntimePort,
     CastSystemCallbacks,
     SenderLeft
 } from '../cast/types';
-import type { OutgoingMessage } from '../domain/protocol';
-import type { TimerPort } from '../app/receiver';
+import {
+    NORTHERN_LIGHT_NAMESPACE,
+    type OutgoingMessage
+} from '../domain/protocol';
 import type { ScreenRenderer } from '../ui/screen';
+
+export type FakeCastCall =
+    | 'addCustomMessageListener'
+    | 'start'
+    | 'stopApplication'
+    | 'subscribeSystemEvents';
 
 export interface SentMessage {
     readonly message: OutgoingMessage;
@@ -14,8 +23,14 @@ export interface SentMessage {
     readonly senderId: string;
 }
 
+export interface FakeCastRuntimeOptions {
+    readonly onStart?: ((namespace: string) => void) | undefined;
+    readonly sendThrows?: Error | undefined;
+}
+
 export interface FakeCastRuntime {
-    readonly deliver: (message: CastCustomMessage) => void;
+    readonly calls: FakeCastCall[];
+    readonly deliver: (message: CastCustomMessage, namespace?: string) => void;
     readonly emitReady: (senders: number) => void;
     readonly emitSenderConnected: () => void;
     readonly emitSenderDisconnected: (event: SenderLeft) => void;
@@ -23,11 +38,13 @@ export interface FakeCastRuntime {
     readonly listenerCount: () => number;
     readonly port: CastRuntimePort;
     readonly sent: SentMessage[];
+    readonly setSendThrows: (error: Error | undefined) => void;
     readonly startedWith: string[];
     readonly stopCalls: () => number;
 }
 
 export interface FakeRenderer {
+    readonly clearCalls: () => number;
     readonly renderer: ScreenRenderer;
     readonly rows: [string, string][];
     readonly statuses: string[];
@@ -37,20 +54,45 @@ export interface FakeRenderer {
 export interface FakeTimers {
     readonly fireAll: () => void;
     readonly pending: () => number;
+    readonly pendingDelays: () => number[];
     readonly port: TimerPort;
+    readonly scheduledDelays: number[];
 }
 
 /**
- * Create an in-memory Cast runtime that records what the receiver does.
+ * Create an in-memory Cast runtime that records calls, namespaces and replies.
+ * @param options - Optional hooks to simulate send or startup failures.
  * @returns The fake and its port.
  */
-export function createFakeCastRuntime(): FakeCastRuntime {
+export function createFakeCastRuntime(
+    options: FakeCastRuntimeOptions = {}
+): FakeCastRuntime {
+    const calls: FakeCastCall[] = [];
     const sent: SentMessage[] = [];
     const startedWith: string[] = [];
-    const messageListeners = new Set<(message: CastCustomMessage) => void>();
+    const messageListeners = new Map<
+        string,
+        Set<(message: CastCustomMessage) => void>
+    >();
     const systemListeners = new Set<CastSystemCallbacks>();
+    let sendThrows = options.sendThrows;
     let stops = 0;
 
+    const listenersFor = (
+        namespace: string
+    ): Set<(message: CastCustomMessage) => void> => {
+        const existing = messageListeners.get(namespace);
+
+        if (existing !== undefined) {
+            return existing;
+        }
+
+        const created = new Set<(message: CastCustomMessage) => void>();
+
+        messageListeners.set(namespace, created);
+
+        return created;
+    };
     const forEachSystem = (
         call: (callbacks: CastSystemCallbacks) => void
     ): void => {
@@ -60,8 +102,15 @@ export function createFakeCastRuntime(): FakeCastRuntime {
     };
 
     return {
-        deliver: (message): void => {
-            for (const listener of [...messageListeners]) {
+        calls,
+        deliver: (message, namespace = NORTHERN_LIGHT_NAMESPACE): void => {
+            const listeners = messageListeners.get(namespace);
+
+            if (listeners === undefined) {
+                return;
+            }
+
+            for (const listener of [...listeners]) {
                 listener(message);
             }
         },
@@ -85,26 +134,50 @@ export function createFakeCastRuntime(): FakeCastRuntime {
                 callbacks.onShutdown();
             });
         },
-        listenerCount: (): number =>
-            messageListeners.size + systemListeners.size,
+        listenerCount: (): number => {
+            let count = systemListeners.size;
+
+            for (const listeners of messageListeners.values()) {
+                count += listeners.size;
+            }
+
+            return count;
+        },
         port: {
-            addCustomMessageListener: (_namespace, listener) => {
-                messageListeners.add(listener);
+            addCustomMessageListener: (namespace, listener) => {
+                calls.push('addCustomMessageListener');
+
+                const listeners = listenersFor(namespace);
+
+                listeners.add(listener);
 
                 return (): void => {
-                    messageListeners.delete(listener);
+                    listeners.delete(listener);
                 };
             },
             sendCustomMessage: (namespace, senderId, message): void => {
-                sent.push({ message, namespace, senderId });
+                const entry: SentMessage = { message, namespace, senderId };
+
+                sent.push(entry);
+
+                if (sendThrows !== undefined) {
+                    throw sendThrows;
+                }
             },
             start: (namespace): void => {
+                calls.push('start');
                 startedWith.push(namespace);
+
+                if (options.onStart !== undefined) {
+                    options.onStart(namespace);
+                }
             },
             stopApplication: (): void => {
+                calls.push('stopApplication');
                 stops += 1;
             },
             subscribeSystemEvents: (callbacks) => {
+                calls.push('subscribeSystemEvents');
                 systemListeners.add(callbacks);
 
                 return (): void => {
@@ -113,6 +186,9 @@ export function createFakeCastRuntime(): FakeCastRuntime {
             }
         },
         sent,
+        setSendThrows: (error): void => {
+            sendThrows = error;
+        },
         startedWith,
         stopCalls: (): number => stops
     };
@@ -126,13 +202,16 @@ export function createFakeRenderer(): FakeRenderer {
     const rows: [string, string][] = [];
     const statuses: string[] = [];
     const versions: string[] = [];
+    let clears = 0;
 
     return {
+        clearCalls: (): number => clears,
         renderer: {
             addRow: (label, text): void => {
                 rows.push([label, text]);
             },
             clearRows: (): void => {
+                clears += 1;
                 rows.length = 0;
             },
             setStatus: (text): void => {
@@ -149,11 +228,15 @@ export function createFakeRenderer(): FakeRenderer {
 }
 
 /**
- * Create timers that only fire when the test says so.
+ * Create timers that only fire when the test says so and record every delay.
  * @returns The fake and its port.
  */
 export function createFakeTimers(): FakeTimers {
-    const timers = new Map<number, () => void>();
+    const scheduledDelays: number[] = [];
+    const timers = new Map<
+        number,
+        { readonly callback: () => void; readonly ms: number }
+    >();
     let nextId = 1;
 
     return {
@@ -162,23 +245,27 @@ export function createFakeTimers(): FakeTimers {
 
             timers.clear();
 
-            for (const task of due) {
-                task();
+            for (const entry of due) {
+                entry.callback();
             }
         },
         pending: (): number => timers.size,
+        pendingDelays: (): number[] =>
+            [...timers.values()].map((entry) => entry.ms),
         port: {
             clear: (id): void => {
                 timers.delete(id);
             },
-            schedule: (task): number => {
+            schedule: (callback, ms): number => {
                 const id = nextId;
 
                 nextId += 1;
-                timers.set(id, task);
+                scheduledDelays.push(ms);
+                timers.set(id, { callback, ms });
 
                 return id;
             }
-        }
+        },
+        scheduledDelays
     };
 }

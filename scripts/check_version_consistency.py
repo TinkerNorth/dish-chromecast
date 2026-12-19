@@ -10,22 +10,28 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import datetime
 import json
 import os
 import re
 import sys
 from pathlib import Path
 
+_PRERELEASE_IDENT = r"(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)"
+_PRERELEASE = rf"{_PRERELEASE_IDENT}(?:\.{_PRERELEASE_IDENT})*"
+_BUILD = r"[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*"
+
 SEMVER_RE = re.compile(
-    r"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)"
-    r"(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?"
-    r"(?:\+([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$"
+    rf"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)"
+    rf"(?:-({_PRERELEASE}))?"
+    rf"(?:\+({_BUILD}))?$"
 )
 TAG_RE = re.compile(
-    r"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)"
-    r"(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$"
+    rf"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)"
+    rf"(?:-({_PRERELEASE}))?$"
 )
 SECTION_HEADER_RE = re.compile(r"^## \[([^\]]+)\](?: - (\d{4}-\d{2}-\d{2}))?\s*$")
+LINK_REF_RE = re.compile(r"^\[[^\]]+\]:\s+\S+")
 
 
 class ValidationError(Exception):
@@ -42,7 +48,10 @@ def parse_changelog(text: str) -> dict[str, tuple[str | None, str]]:
     def flush() -> None:
         if current_label is None:
             return
-        body = "\n".join(current_lines).strip()
+        trimmed = list(current_lines)
+        while trimmed and (not trimmed[-1].strip() or LINK_REF_RE.match(trimmed[-1])):
+            trimmed.pop()
+        body = "\n".join(trimmed).strip()
         sections[current_label] = (current_date, body)
 
     for line in text.splitlines():
@@ -62,6 +71,12 @@ def parse_changelog(text: str) -> dict[str, tuple[str | None, str]]:
                     raise ValidationError(
                         f"Released CHANGELOG section [{label}] must include a YYYY-MM-DD date"
                     )
+                try:
+                    datetime.date.fromisoformat(date_str)
+                except ValueError as exc:
+                    raise ValidationError(
+                        f"Released CHANGELOG section [{label}] has invalid calendar date: {date_str}"
+                    ) from exc
             current_label = label
             current_date = date_str
             current_lines = []
@@ -92,6 +107,11 @@ def validate_package_json(path: Path) -> str:
     except json.JSONDecodeError as exc:
         raise ValidationError(f"Invalid JSON in {path}: {exc}") from exc
 
+    if not isinstance(data, dict):
+        raise ValidationError(
+            f"package.json at {path} must contain a JSON object, got {type(data).__name__}"
+        )
+
     version = data.get("version")
     if not isinstance(version, str) or not SEMVER_RE.match(version):
         raise ValidationError(
@@ -109,7 +129,7 @@ def resolve_tag_from_env() -> str | None:
 
     github_ref = os.environ.get("GITHUB_REF", "").strip()
     if github_ref.startswith("refs/tags/"):
-        return github_ref.removeprefix("refs/tags/")
+        return github_ref.removeprefix("refs/tags/") or None
 
     return None
 

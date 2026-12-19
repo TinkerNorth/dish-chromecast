@@ -6,13 +6,40 @@ import {
     collectVideo,
     collectWebCodecs
 } from '../media';
+import { buildOpusHead, OPUS_SURROUND_5_1 } from '../opusHead';
+import { createProbeCancelController } from '../runProbe';
 
 const refuse = (): Promise<never> =>
     Promise.reject(new Error('codec string rejected'));
 
 describe('collectWebCodecs', () => {
-    test('asks about every video codec with and without hardware, and audio', async () => {
-        await expect(collectWebCodecs(createFakeScope())).resolves.toEqual({
+    test('queries Level 4.2/4.1 video codecs with both preferences and fresh Opus 5.1 description', async () => {
+        const videoAsked: VideoDecoderConfig[] = [];
+        const audioAsked: AudioDecoderConfig[] = [];
+        const scope = createFakeScope({
+            AudioDecoder: {
+                isConfigSupported: (config) => {
+                    audioAsked.push(config);
+
+                    return Promise.resolve({
+                        supported: config.codec === 'opus'
+                    });
+                }
+            },
+            VideoDecoder: {
+                isConfigSupported: (config) => {
+                    videoAsked.push(config);
+
+                    return Promise.resolve({
+                        supported:
+                            config.codec.startsWith('avc1') &&
+                            config.hardwareAcceleration !== 'prefer-hardware'
+                    });
+                }
+            }
+        });
+
+        await expect(collectWebCodecs(scope)).resolves.toEqual({
             audio: {
                 aacStereo: false,
                 aacSurround: false,
@@ -22,23 +49,75 @@ describe('collectWebCodecs', () => {
             available: true,
             video: {
                 av1: { any: false, hardware: false },
-                h264High: { any: true, hardware: true },
-                h264Main: { any: true, hardware: true },
+                h264High: { any: true, hardware: false },
+                h264Main: { any: true, hardware: false },
                 hevcMain: { any: false, hardware: false },
                 vp8: { any: false, hardware: false },
                 vp9: { any: false, hardware: false }
             }
         });
+
+        expect(
+            videoAsked.map((config) => [
+                config.codec,
+                config.hardwareAcceleration,
+                config.codedWidth,
+                config.codedHeight,
+                config.optimizeForLatency
+            ])
+        ).toEqual([
+            ['avc1.64002a', 'no-preference', 1920, 1080, true],
+            ['avc1.64002a', 'prefer-hardware', 1920, 1080, true],
+            ['avc1.4d402a', 'no-preference', 1920, 1080, true],
+            ['avc1.4d402a', 'prefer-hardware', 1920, 1080, true],
+            ['hvc1.1.6.L123.B0', 'no-preference', 1920, 1080, true],
+            ['hvc1.1.6.L123.B0', 'prefer-hardware', 1920, 1080, true],
+            ['vp8', 'no-preference', 1920, 1080, true],
+            ['vp8', 'prefer-hardware', 1920, 1080, true],
+            ['vp09.00.41.08', 'no-preference', 1920, 1080, true],
+            ['vp09.00.41.08', 'prefer-hardware', 1920, 1080, true],
+            ['av01.0.09M.08', 'no-preference', 1920, 1080, true],
+            ['av01.0.09M.08', 'prefer-hardware', 1920, 1080, true]
+        ]);
+
+        expect(audioAsked).toHaveLength(4);
+        expect(audioAsked[0]).toEqual({
+            codec: 'mp4a.40.2',
+            numberOfChannels: 2,
+            sampleRate: 48_000
+        });
+        expect(audioAsked[1]).toEqual({
+            codec: 'mp4a.40.2',
+            numberOfChannels: 6,
+            sampleRate: 48_000
+        });
+        expect(audioAsked[2]).toEqual({
+            codec: 'opus',
+            numberOfChannels: 2,
+            sampleRate: 48_000
+        });
+        expect(audioAsked[3]?.codec).toBe('opus');
+        expect(audioAsked[3]?.numberOfChannels).toBe(6);
+        expect(audioAsked[3]?.sampleRate).toBe(48_000);
+        expect(audioAsked[3]?.description).toBeInstanceOf(Uint8Array);
+        expect(audioAsked[3]?.description).toEqual(
+            buildOpusHead(OPUS_SURROUND_5_1)
+        );
+
+        const firstDescription = audioAsked[3]?.description;
+
+        audioAsked.length = 0;
+        await collectWebCodecs(scope);
+        expect(audioAsked[3]?.description).not.toBe(firstDescription);
     });
 
-    test('reports a failed question as its error and a missing AudioDecoder as null', async () => {
+    test('reports failed questions as errors and a missing AudioDecoder as null', async () => {
         const scope = createFakeScope({
             AudioDecoder: undefined,
             VideoDecoder: { isConfigSupported: refuse }
         });
-        const result = await collectWebCodecs(scope);
 
-        expect(result).toMatchObject({
+        await expect(collectWebCodecs(scope)).resolves.toMatchObject({
             audio: null,
             available: true,
             video: {
@@ -50,27 +129,104 @@ describe('collectWebCodecs', () => {
         });
     });
 
-    test('reports an audio question that failed', async () => {
+    test('reports an audio question that failed and missing supported flags', async () => {
         const scope = createFakeScope({
-            AudioDecoder: { isConfigSupported: refuse }
-        });
-
-        await expect(collectWebCodecs(scope)).resolves.toMatchObject({
-            audio: { opusStereo: 'codec string rejected' }
-        });
-    });
-
-    test('treats an answer without a supported flag as unsupported', async () => {
-        const scope = createFakeScope({
+            AudioDecoder: { isConfigSupported: refuse },
             VideoDecoder: { isConfigSupported: () => Promise.resolve({}) }
         });
 
         await expect(collectWebCodecs(scope)).resolves.toMatchObject({
+            audio: { opusStereo: 'codec string rejected' },
             video: { h264High: { any: false, hardware: false } }
         });
     });
 
-    test('says why WebCodecs is missing', async () => {
+    test('short-circuits video and audio loops when cancelled', async () => {
+        const preCancelled = createProbeCancelController();
+
+        preCancelled.cancel();
+
+        let preCalls = 0;
+        const preScope = createFakeScope({
+            AudioDecoder: {
+                isConfigSupported: () => {
+                    preCalls += 1;
+
+                    return Promise.resolve({ supported: true });
+                }
+            },
+            VideoDecoder: {
+                isConfigSupported: () => {
+                    preCalls += 1;
+
+                    return Promise.resolve({ supported: true });
+                }
+            }
+        });
+
+        await expect(
+            collectWebCodecs(preScope, preCancelled.signal)
+        ).resolves.toEqual({
+            audio: {},
+            available: true,
+            video: {}
+        });
+        expect(preCalls).toBe(0);
+
+        const midVideo = createProbeCancelController();
+        let videoCalls = 0;
+        const midVideoScope = createFakeScope({
+            AudioDecoder: {
+                isConfigSupported: () => {
+                    videoCalls += 100;
+
+                    return Promise.resolve({ supported: true });
+                }
+            },
+            VideoDecoder: {
+                isConfigSupported: () => {
+                    videoCalls += 1;
+                    midVideo.cancel();
+
+                    return Promise.resolve({ supported: true });
+                }
+            }
+        });
+
+        await expect(
+            collectWebCodecs(midVideoScope, midVideo.signal)
+        ).resolves.toEqual({
+            audio: {},
+            available: true,
+            video: {}
+        });
+        expect(videoCalls).toBe(1);
+
+        const midAudio = createProbeCancelController();
+        let audioCalls = 0;
+        const midAudioScope = createFakeScope({
+            AudioDecoder: {
+                isConfigSupported: () => {
+                    audioCalls += 1;
+                    midAudio.cancel();
+
+                    return Promise.resolve({ supported: true });
+                }
+            }
+        });
+        const midAudioResult = await collectWebCodecs(
+            midAudioScope,
+            midAudio.signal
+        );
+
+        expect(audioCalls).toBe(1);
+        expect(midAudioResult).toMatchObject({
+            audio: { aacStereo: true },
+            available: true
+        });
+    });
+
+    test('explains why WebCodecs is missing', async () => {
         await expect(
             collectWebCodecs(
                 createFakeScope({
@@ -92,10 +248,21 @@ describe('collectWebCodecs', () => {
 });
 
 describe('collectMediaSource', () => {
-    test('asks about every stream type', () => {
-        expect(
-            collectMediaSource(createFakeScope({ ManagedMediaSource: {} }))
-        ).toEqual({
+    test('asks about every Level 4.2/4.1 stream type', () => {
+        const asked: string[] = [];
+        const scope = createFakeScope({
+            ManagedMediaSource: {},
+            MediaSource: {
+                canConstructInDedicatedWorker: true,
+                isTypeSupported: (type: string): boolean => {
+                    asked.push(type);
+
+                    return type.includes('avc1');
+                }
+            }
+        });
+
+        expect(collectMediaSource(scope)).toEqual({
             available: true,
             managed: true,
             types: {
@@ -111,20 +278,30 @@ describe('collectMediaSource', () => {
             },
             worker: true
         });
+        expect(asked).toEqual([
+            'video/mp4; codecs="avc1.64002a"',
+            'video/mp4; codecs="avc1.4d402a"',
+            'video/mp4; codecs="hvc1.1.6.L123.B0"',
+            'video/webm; codecs="vp09.00.41.08"',
+            'video/mp4; codecs="vp09.00.41.08"',
+            'video/mp4; codecs="av01.0.09M.08"',
+            'audio/mp4; codecs="mp4a.40.2"',
+            'audio/webm; codecs="opus"',
+            'audio/mp4; codecs="opus"'
+        ]);
     });
 
-    test('reports MSE without worker support', () => {
-        const scope = createFakeScope({
-            MediaSource: { isTypeSupported: () => false }
-        });
-
-        expect(collectMediaSource(scope)).toMatchObject({
+    test('reports MSE without worker or managed support and missing MSE', () => {
+        expect(
+            collectMediaSource(
+                createFakeScope({
+                    MediaSource: { isTypeSupported: () => false }
+                })
+            )
+        ).toMatchObject({
             managed: false,
             worker: false
         });
-    });
-
-    test('reports no MSE', () => {
         expect(
             collectMediaSource(createFakeScope({ MediaSource: undefined }))
         ).toEqual({ available: false });
@@ -132,7 +309,7 @@ describe('collectMediaSource', () => {
 });
 
 describe('collectDecodingInfo', () => {
-    test('asks about MSE and WebRTC streams at 60 fps', async () => {
+    test('queries all 12 MSE and WebRTC cases with exact Level 4.2/4.1/5.1 codecs at 60 fps', async () => {
         const asked: MediaDecodingConfiguration[] = [];
         const scope = createFakeScope({
             navigator: {
@@ -153,22 +330,162 @@ describe('collectDecodingInfo', () => {
         });
         const result = await collectDecodingInfo(scope);
 
-        expect(asked).toHaveLength(12);
-        expect(asked[0]).toEqual({
-            type: 'media-source',
-            video: {
-                bitrate: 20_000_000,
-                contentType: 'video/mp4; codecs="avc1.640028"',
-                framerate: 60,
-                height: 1080,
-                width: 1920
+        expect(asked).toEqual([
+            {
+                type: 'media-source',
+                video: {
+                    bitrate: 20_000_000,
+                    contentType: 'video/mp4; codecs="avc1.64002a"',
+                    framerate: 60,
+                    height: 1080,
+                    width: 1920
+                }
+            },
+            {
+                type: 'media-source',
+                video: {
+                    bitrate: 20_000_000,
+                    contentType: 'video/mp4; codecs="hvc1.1.6.L123.B0"',
+                    framerate: 60,
+                    height: 1080,
+                    width: 1920
+                }
+            },
+            {
+                type: 'media-source',
+                video: {
+                    bitrate: 20_000_000,
+                    contentType: 'video/webm; codecs="vp09.00.41.08"',
+                    framerate: 60,
+                    height: 1080,
+                    width: 1920
+                }
+            },
+            {
+                type: 'media-source',
+                video: {
+                    bitrate: 20_000_000,
+                    contentType: 'video/mp4; codecs="av01.0.09M.08"',
+                    framerate: 60,
+                    height: 1080,
+                    width: 1920
+                }
+            },
+            {
+                type: 'media-source',
+                video: {
+                    bitrate: 40_000_000,
+                    contentType: 'video/mp4; codecs="hvc1.1.6.L153.B0"',
+                    framerate: 60,
+                    height: 2160,
+                    width: 3840
+                }
+            },
+            {
+                type: 'media-source',
+                video: {
+                    bitrate: 40_000_000,
+                    contentType: 'video/webm; codecs="vp09.00.51.08"',
+                    framerate: 60,
+                    height: 2160,
+                    width: 3840
+                }
+            },
+            {
+                type: 'media-source',
+                video: {
+                    bitrate: 40_000_000,
+                    contentType: 'video/mp4; codecs="av01.0.13M.08"',
+                    framerate: 60,
+                    height: 2160,
+                    width: 3840
+                }
+            },
+            {
+                type: 'webrtc',
+                video: {
+                    bitrate: 20_000_000,
+                    contentType: 'video/h264',
+                    framerate: 60,
+                    height: 1080,
+                    width: 1920
+                }
+            },
+            {
+                type: 'webrtc',
+                video: {
+                    bitrate: 20_000_000,
+                    contentType: 'video/h265',
+                    framerate: 60,
+                    height: 1080,
+                    width: 1920
+                }
+            },
+            {
+                type: 'webrtc',
+                video: {
+                    bitrate: 20_000_000,
+                    contentType: 'video/vp8',
+                    framerate: 60,
+                    height: 1080,
+                    width: 1920
+                }
+            },
+            {
+                type: 'webrtc',
+                video: {
+                    bitrate: 20_000_000,
+                    contentType: 'video/vp9',
+                    framerate: 60,
+                    height: 1080,
+                    width: 1920
+                }
+            },
+            {
+                type: 'webrtc',
+                video: {
+                    bitrate: 20_000_000,
+                    contentType: 'video/av1',
+                    framerate: 60,
+                    height: 1080,
+                    width: 1920
+                }
             }
-        });
-        expect(asked[4]?.video?.width).toBe(3840);
-        expect(result).toMatchObject({
+        ]);
+        expect(result).toEqual({
             available: true,
             results: {
+                mseAv1_1080p60: {
+                    powerEfficient: true,
+                    smooth: false,
+                    supported: true
+                },
+                mseAv1_2160p60: {
+                    powerEfficient: true,
+                    smooth: false,
+                    supported: true
+                },
                 mseH264_1080p60: {
+                    powerEfficient: true,
+                    smooth: false,
+                    supported: true
+                },
+                mseHevc_1080p60: {
+                    powerEfficient: true,
+                    smooth: false,
+                    supported: true
+                },
+                mseHevc_2160p60: {
+                    powerEfficient: true,
+                    smooth: false,
+                    supported: true
+                },
+                mseVp9_1080p60: {
+                    powerEfficient: true,
+                    smooth: false,
+                    supported: true
+                },
+                mseVp9_2160p60: {
                     powerEfficient: true,
                     smooth: false,
                     supported: true
@@ -177,22 +494,226 @@ describe('collectDecodingInfo', () => {
                     powerEfficient: true,
                     smooth: true,
                     supported: true
+                },
+                webrtcH264_1080p60: {
+                    powerEfficient: true,
+                    smooth: true,
+                    supported: true
+                },
+                webrtcH265_1080p60: {
+                    powerEfficient: true,
+                    smooth: true,
+                    supported: true
+                },
+                webrtcVp8_1080p60: {
+                    powerEfficient: true,
+                    smooth: true,
+                    supported: true
+                },
+                webrtcVp9_1080p60: {
+                    powerEfficient: true,
+                    smooth: true,
+                    supported: true
                 }
-            }
+            },
+            webrtcSupported: true
         });
     });
 
-    test('reports a failed question as its error', async () => {
+    test('short-circuits WebRTC cases on Chrome 90 WebRTC enum TypeError', async () => {
+        let calls = 0;
         const scope = createFakeScope({
             navigator: {
                 hardwareConcurrency: 4,
-                mediaCapabilities: { decodingInfo: refuse },
+                mediaCapabilities: {
+                    decodingInfo: (configuration) => {
+                        calls += 1;
+
+                        if (configuration.type === 'webrtc') {
+                            return Promise.reject(
+                                new TypeError(
+                                    "Failed to execute 'decodingInfo': The provided value 'webrtc' is not a valid enum value of type MediaDecodingType."
+                                )
+                            );
+                        }
+
+                        return Promise.resolve({
+                            powerEfficient: true,
+                            smooth: true,
+                            supported: true
+                        });
+                    }
+                },
+                userAgent: 'x'
+            }
+        });
+        const result = await collectDecodingInfo(scope);
+
+        expect(calls).toBe(8);
+        expect(result).toEqual({
+            available: true,
+            results: {
+                mseAv1_1080p60: {
+                    powerEfficient: true,
+                    smooth: true,
+                    supported: true
+                },
+                mseAv1_2160p60: {
+                    powerEfficient: true,
+                    smooth: true,
+                    supported: true
+                },
+                mseH264_1080p60: {
+                    powerEfficient: true,
+                    smooth: true,
+                    supported: true
+                },
+                mseHevc_1080p60: {
+                    powerEfficient: true,
+                    smooth: true,
+                    supported: true
+                },
+                mseHevc_2160p60: {
+                    powerEfficient: true,
+                    smooth: true,
+                    supported: true
+                },
+                mseVp9_1080p60: {
+                    powerEfficient: true,
+                    smooth: true,
+                    supported: true
+                },
+                mseVp9_2160p60: {
+                    powerEfficient: true,
+                    smooth: true,
+                    supported: true
+                }
+            },
+            webrtcSupported: false
+        });
+    });
+
+    test('continues remaining cases on non-webrtc errors', async () => {
+        let calls = 0;
+        const scope = createFakeScope({
+            navigator: {
+                hardwareConcurrency: 4,
+                mediaCapabilities: {
+                    decodingInfo: () => {
+                        calls += 1;
+
+                        return refuse();
+                    }
+                },
                 userAgent: 'x'
             }
         });
 
         await expect(collectDecodingInfo(scope)).resolves.toMatchObject({
-            results: { webrtcH264_1080p60: 'codec string rejected' }
+            available: true,
+            results: {
+                mseH264_1080p60: 'codec string rejected',
+                webrtcAv1_1080p60: 'codec string rejected',
+                webrtcH264_1080p60: 'codec string rejected'
+            },
+            webrtcSupported: true
+        });
+        expect(calls).toBe(12);
+    });
+
+    test('does not flip webrtcSupported false when a later WebRTC codec error mentions webrtc', async () => {
+        let calls = 0;
+        const scope = createFakeScope({
+            navigator: {
+                hardwareConcurrency: 4,
+                mediaCapabilities: {
+                    decodingInfo: (configuration) => {
+                        calls += 1;
+
+                        if (
+                            configuration.type === 'webrtc' &&
+                            configuration.video?.contentType === 'video/h265'
+                        ) {
+                            return Promise.reject(
+                                new Error('webrtc codec not supported')
+                            );
+                        }
+
+                        return Promise.resolve({
+                            powerEfficient: true,
+                            smooth: true,
+                            supported: true
+                        });
+                    }
+                },
+                userAgent: 'x'
+            }
+        });
+
+        await expect(collectDecodingInfo(scope)).resolves.toMatchObject({
+            available: true,
+            results: {
+                webrtcAv1_1080p60: {
+                    powerEfficient: true,
+                    smooth: true,
+                    supported: true
+                },
+                webrtcH264_1080p60: {
+                    powerEfficient: true,
+                    smooth: true,
+                    supported: true
+                },
+                webrtcH265_1080p60: 'webrtc codec not supported',
+                webrtcVp8_1080p60: {
+                    powerEfficient: true,
+                    smooth: true,
+                    supported: true
+                },
+                webrtcVp9_1080p60: {
+                    powerEfficient: true,
+                    smooth: true,
+                    supported: true
+                }
+            },
+            webrtcSupported: true
+        });
+        expect(calls).toBe(12);
+    });
+
+    test('stops early when cancelled', async () => {
+        const controller = createProbeCancelController();
+        let calls = 0;
+        const scope = createFakeScope({
+            navigator: {
+                hardwareConcurrency: 4,
+                mediaCapabilities: {
+                    decodingInfo: () => {
+                        calls += 1;
+                        controller.cancel();
+
+                        return Promise.resolve({
+                            powerEfficient: true,
+                            smooth: true,
+                            supported: true
+                        });
+                    }
+                },
+                userAgent: 'x'
+            }
+        });
+        const result = await collectDecodingInfo(scope, controller.signal);
+
+        expect(calls).toBe(1);
+        expect(result).toEqual({
+            available: true,
+            results: {
+                mseH264_1080p60: {
+                    powerEfficient: true,
+                    smooth: true,
+                    supported: true
+                }
+            },
+            webrtcSupported: true
         });
     });
 
@@ -208,26 +729,50 @@ describe('collectDecodingInfo', () => {
 });
 
 describe('collectVideo', () => {
-    test('asks the video element what it plays', () => {
-        expect(collectVideo(createFakeScope())).toEqual({
+    test('creates a video element and checks canPlayType, frameCallback and playbackQuality', () => {
+        const scope = createFakeScope();
+
+        expect(collectVideo(scope)).toEqual({
             available: true,
             canPlay: { h264Mp4: 'probably', hevcMp4: '', hls: '' },
-            frameCallback: true
+            frameCallback: true,
+            playbackQuality: true
         });
+        expect(scope.createdElements).toEqual(['video']);
     });
 
-    test('reports no frame callback when the element lacks it', () => {
-        expect(
-            collectVideo(
-                createFakeScope({ HTMLVideoElement: { prototype: {} } })
-            )
-        ).toMatchObject({ frameCallback: false });
-        expect(
-            collectVideo(createFakeScope({ HTMLVideoElement: undefined }))
-        ).toMatchObject({ frameCallback: false });
+    test('queries exact Level 4.2 video play types and detects missing optional methods', () => {
+        const asked: string[] = [];
+        const scope = createFakeScope({
+            document: {
+                createElement: (tagName: string): unknown => {
+                    expect(tagName).toBe('video');
+
+                    return {
+                        canPlayType: (type: string): string => {
+                            asked.push(type);
+
+                            return type.includes('hvc1') ? 'maybe' : '';
+                        }
+                    };
+                }
+            }
+        });
+
+        expect(collectVideo(scope)).toEqual({
+            available: true,
+            canPlay: { h264Mp4: '', hevcMp4: 'maybe', hls: '' },
+            frameCallback: false,
+            playbackQuality: false
+        });
+        expect(asked).toEqual([
+            'video/mp4; codecs="avc1.64002a"',
+            'video/mp4; codecs="hvc1.1.6.L123.B0"',
+            'application/vnd.apple.mpegurl'
+        ]);
     });
 
-    test('reports no video element', () => {
+    test('reports no video element when createElement does not return one', () => {
         expect(
             collectVideo(
                 createFakeScope({ document: { createElement: () => ({}) } })

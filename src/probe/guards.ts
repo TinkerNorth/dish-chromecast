@@ -12,11 +12,34 @@ export interface GlContextLike {
 }
 
 export interface Canvas2dLike {
-    readonly getContextAttributes: () => { readonly desynchronized?: boolean };
+    readonly fillRect: (
+        x: number,
+        y: number,
+        width: number,
+        height: number
+    ) => void;
+    readonly getContextAttributes: () =>
+        { readonly desynchronized?: boolean } | null | undefined;
 }
 
 export interface VideoElementLike {
     readonly canPlayType: (type: string) => string;
+}
+
+const GL_CONSTANTS = Object.freeze([
+    'MAX_TEXTURE_SIZE',
+    'RENDERER',
+    'VENDOR',
+    'VERSION'
+] as const);
+
+/**
+ * Tell whether a value is a non-null object.
+ * @param value - Candidate value.
+ * @returns True when value is an object and not null.
+ */
+function isObject(value: unknown): value is object {
+    return typeof value === 'object' && value !== null;
 }
 
 /**
@@ -26,11 +49,7 @@ export interface VideoElementLike {
  * @returns True when value[name] is a function.
  */
 export function hasMethod(value: unknown, name: string): boolean {
-    return (
-        typeof value === 'object' &&
-        value !== null &&
-        typeof Reflect.get(value, name) === 'function'
-    );
+    return isObject(value) && typeof Reflect.get(value, name) === 'function';
 }
 
 /**
@@ -43,21 +62,35 @@ export function isCanvas(value: unknown): value is CanvasLike {
 }
 
 /**
- * Narrow a rendering context to WebGL.
+ * Narrow a rendering context to WebGL by checking both its query methods and
+ * its numeric parameter constants.
  * @param value - Context getContext returned.
- * @returns True when it has getParameter and getExtension.
+ * @returns True when it has getParameter, getExtension and numeric GL constants.
  */
 export function isGlContext(value: unknown): value is GlContextLike {
-    return hasMethod(value, 'getParameter') && hasMethod(value, 'getExtension');
+    if (!isObject(value)) {
+        return false;
+    }
+
+    return (
+        typeof Reflect.get(value, 'getParameter') === 'function' &&
+        typeof Reflect.get(value, 'getExtension') === 'function' &&
+        GL_CONSTANTS.every(
+            (name) => typeof Reflect.get(value, name) === 'number'
+        )
+    );
 }
 
 /**
- * Narrow a rendering context to a 2D canvas context.
+ * Narrow a rendering context to a 2D canvas context, checking fillRect as well
+ * as getContextAttributes so WebGL contexts are not mistaken for 2D.
  * @param value - Context getContext returned.
- * @returns True when it has getContextAttributes.
+ * @returns True when it has getContextAttributes and fillRect.
  */
 export function isCanvas2d(value: unknown): value is Canvas2dLike {
-    return hasMethod(value, 'getContextAttributes');
+    return (
+        hasMethod(value, 'getContextAttributes') && hasMethod(value, 'fillRect')
+    );
 }
 
 /**

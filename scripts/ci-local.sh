@@ -1,6 +1,8 @@
 #!/usr/bin/env sh
 set -eu
 
+cd "$(git rev-parse --show-toplevel)"
+
 quick=0
 allow_missing=0
 
@@ -79,6 +81,7 @@ fi
 step "Gitleaks secret scan"
 if command -v gitleaks >/dev/null 2>&1; then
   gitleaks git --config=.gitleaks.toml --redact --exit-code=1 .
+  gitleaks git --pre-commit --staged --config=.gitleaks.toml --redact --exit-code=1
 elif [ "$allow_missing" -eq 1 ]; then
   echo "WARNING: gitleaks is not installed; skipping secret scan (--allow-missing)."
 else

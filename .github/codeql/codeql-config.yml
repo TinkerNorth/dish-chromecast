@@ -1,7 +1,7 @@
-name: 'satellite-chromecast CodeQL configuration'
+name: 'northernlight-chromecast CodeQL configuration'
 
 queries:
-  - uses: security-extended
+  # security-and-quality already includes the security-extended query suite.
   - uses: security-and-quality
 
 paths-ignore:

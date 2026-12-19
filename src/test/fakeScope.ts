@@ -23,42 +23,124 @@ const GL_PARAMETERS = new Map<number, unknown>([
 ]);
 
 export interface FakeGlOptions {
+    readonly astc?: boolean | undefined;
     readonly debug: boolean;
+    readonly loseContext?: boolean | undefined;
+    readonly onGetParameter?: ((parameter: number) => unknown) | undefined;
     readonly s3tc: boolean;
+}
+
+export interface FakeGlContext {
+    readonly getExtension: (name: string) => object | null;
+    readonly getParameter: (parameter: number) => unknown;
+    readonly loseContextCalls: () => number;
+    readonly MAX_TEXTURE_SIZE: number;
+    readonly RENDERER: number;
+    readonly VENDOR: number;
+    readonly VERSION: number;
 }
 
 export interface FakeCanvasOptions {
     readonly context2d?: unknown;
+    readonly desynchronized2d?: boolean | undefined;
     readonly webgl?: unknown;
     readonly webgl2?: unknown;
 }
 
+export interface FakeAudioRecord {
+    closed: boolean;
+    readonly latencyHint: unknown;
+    state: string;
+}
+
 export interface FakeAudioOptions {
     readonly audioWorklet?: unknown;
-    readonly baseLatency?: number;
-    readonly outputLatency?: number;
-    readonly resumeError?: Error;
-    readonly resumeHangs?: boolean;
+    readonly baseLatency?: number | undefined;
+    readonly closeError?: Error | undefined;
+    readonly closeHangs?: boolean | undefined;
+    readonly outputLatency?: number | undefined;
+    readonly resumeError?: Error | undefined;
+    readonly resumeHangs?: boolean | undefined;
+}
+
+export type FakeScopeOverrides = {
+    readonly [K in keyof ProbeScope]?: ProbeScope[K] | undefined;
+};
+
+export interface FakeScope extends ProbeScope {
+    readonly activeRafCount: () => number;
+    readonly activeTimerCount: () => number;
+    readonly cancelAnimationFrameCalls: () => number;
+    readonly clearTimeoutCalls: () => number;
+    readonly createdElements: readonly string[];
 }
 
 /**
- * Create a fake WebGL context.
- * @param options - Which extensions it offers.
- * @returns An object shaped like a WebGL context.
+ * Create a WebIDL-style prototype whose getters throw TypeError when invoked on
+ * the prototype itself, verifying that feature checks use `'prop' in prototype`.
+ * @param getters - Accessor property names to define on the prototype.
+ * @returns A prototype object with throwing getters.
  */
-export function createFakeGl(options: FakeGlOptions): object {
+export function createWebIdlPrototype(getters: readonly string[]): object {
+    const descriptors: PropertyDescriptorMap = {};
+
+    for (const name of getters) {
+        descriptors[name] = {
+            configurable: true,
+            enumerable: true,
+            get(): never {
+                throw new TypeError('Illegal invocation');
+            }
+        };
+    }
+
+    return Object.defineProperties({}, descriptors);
+}
+
+/**
+ * Create a fake WebGL context with debug, compressed texture and lose-context extensions.
+ * @param options - Which extensions it offers and optional getParameter hook.
+ * @returns An object shaped like a WebGL context with loseContext tracking.
+ */
+export function createFakeGl(options: FakeGlOptions): FakeGlContext {
+    let loseCalls = 0;
+
     return {
         getExtension: (name: string): object | null => {
             if (name === 'WEBGL_debug_renderer_info') {
-                return options.debug ? {} : null;
+                return options.debug
+                    ? {
+                          UNMASKED_RENDERER_WEBGL: GL.UNMASKED_RENDERER,
+                          UNMASKED_VENDOR_WEBGL: GL.UNMASKED_VENDOR
+                      }
+                    : null;
             }
 
-            return name === 'WEBGL_compressed_texture_s3tc' && options.s3tc
-                ? {}
-                : null;
+            if (name === 'WEBGL_lose_context') {
+                return options.loseContext === false
+                    ? null
+                    : {
+                          loseContext: (): void => {
+                              loseCalls += 1;
+                          }
+                      };
+            }
+
+            if (name === 'WEBGL_compressed_texture_astc') {
+                return options.astc === true ? {} : null;
+            }
+
+            if (name === 'WEBGL_compressed_texture_s3tc') {
+                return options.s3tc ? {} : null;
+            }
+
+            return null;
         },
         getParameter: (parameter: number): unknown =>
-            GL_PARAMETERS.get(parameter),
+            options.onGetParameter !== undefined
+                ? options.onGetParameter(parameter)
+                : GL_PARAMETERS.get(parameter),
+        loseContextCalls: (): number => loseCalls,
         MAX_TEXTURE_SIZE: GL.MAX_TEXTURE_SIZE,
         RENDERER: GL.RENDERER,
         VENDOR: GL.VENDOR,
@@ -67,56 +149,107 @@ export function createFakeGl(options: FakeGlOptions): object {
 }
 
 /**
- * Create a fake canvas element.
+ * Create a fake canvas element whose 2D context respects the desynchronized option.
  * @param options - The contexts getContext hands out.
  * @returns An object shaped like a canvas.
  */
 export function createFakeCanvas(options: FakeCanvasOptions): object {
-    const contexts = new Map<string, unknown>([
-        ['2d', options.context2d ?? null],
-        ['webgl', options.webgl ?? null],
-        ['webgl2', options.webgl2 ?? null]
-    ]);
-
     return {
-        getContext: (contextId: string): unknown =>
-            contexts.get(contextId) ?? null
+        getContext: (contextId: string, contextOptions?: object): unknown => {
+            if (contextId === '2d') {
+                if (options.context2d !== undefined) {
+                    return options.context2d;
+                }
+
+                if (options.desynchronized2d !== undefined) {
+                    const requested =
+                        contextOptions !== undefined &&
+                        Reflect.get(contextOptions, 'desynchronized') === true;
+
+                    return {
+                        fillRect: (): void => undefined,
+                        getContextAttributes: (): {
+                            readonly desynchronized: boolean;
+                        } => ({
+                            desynchronized:
+                                options.desynchronized2d === true && requested
+                        })
+                    };
+                }
+
+                return null;
+            }
+
+            if (contextId === 'webgl') {
+                return options.webgl ?? null;
+            }
+
+            if (contextId === 'webgl2') {
+                return options.webgl2 ?? null;
+            }
+
+            return null;
+        }
     };
 }
 
 /**
- * Create a fake AudioContext class.
- * @param options - Latencies, worklet and whether resume fails.
+ * Create a fake AudioContext class that transitions to closed on close().
+ * @param options - Latencies, worklet and whether resume or close fails or hangs.
  * @returns The class and the contexts it made.
  */
 export function createFakeAudioContext(options: FakeAudioOptions): {
     readonly Context: AudioContextStatic;
-    readonly made: { closed: boolean; latencyHint: unknown }[];
+    readonly made: FakeAudioRecord[];
 } {
-    const made: { closed: boolean; latencyHint: unknown }[] = [];
+    const made: FakeAudioRecord[] = [];
 
     /**
      * Stand-in for AudioContext.
      */
     class FakeAudioContext implements AudioContextLike {
-        public readonly audioWorklet = options.audioWorklet;
-        public readonly baseLatency = options.baseLatency;
+        public readonly audioWorklet?: unknown;
+        public readonly baseLatency?: number;
         public readonly destination = { maxChannelCount: 6 };
-        public readonly outputLatency = options.outputLatency;
+        public readonly outputLatency?: number;
         public readonly sampleRate = 48_000;
         public state = 'suspended';
-        private readonly record: { closed: boolean; latencyHint: unknown };
+        private readonly record: FakeAudioRecord;
 
         public constructor(contextOptions: AudioContextOptions) {
+            if (options.audioWorklet !== undefined) {
+                this.audioWorklet = options.audioWorklet;
+            }
+
+            if (options.baseLatency !== undefined) {
+                this.baseLatency = options.baseLatency;
+            }
+
+            if (options.outputLatency !== undefined) {
+                this.outputLatency = options.outputLatency;
+            }
+
             this.record = {
                 closed: false,
-                latencyHint: contextOptions.latencyHint
+                latencyHint: contextOptions.latencyHint,
+                state: this.state
             };
             made.push(this.record);
         }
 
         public close(): Promise<void> {
             this.record.closed = true;
+
+            if (options.closeHangs === true) {
+                return new Promise(() => undefined);
+            }
+
+            if (options.closeError !== undefined) {
+                return Promise.reject(options.closeError);
+            }
+
+            this.state = 'closed';
+            this.record.state = 'closed';
 
             return Promise.resolve();
         }
@@ -131,6 +264,7 @@ export function createFakeAudioContext(options: FakeAudioOptions): {
             }
 
             this.state = 'running';
+            this.record.state = 'running';
 
             return Promise.resolve();
         }
@@ -140,57 +274,203 @@ export function createFakeAudioContext(options: FakeAudioOptions): {
 }
 
 /**
- * Create a fake browser scope for a capable Cast device.
- * @param overrides - Members to replace; pass undefined to remove an API.
- * @returns The scope.
+ * Resolve an override field, preserving an explicit undefined override while
+ * falling back to the default when the property was omitted.
+ * @param overrides - Partial scope overrides.
+ * @param key - Scope property key.
+ * @param fallback - Default value when key is omitted.
+ * @returns The chosen value.
  */
-export function createFakeScope(
-    overrides: Partial<ProbeScope> = {}
-): ProbeScope {
-    let frameTime = 1000;
+function pickOverride<K extends keyof ProbeScope>(
+    overrides: FakeScopeOverrides,
+    key: K,
+    fallback: ProbeScope[K] | undefined
+): ProbeScope[K] | undefined {
+    return Object.prototype.hasOwnProperty.call(overrides, key)
+        ? overrides[key]
+        : fallback;
+}
 
-    const base: ProbeScope = {
-        AudioContext: createFakeAudioContext({
+/**
+ * Create a fake browser scope for a capable Cast device with tracked timers,
+ * animation frames and created elements.
+ * @param overrides - Members to replace; pass undefined to remove an optional API.
+ * @returns The tracked fake scope.
+ */
+export function createFakeScope(overrides: FakeScopeOverrides = {}): FakeScope {
+    const activeRafs = new Set<number>();
+    const activeTimers = new Map<
+        number,
+        ReturnType<typeof globalThis.setTimeout>
+    >();
+    const createdElements: string[] = [];
+    let cancelledRafs = 0;
+    let clearedTimers = 0;
+    let frameTime = 1000;
+    let nextRafId = 1;
+    let nextTimerId = 1;
+
+    const audioContext = pickOverride(
+        overrides,
+        'AudioContext',
+        createFakeAudioContext({
             audioWorklet: {},
             baseLatency: 0.0854,
             outputLatency: 0.305
-        }).Context,
-        AudioDecoder: {
-            isConfigSupported: (config) =>
-                Promise.resolve({ supported: config.codec === 'opus' })
-        },
-        CompressionStream: globalThis.CompressionStream,
-        devicePixelRatio: 2,
-        document: {
+        }).Context
+    );
+    const audioDecoder = pickOverride(overrides, 'AudioDecoder', {
+        isConfigSupported: (config) =>
+            Promise.resolve({ supported: config.codec === 'opus' })
+    });
+    const compressionStream = pickOverride(
+        overrides,
+        'CompressionStream',
+        globalThis.CompressionStream
+    );
+    const crossOriginIsolated = pickOverride(
+        overrides,
+        'crossOriginIsolated',
+        undefined
+    );
+    const managedMediaSource = pickOverride(
+        overrides,
+        'ManagedMediaSource',
+        undefined
+    );
+    const matchMedia = pickOverride(
+        overrides,
+        'matchMedia',
+        (query: string) => ({
+            matches: query === '(color-gamut: p3)'
+        })
+    );
+    const mediaSource = pickOverride(overrides, 'MediaSource', {
+        canConstructInDedicatedWorker: true,
+        isTypeSupported: (type: string): boolean => type.includes('avc1')
+    });
+    const mediaStreamTrackGenerator = pickOverride(
+        overrides,
+        'MediaStreamTrackGenerator',
+        undefined
+    );
+    const offscreenCanvas = pickOverride(
+        overrides,
+        'OffscreenCanvas',
+        undefined
+    );
+    const rtcPeerConnection = pickOverride(overrides, 'RTCPeerConnection', {});
+    const rtcRtpReceiver = pickOverride(overrides, 'RTCRtpReceiver', {
+        getCapabilities: (kind: string) =>
+            kind === 'video'
+                ? {
+                      codecs: [
+                          { mimeType: 'video/VP8' },
+                          {
+                              mimeType: 'video/H264',
+                              sdpFmtpLine: 'profile-level-id=640c1f'
+                          },
+                          { mimeType: 'video/H264' }
+                      ]
+                  }
+                : {
+                      codecs: [
+                          { channels: 2, mimeType: 'audio/opus' },
+                          { mimeType: 'audio/PCMU' }
+                      ]
+                  },
+        prototype: createWebIdlPrototype([
+            'jitterBufferTarget',
+            'playoutDelayHint'
+        ])
+    });
+    const rtcRtpScriptTransform = pickOverride(
+        overrides,
+        'RTCRtpScriptTransform',
+        undefined
+    );
+    const rtcRtpTransceiver = pickOverride(overrides, 'RTCRtpTransceiver', {
+        prototype: {
+            setCodecPreferences: (): void => undefined
+        }
+    });
+    const videoDecoder = pickOverride(overrides, 'VideoDecoder', {
+        isConfigSupported: (config) =>
+            Promise.resolve({ supported: config.codec.startsWith('avc1') })
+    });
+    const videoFrame = pickOverride(overrides, 'VideoFrame', undefined);
+    const webTransport = pickOverride(overrides, 'WebTransport', undefined);
+
+    return {
+        activeRafCount: (): number => activeRafs.size,
+        activeTimerCount: (): number => activeTimers.size,
+        ...(audioContext === undefined ? {} : { AudioContext: audioContext }),
+        ...(audioDecoder === undefined ? {} : { AudioDecoder: audioDecoder }),
+        cancelAnimationFrame:
+            overrides.cancelAnimationFrame ??
+            ((id: number): void => {
+                cancelledRafs += 1;
+                activeRafs.delete(id);
+            }),
+        cancelAnimationFrameCalls: (): number => cancelledRafs,
+        clearTimeout:
+            overrides.clearTimeout ??
+            ((id: number): void => {
+                clearedTimers += 1;
+
+                const handle = activeTimers.get(id);
+
+                if (handle !== undefined) {
+                    activeTimers.delete(id);
+                    globalThis.clearTimeout(handle);
+                }
+            }),
+        clearTimeoutCalls: (): number => clearedTimers,
+        ...(compressionStream === undefined
+            ? {}
+            : { CompressionStream: compressionStream }),
+        createdElements,
+        ...(crossOriginIsolated === undefined ? {} : { crossOriginIsolated }),
+        devicePixelRatio: overrides.devicePixelRatio ?? 2,
+        document: overrides.document ?? {
             createElement: (tagName: string): unknown => {
+                createdElements.push(tagName);
+
                 if (tagName === 'canvas') {
                     return createFakeCanvas({
-                        context2d: {
-                            getContextAttributes: () => ({
-                                desynchronized: true
-                            })
-                        },
-                        webgl2: createFakeGl({ debug: true, s3tc: false })
+                        desynchronized2d: true,
+                        webgl2: createFakeGl({
+                            astc: false,
+                            debug: true,
+                            s3tc: false
+                        })
                     });
                 }
 
-                return {
-                    canPlayType: (type: string): string =>
-                        type.includes('avc1') ? 'probably' : ''
-                };
+                if (tagName === 'video') {
+                    return {
+                        canPlayType: (type: string): string =>
+                            type.includes('avc1') ? 'probably' : '',
+                        getVideoPlaybackQuality: (): object => ({}),
+                        requestVideoFrameCallback: (): number => 0
+                    };
+                }
+
+                return {};
             }
         },
-        HTMLVideoElement: {
-            prototype: { requestVideoFrameCallback: (): number => 0 }
-        },
-        innerHeight: 540,
-        innerWidth: 960,
-        isSecureContext: true,
-        MediaSource: {
-            canConstructInDedicatedWorker: true,
-            isTypeSupported: (type: string): boolean => type.includes('avc1')
-        },
-        navigator: {
+        innerHeight: overrides.innerHeight ?? 540,
+        innerWidth: overrides.innerWidth ?? 960,
+        isSecureContext: overrides.isSecureContext ?? true,
+        ...(managedMediaSource === undefined
+            ? {}
+            : { ManagedMediaSource: managedMediaSource }),
+        ...(matchMedia === undefined ? {} : { matchMedia }),
+        ...(mediaSource === undefined ? {} : { MediaSource: mediaSource }),
+        ...(mediaStreamTrackGenerator === undefined
+            ? {}
+            : { MediaStreamTrackGenerator: mediaStreamTrackGenerator }),
+        navigator: overrides.navigator ?? {
             deviceMemory: 2,
             hardwareConcurrency: 4,
             mediaCapabilities: {
@@ -207,47 +487,65 @@ export function createFakeScope(
                     Promise.resolve({ asked: hints.length, model: 'Fake TV' })
             }
         },
-        requestAnimationFrame: (onFrame: (time: number) => void): number => {
-            frameTime += 16;
+        ...(offscreenCanvas === undefined
+            ? {}
+            : { OffscreenCanvas: offscreenCanvas }),
+        requestAnimationFrame:
+            overrides.requestAnimationFrame ??
+            ((onFrame: (time: number) => void): number => {
+                const id = nextRafId;
 
-            const time = frameTime;
+                nextRafId += 1;
+                frameTime += 16;
 
-            queueMicrotask(() => {
-                onFrame(time);
-            });
+                const time = frameTime;
 
-            return time;
+                activeRafs.add(id);
+                queueMicrotask(() => {
+                    if (!activeRafs.delete(id)) {
+                        return;
+                    }
+
+                    onFrame(time);
+                });
+
+                return id;
+            }),
+        ...(rtcPeerConnection === undefined
+            ? {}
+            : { RTCPeerConnection: rtcPeerConnection }),
+        ...(rtcRtpReceiver === undefined
+            ? {}
+            : { RTCRtpReceiver: rtcRtpReceiver }),
+        ...(rtcRtpScriptTransform === undefined
+            ? {}
+            : { RTCRtpScriptTransform: rtcRtpScriptTransform }),
+        ...(rtcRtpTransceiver === undefined
+            ? {}
+            : { RTCRtpTransceiver: rtcRtpTransceiver }),
+        screen: overrides.screen ?? {
+            colorDepth: 24,
+            height: 1080,
+            width: 1920
         },
-        RTCPeerConnection: {},
-        RTCRtpReceiver: {
-            getCapabilities: (kind: string) =>
-                kind === 'video'
-                    ? {
-                          codecs: [
-                              { mimeType: 'video/VP8' },
-                              {
-                                  mimeType: 'video/H264',
-                                  sdpFmtpLine: 'profile-level-id=640c1f'
-                              },
-                              { mimeType: 'video/H264' }
-                          ]
-                      }
-                    : {
-                          codecs: [
-                              { channels: 2, mimeType: 'audio/opus' },
-                              { mimeType: 'audio/PCMU' }
-                          ]
-                      },
-            prototype: { jitterBufferTarget: null }
-        },
-        screen: { colorDepth: 24, height: 1080, width: 1920 },
-        setTimeout: (handler: () => void, timeout: number): number =>
-            Number(globalThis.setTimeout(handler, timeout)),
-        VideoDecoder: {
-            isConfigSupported: (config) =>
-                Promise.resolve({ supported: config.codec.startsWith('avc1') })
-        }
+        setTimeout:
+            overrides.setTimeout ??
+            ((handler: () => void, timeout: number): number => {
+                const id = nextTimerId;
+
+                nextTimerId += 1;
+
+                const handle = globalThis.setTimeout(() => {
+                    activeTimers.delete(id);
+                    handler();
+                }, timeout);
+
+                activeTimers.set(id, handle);
+
+                return id;
+            }),
+        ...(videoDecoder === undefined ? {} : { VideoDecoder: videoDecoder }),
+        ...(videoFrame === undefined ? {} : { VideoFrame: videoFrame }),
+        ...(webTransport === undefined ? {} : { WebTransport: webTransport })
     };
-
-    return { ...base, ...overrides };
 }

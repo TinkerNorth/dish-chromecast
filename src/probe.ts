@@ -1,29 +1,26 @@
 import { version } from '../package.json';
 import { runProbePage } from './app/probePage';
 import './css/screen.css';
+import { describeError } from './domain/report';
 import { encodeReport } from './probe/encodeReport';
-import { runProbe } from './probe/runProbe';
+import { createBrowserProbeRunner } from './probe/runProbe';
 import { createScreenRenderer } from './ui/screen';
 
 const renderer = createScreenRenderer(document);
 
 try {
     await runProbePage({
-        encode: (report) => encodeReport(report, window.CompressionStream),
+        encode: (report) =>
+            encodeReport(report, {
+                CompressionStream: window.CompressionStream,
+                encodeUtf8: (text: string): Uint8Array<ArrayBuffer> =>
+                    new TextEncoder().encode(text)
+            }),
         location: window.location,
         renderer,
-        runProbe: (onSection) =>
-            runProbe(window, {
-                audioResumeWaitMs: 1000,
-                audioSettleMs: 500,
-                frameRateMs: 3000,
-                now: (): string => new Date().toISOString(),
-                onSection,
-                receiverVersion: version,
-                sectionTimeoutMs: 10_000
-            }),
+        runProbe: createBrowserProbeRunner(window, version),
         version
     });
 } catch (error) {
-    renderer.setStatus(`The probe stopped: ${String(error)}`);
+    renderer.setStatus(`The probe stopped: ${describeError(error)}`);
 }

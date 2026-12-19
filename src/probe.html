@@ -4,13 +4,18 @@
         <meta charset="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
         <meta name="referrer" content="no-referrer" />
-        <title>Satellite Cast Probe</title>
+        <meta
+            http-equiv="Content-Security-Policy"
+            content="default-src 'none'; script-src 'self'; style-src 'self'; img-src data:; connect-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'"
+        />
+        <link rel="icon" href="data:," />
+        <title>Northern Light Cast Probe</title>
         <script type="module" src="./probe.ts"></script>
     </head>
     <body>
         <main class="screen">
             <header class="brand">
-                <div class="brandTitle">Satellite</div>
+                <div class="brandTitle">Northern Light</div>
                 <div class="brandSubtitle">Cast capability probe</div>
             </header>
             <div id="status" class="status" role="status">Starting</div>

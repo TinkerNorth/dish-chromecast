@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Opus 5.1 WebCodecs probing**: Generate a valid RFC 7845 `OpusHead` identification header when probing 6-channel Opus so WebCodecs decoders do not reject multichannel Opus configurations for missing header bytes.
+- **Codec-level and metric probe accuracy**: Use 4K/60-capable codec level strings for 2160p60 HEVC, VP9 and AV1 `decodingInfo` queries, match WebRTC H.264 MIME types case-insensitively, short-circuit unsupported `'webrtc'` `decodingInfo` checks on Chrome 90, compute true median and nearest-rank p95 frame gaps, and truncate on-screen summaries by Unicode code points without splitting surrogate pairs.
+
+### Changed
+
+- **Renamed to Northern Light**: Rebranded the receiver, probe page, package, release archives, workflows and documentation to **Northern Light** (`northernlight-chromecast`), switched the custom Cast namespace to `urn:x-cast:com.tinkernorth.northernlight`, served the pages on `https://northernlight-cast.tinkernorth.com/` and registered Google Cast Application ID `504F4E7F`.
+- **Custom HTTPS domain**: Serve the receiver and probe pages from `https://northernlight-cast.tinkernorth.com/` via GitHub Pages (`src/public/CNAME`) for an isolated Cast receiver origin.
+- **Expanded capability probing**: Query WebCodecs with `'no-preference'` and `'prefer-hardware'`, record HDR and wide colour gamut media queries (`dynamic-range`, `video-dynamic-range`, `p3`, `rec2020`), detect `HTMLVideoElement.getVideoPlaybackQuality` and `RTCRtpTransceiver.setCodecPreferences`, and probe `s3tc` and `astc` WebGL compressed texture support.
+- **Receiver lifecycle and resource cleanup**: Start CAF with `skipPlayersLoad: true`, ignore empty `senderId` messages to prevent accidental broadcasts, cap pending `PROBE` waiters, cancel in-flight probes on `SHUTDOWN`/`STOP`/`pagehide`, deep-freeze capability reports and messages, release temporary WebGL contexts via `WEBGL_lose_context`, bound `AudioContext.resume()` and `close()`, and tear down `CompressionStream` locks cleanly on error.
+- **Strict tooling and dependency updates**: Split TypeScript configuration into `tsconfig.app.json` (ES2021 without `@types/node`), `tsconfig.test.json` and `tsconfig.node.json` with `exactOptionalPropertyTypes` and `erasableSyntaxOnly`; set Vite `cssTarget: 'chrome90'`; enforce layer boundaries, global bans, HTML-sink bans, zero type assertions, zero runtime `devDependencies` leaks, `noInlineConfig` and camelCase Stylelint selectors; and update development dependencies.
+
+### Security
+
+- **Page and target hardening**: Enforce strict `<meta http-equiv="Content-Security-Policy">` and `<meta name="referrer" content="no-referrer">` policies on both pages, and require canonical private or loopback IPv4 URLs with an optional non-zero port for `probe.html` `report` targets (rejecting octal, hexadecimal, integer, shorthand or empty-userinfo forms).
+- **CI and release pipeline hardening**: Expand `scripts/check_no_suppressions.py` (including coverage ignores, `gitleaks:allow`, `prettier-ignore`, inline `/* eslint ... */` and `<any>`), extend CodeQL analysis to `javascript-typescript`, `python` and `actions`, run `npm ci --ignore-scripts` in CI and releases, verify releases against an immutable tag commit SHA with isolated Playwright E2E checks before deploying, verify a non-empty CycloneDX SBOM, and publish releases atomically with `--verify-tag`.
+
 ## [0.1.0] - 2026-12-18
 
 ### Added

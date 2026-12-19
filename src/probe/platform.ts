@@ -4,86 +4,153 @@ import {
     toJsonValue,
     type JsonValue
 } from '../domain/report';
-import { isCanvas, isCanvas2d, isGlContext } from './guards';
-import type { AudioContextLike, ProbeScope } from './types';
+import {
+    hasMethod,
+    isCanvas,
+    isCanvas2d,
+    isGlContext,
+    type GlContextLike
+} from './guards';
+import type { AudioContextLike, ProbeCancelSignal, ProbeScope } from './types';
 
-const USER_AGENT_HINTS = [
+const USER_AGENT_HINTS = Object.freeze([
     'architecture',
     'bitness',
     'fullVersionList',
     'model',
     'platform',
     'platformVersion'
-];
+] as const);
 
 const UNMASKED_VENDOR_WEBGL = 0x9245;
 const UNMASKED_RENDERER_WEBGL = 0x9246;
 
+interface LoseContextExtension {
+    readonly loseContext: () => void;
+}
+
 /**
- * Round a number to a fixed count of decimals.
+ * Narrow a WebGL extension object to WEBGL_lose_context.
+ * @param value - Value returned by getExtension.
+ * @returns True when it has a callable loseContext method.
+ */
+function isLoseContextExtension(value: unknown): value is LoseContextExtension {
+    return hasMethod(value, 'loseContext');
+}
+
+/**
+ * Round a number to a fixed count of decimals, normalising negative zero to 0.
  * @param value - Number to round.
  * @param decimals - Decimals to keep.
  * @returns The rounded number.
  */
 export function roundTo(value: number, decimals: number): number {
     const scale = 10 ** decimals;
+    const rounded = Math.round(value * scale) / scale;
 
-    return Math.round(value * scale) / scale;
+    return rounded === 0 ? 0 : rounded;
 }
 
 /**
- * Wait for a number of milliseconds on the scope's timer.
+ * Wait for a number of milliseconds on the scope's timer, clearing the timer
+ * and resolving immediately when cancelled.
  * @param scope - Browser scope.
  * @param ms - Milliseconds to wait.
- * @returns A promise that resolves after the wait.
+ * @param signal - Optional cancellation signal.
+ * @returns A promise that settles after the wait or on cancellation.
  */
-export function delay(scope: ProbeScope, ms: number): Promise<void> {
+function delay(
+    scope: ProbeScope,
+    ms: number,
+    signal?: ProbeCancelSignal
+): Promise<void> {
+    if (signal?.isCancelled() === true) {
+        return Promise.resolve();
+    }
+
     return new Promise((resolve) => {
-        scope.setTimeout(resolve, ms);
+        let settled = false;
+        const isSettled = (): boolean => settled;
+        let unsubscribe: (() => void) | null = null;
+        const timerId = scope.setTimeout(() => {
+            settled = true;
+            unsubscribe?.();
+            resolve();
+        }, ms);
+
+        if (!isSettled() && signal !== undefined) {
+            unsubscribe = signal.onCancel(() => {
+                settled = true;
+                scope.clearTimeout(timerId);
+                resolve();
+            });
+        }
     });
 }
 
 /**
- * Collect what the device says about itself.
+ * Collect what the device says about itself. A rejecting high-entropy hint
+ * request is recorded in highEntropyError instead of failing the section.
  * @param scope - Browser scope.
- * @returns User agent, secure-context state, CPU and memory facts.
+ * @returns User agent, secure-context state, CPU, memory and high-entropy facts.
  */
 export async function collectIdentity(scope: ProbeScope): Promise<JsonValue> {
     const { navigator } = scope;
-    const highEntropy =
-        navigator.userAgentData === undefined
-            ? null
-            : toJsonValue(
-                  await navigator.userAgentData.getHighEntropyValues(
-                      USER_AGENT_HINTS
-                  )
-              );
-
-    return {
+    const userAgentData = navigator.userAgentData;
+    const identity: Record<string, JsonValue> = {
         deviceMemory: navigator.deviceMemory ?? null,
         hardwareConcurrency: navigator.hardwareConcurrency,
-        highEntropy,
+        highEntropy: null,
         secureContext: scope.isSecureContext,
         userAgent: navigator.userAgent
     };
+
+    if (
+        userAgentData !== undefined &&
+        typeof userAgentData.getHighEntropyValues === 'function'
+    ) {
+        try {
+            identity['highEntropy'] = toJsonValue(
+                await userAgentData.getHighEntropyValues([...USER_AGENT_HINTS])
+            );
+        } catch (error) {
+            identity['highEntropyError'] = describeError(error);
+        }
+    }
+
+    return identity;
 }
 
 /**
- * Collect the screen and page geometry.
+ * Collect the screen geometry, page geometry and display gamut/HDR media
+ * query answers where matchMedia is available.
  * @param scope - Browser scope.
- * @returns Screen size, page size, pixel ratio and colour depth.
+ * @returns Screen size, page size, pixel ratio, colour depth and display capabilities.
  */
 export function collectScreen(scope: ProbeScope): JsonValue {
+    const display: JsonValue =
+        scope.matchMedia === undefined
+            ? null
+            : {
+                  hdr: scope.matchMedia('(dynamic-range: high)').matches,
+                  p3: scope.matchMedia('(color-gamut: p3)').matches,
+                  rec2020: scope.matchMedia('(color-gamut: rec2020)').matches,
+                  videoHdr: scope.matchMedia('(video-dynamic-range: high)')
+                      .matches
+              };
+
     return {
         colorDepth: scope.screen.colorDepth,
         devicePixelRatio: scope.devicePixelRatio,
+        display,
         page: [scope.innerWidth, scope.innerHeight],
         screen: [scope.screen.width, scope.screen.height]
     };
 }
 
 /**
- * Summarise animation-frame timestamps.
+ * Summarise animation-frame timestamps using the total elapsed span, true
+ * median for gapP50Ms and nearest-rank 95th percentile for gapP95Ms.
  * @param stamps - requestAnimationFrame times in milliseconds, in order.
  * @returns Frame rate and the median, 95th percentile and largest frame gaps.
  */
@@ -104,66 +171,102 @@ export function summarizeFrameStamps(stamps: readonly number[]): JsonValue {
     }
 
     const sorted = [...gaps].sort((left, right) => left - right);
-    const spanMs = gaps.reduce((total, gap) => total + gap, 0);
-    const percentile = (fraction: number): number =>
-        roundTo(
-            expectDefined(
-                sorted[
-                    Math.min(
-                        sorted.length - 1,
-                        Math.floor(fraction * sorted.length)
-                    )
-                ],
-                'frame gap'
-            ),
-            2
-        );
+    const first = expectDefined(stamps[0], 'first frame stamp');
+    const last = expectDefined(stamps[stamps.length - 1], 'last frame stamp');
+    const spanMs = last - first;
+    const middle = Math.floor(sorted.length / 2);
+    const upperMedian = expectDefined(sorted[middle], 'median frame gap');
+    const median =
+        sorted.length % 2 === 1
+            ? upperMedian
+            : (expectDefined(sorted[middle - 1], 'lower median frame gap') +
+                  upperMedian) /
+              2;
+    const p95Index = Math.max(0, Math.ceil(0.95 * sorted.length) - 1);
 
     return {
         fps: spanMs > 0 ? roundTo((gaps.length * 1000) / spanMs, 1) : null,
         frames: stamps.length,
-        gapMaxMs: percentile(1),
-        gapP50Ms: percentile(0.5),
-        gapP95Ms: percentile(0.95)
+        gapMaxMs: roundTo(
+            expectDefined(sorted[sorted.length - 1], 'maximum frame gap'),
+            2
+        ),
+        gapP50Ms: roundTo(median, 2),
+        gapP95Ms: roundTo(expectDefined(sorted[p95Index], 'p95 frame gap'), 2)
     };
 }
 
 /**
- * Measure how often the page gets an animation frame.
+ * Measure how often the page gets an animation frame, cancelling the scheduled
+ * animation frame immediately if cancelled.
  * @param scope - Browser scope.
  * @param durationMs - How long to measure.
+ * @param signal - Optional cancellation signal.
  * @returns The frame summary.
  */
 export async function measureFrameRate(
     scope: ProbeScope,
-    durationMs: number
+    durationMs: number,
+    signal?: ProbeCancelSignal
 ): Promise<JsonValue> {
+    if (signal?.isCancelled() === true) {
+        return summarizeFrameStamps([]);
+    }
+
     const stamps = await new Promise<number[]>((resolve) => {
         const collected: number[] = [];
         let first: number | null = null;
+        let rafId = 0;
+        let settled = false;
+        const isSettled = (): boolean => settled;
+        let unsubscribe: (() => void) | null = null;
         const tick = (time: number): void => {
             first ??= time;
             collected.push(time);
 
             if (time - first < durationMs) {
-                scope.requestAnimationFrame(tick);
+                rafId = scope.requestAnimationFrame(tick);
 
                 return;
             }
 
+            settled = true;
+            unsubscribe?.();
             resolve(collected);
         };
 
-        scope.requestAnimationFrame(tick);
+        rafId = scope.requestAnimationFrame(tick);
+
+        if (!isSettled() && signal !== undefined) {
+            unsubscribe = signal.onCancel(() => {
+                settled = true;
+                scope.cancelAnimationFrame(rafId);
+                resolve(collected);
+            });
+        }
     });
 
     return summarizeFrameStamps(stamps);
 }
 
 /**
- * Collect the WebGL renderer and the texture formats it offers.
+ * Release a temporary WebGL context so repeated probe runs do not exhaust the
+ * browser's active context limit.
+ * @param context - Active WebGL context.
+ */
+function releaseGlContext(context: GlContextLike): void {
+    const extension = context.getExtension('WEBGL_lose_context');
+
+    if (isLoseContextExtension(extension)) {
+        extension.loseContext();
+    }
+}
+
+/**
+ * Collect the WebGL renderer and the compressed texture formats it offers,
+ * explicitly releasing the context afterwards.
  * @param scope - Browser scope.
- * @returns WebGL version, GPU names and limits, or available false.
+ * @returns WebGL version, GPU names, limits and compressed texture flags, or available false.
  */
 export function collectWebGl(scope: ProbeScope): JsonValue {
     const canvas = scope.document.createElement('canvas');
@@ -179,34 +282,46 @@ export function collectWebGl(scope: ProbeScope): JsonValue {
         return { available: false };
     }
 
-    const debug = context.getExtension('WEBGL_debug_renderer_info') !== null;
+    try {
+        const debug =
+            context.getExtension('WEBGL_debug_renderer_info') !== null;
 
-    return {
-        available: true,
-        maxTextureSize: toJsonValue(
-            context.getParameter(context.MAX_TEXTURE_SIZE)
-        ),
-        renderer: toJsonValue(
-            context.getParameter(
-                debug ? UNMASKED_RENDERER_WEBGL : context.RENDERER
-            )
-        ),
-        s3tc: context.getExtension('WEBGL_compressed_texture_s3tc') !== null,
-        vendor: toJsonValue(
-            context.getParameter(debug ? UNMASKED_VENDOR_WEBGL : context.VENDOR)
-        ),
-        version: toJsonValue(context.getParameter(context.VERSION)),
-        webgl2: context === webgl2
-    };
+        return {
+            astc:
+                context.getExtension('WEBGL_compressed_texture_astc') !== null,
+            available: true,
+            maxTextureSize: toJsonValue(
+                context.getParameter(context.MAX_TEXTURE_SIZE)
+            ),
+            renderer: toJsonValue(
+                context.getParameter(
+                    debug ? UNMASKED_RENDERER_WEBGL : context.RENDERER
+                )
+            ),
+            s3tc:
+                context.getExtension('WEBGL_compressed_texture_s3tc') !== null,
+            vendor: toJsonValue(
+                context.getParameter(
+                    debug ? UNMASKED_VENDOR_WEBGL : context.VENDOR
+                )
+            ),
+            version: toJsonValue(context.getParameter(context.VERSION)),
+            webgl2: context === webgl2
+        };
+    } finally {
+        releaseGlContext(context);
+    }
 }
 
 /**
- * Convert a latency in seconds to milliseconds.
+ * Convert a finite latency in seconds to milliseconds.
  * @param seconds - Latency the audio context reported, if any.
- * @returns Milliseconds with one decimal, or null.
+ * @returns Milliseconds with one decimal, or null when missing or non-finite.
  */
 function toMs(seconds: number | undefined): number | null {
-    return seconds === undefined ? null : roundTo(seconds * 1000, 1);
+    return typeof seconds === 'number' && Number.isFinite(seconds)
+        ? roundTo(seconds * 1000, 1)
+        : null;
 }
 
 export interface AudioTiming {
@@ -227,39 +342,92 @@ async function resumed(context: AudioContextLike): Promise<null> {
 
 /**
  * Try to start an audio context. A page without autoplay permission gets a
- * resume promise that waits for a user gesture, so the wait is bounded.
+ * resume promise that waits for a user gesture, so the wait is bounded and
+ * cleans up its timer in finally.
  * @param scope - Browser scope, for its timer.
  * @param context - The audio context.
  * @param waitMs - Longest wait for the context to start.
+ * @param signal - Optional cancellation signal.
  * @returns Null when it started, else why it did not.
  */
 async function tryResume(
     scope: ProbeScope,
     context: AudioContextLike,
-    waitMs: number
+    waitMs: number,
+    signal?: ProbeCancelSignal
 ): Promise<string | null> {
+    if (signal?.isCancelled() === true) {
+        return 'cancelled';
+    }
+
+    let timerId = 0;
+    const unsubscribers: (() => void)[] = [];
     const gaveUp = new Promise<string>((resolve) => {
-        scope.setTimeout(() => {
+        timerId = scope.setTimeout(() => {
             resolve(`did not start within ${String(waitMs)} ms`);
         }, waitMs);
+
+        if (signal !== undefined) {
+            unsubscribers.push(
+                signal.onCancel(() => {
+                    resolve('cancelled');
+                })
+            );
+        }
     });
 
     try {
         return await Promise.race([resumed(context), gaveUp]);
     } catch (error) {
         return describeError(error);
+    } finally {
+        for (const unsubscribe of unsubscribers) {
+            unsubscribe();
+        }
+
+        scope.clearTimeout(timerId);
     }
 }
 
 /**
- * Collect the audio output path's latency and channel facts.
+ * Close an audio context with a bounded timeout so a rejecting or hanging
+ * close never discards valid collected audio facts.
+ * @param scope - Browser scope, for its timer.
+ * @param context - The audio context to close.
+ * @param waitMs - Longest wait for close to finish.
+ * @returns A promise that settles once close completes, fails or times out.
+ */
+async function safeClose(
+    scope: ProbeScope,
+    context: AudioContextLike,
+    waitMs: number
+): Promise<void> {
+    let timerId = 0;
+    const gaveUp = new Promise<void>((resolve) => {
+        timerId = scope.setTimeout(resolve, waitMs);
+    });
+
+    try {
+        await Promise.race([context.close(), gaveUp]);
+    } catch {
+        return;
+    } finally {
+        scope.clearTimeout(timerId);
+    }
+}
+
+/**
+ * Collect the audio output path's latency and channel facts. Skips the settle
+ * delay when the context failed to resume and closes the context safely.
  * @param scope - Browser scope.
  * @param timing - How long to wait for the context to start, then to run before it is read.
+ * @param signal - Optional cancellation signal.
  * @returns Context state, latencies, sample rate and channel count, or available false.
  */
 export async function collectAudio(
     scope: ProbeScope,
-    timing: AudioTiming
+    timing: AudioTiming,
+    signal?: ProbeCancelSignal
 ): Promise<JsonValue> {
     const Context = scope.AudioContext;
 
@@ -273,10 +441,13 @@ export async function collectAudio(
         const resumeError = await tryResume(
             scope,
             context,
-            timing.resumeWaitMs
+            timing.resumeWaitMs,
+            signal
         );
 
-        await delay(scope, timing.settleMs);
+        if (resumeError === null) {
+            await delay(scope, timing.settleMs, signal);
+        }
 
         return {
             audioWorklet: context.audioWorklet !== undefined,
@@ -289,28 +460,33 @@ export async function collectAudio(
             state: context.state
         };
     } finally {
-        await context.close();
+        await safeClose(scope, context, timing.resumeWaitMs);
     }
 }
 
 /**
- * Tell whether a 2D canvas can draw without waiting for the compositor.
+ * Tell whether a 2D canvas can draw without waiting for the compositor,
+ * returning false if canvas creation or context inspection throws.
  * @param scope - Browser scope.
  * @returns True when a desynchronized context was granted.
  */
 function lowLatencyCanvas(scope: ProbeScope): boolean {
-    const canvas = scope.document.createElement('canvas');
+    try {
+        const canvas = scope.document.createElement('canvas');
 
-    if (!isCanvas(canvas)) {
+        if (!isCanvas(canvas)) {
+            return false;
+        }
+
+        const context = canvas.getContext('2d', { desynchronized: true });
+
+        return (
+            isCanvas2d(context) &&
+            context.getContextAttributes()?.desynchronized === true
+        );
+    } catch {
         return false;
     }
-
-    const context = canvas.getContext('2d', { desynchronized: true });
-
-    return (
-        isCanvas2d(context) &&
-        context.getContextAttributes().desynchronized === true
-    );
 }
 
 /**

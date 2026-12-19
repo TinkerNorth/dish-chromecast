@@ -5,9 +5,9 @@ import {
     parseReportTarget,
     type EncodedReport
 } from '../domain/reportTarget';
+import type { ProbeRunner } from '../probe/runProbe';
 import { summarizeOutcome } from '../probe/summary';
 import type { ScreenRenderer } from '../ui/screen';
-import type { ProbeRunner } from './receiver';
 
 export interface PageLocation {
     readonly replace: (url: string) => void;
@@ -34,7 +34,7 @@ export async function runProbePage(deps: ProbePageDependencies): Promise<void> {
     const device = parseDeviceLabel(params.get('device'));
     const target = parseReportTarget(params.get('report'));
 
-    deps.renderer.setVersion(`Satellite Cast probe ${deps.version}`);
+    deps.renderer.setVersion(`Northern Light Cast probe ${deps.version}`);
     deps.renderer.setStatus(`Probing this device (${device})`);
 
     const report = await deps.runProbe((name, outcome) => {
@@ -60,9 +60,13 @@ export async function runProbePage(deps: ProbePageDependencies): Promise<void> {
     deps.renderer.setStatus(`Done. Sending the report to ${target.host}.`);
 
     try {
-        deps.location.replace(
-            buildReportUrl(target.url, device, await deps.encode(report))
+        const reportUrl = buildReportUrl(
+            target,
+            device,
+            await deps.encode(report)
         );
+
+        deps.location.replace(reportUrl);
     } catch (error) {
         deps.renderer.setStatus(
             `Done, but the report could not be sent: ${describeError(error)}`

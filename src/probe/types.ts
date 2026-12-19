@@ -42,8 +42,12 @@ export interface RtpCapabilitiesLike {
 }
 
 export interface RtpReceiverStatic {
-    readonly getCapabilities: (kind: string) => RtpCapabilitiesLike | null;
-    readonly prototype: object;
+    readonly getCapabilities?: (kind: string) => RtpCapabilitiesLike | null;
+    readonly prototype?: unknown;
+}
+
+export interface RtpTransceiverStatic {
+    readonly prototype?: unknown;
 }
 
 export interface AudioContextLike {
@@ -62,7 +66,11 @@ export type AudioContextStatic = new (
 ) => AudioContextLike;
 
 export interface UserAgentDataLike {
-    readonly getHighEntropyValues: (hints: string[]) => Promise<object>;
+    readonly getHighEntropyValues?: (hints: string[]) => Promise<object>;
+}
+
+export interface MediaQueryResultLike {
+    readonly matches: boolean;
 }
 
 export interface NavigatorLike {
@@ -74,6 +82,16 @@ export interface NavigatorLike {
     readonly userAgentData?: UserAgentDataLike;
 }
 
+export interface ProbeCancelSignal {
+    readonly isCancelled: () => boolean;
+    readonly onCancel: (listener: () => void) => () => void;
+}
+
+export interface ProbeCancelController {
+    readonly cancel: () => void;
+    readonly signal: ProbeCancelSignal;
+}
+
 /**
  * The part of the browser's global scope the capability probe reads. The live
  * page passes `window`; tests pass plain objects. Every API a Cast device may
@@ -82,32 +100,35 @@ export interface NavigatorLike {
 export interface ProbeScope {
     readonly AudioContext?: AudioContextStatic;
     readonly AudioDecoder?: AudioDecoderStatic;
+    readonly cancelAnimationFrame: (id: number) => void;
+    readonly clearTimeout: (id: number) => void;
     readonly CompressionStream?: typeof CompressionStream;
-    readonly HTMLVideoElement?: { readonly prototype: object };
-    readonly ManagedMediaSource?: unknown;
-    readonly MediaSource?: MediaSourceStatic;
-    readonly MediaStreamTrackGenerator?: unknown;
-    readonly OffscreenCanvas?: unknown;
-    readonly RTCPeerConnection?: unknown;
-    readonly RTCRtpReceiver?: RtpReceiverStatic;
-    readonly RTCRtpScriptTransform?: unknown;
-    readonly VideoDecoder?: VideoDecoderStatic;
-    readonly VideoFrame?: unknown;
-    readonly WebTransport?: unknown;
     readonly crossOriginIsolated?: boolean;
     readonly devicePixelRatio: number;
     readonly document: { readonly createElement: (tagName: string) => unknown };
     readonly innerHeight: number;
     readonly innerWidth: number;
     readonly isSecureContext: boolean;
+    readonly ManagedMediaSource?: unknown;
+    readonly matchMedia?: (query: string) => MediaQueryResultLike;
+    readonly MediaSource?: MediaSourceStatic;
+    readonly MediaStreamTrackGenerator?: unknown;
     readonly navigator: NavigatorLike;
+    readonly OffscreenCanvas?: unknown;
     readonly requestAnimationFrame: (
         callback: (time: number) => void
     ) => number;
+    readonly RTCPeerConnection?: unknown;
+    readonly RTCRtpReceiver?: RtpReceiverStatic;
+    readonly RTCRtpScriptTransform?: unknown;
+    readonly RTCRtpTransceiver?: RtpTransceiverStatic;
     readonly screen: {
         readonly colorDepth: number;
         readonly height: number;
         readonly width: number;
     };
     readonly setTimeout: (handler: () => void, timeout: number) => number;
+    readonly VideoDecoder?: VideoDecoderStatic;
+    readonly VideoFrame?: unknown;
+    readonly WebTransport?: unknown;
 }

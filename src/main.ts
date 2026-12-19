@@ -2,38 +2,41 @@ import { version } from '../package.json';
 import { createReceiver } from './app/receiver';
 import { createCafRuntime } from './cast/cafRuntime';
 import './css/screen.css';
-import { runProbe } from './probe/runProbe';
+import { describeError } from './domain/report';
+import { createBrowserProbeRunner } from './probe/runProbe';
 import { createScreenRenderer } from './ui/screen';
 
-const receiver = createReceiver({
-    castRuntime: createCafRuntime(),
-    renderer: createScreenRenderer(document),
-    runProbe: (onSection) =>
-        runProbe(window, {
-            audioResumeWaitMs: 1000,
-            audioSettleMs: 500,
-            frameRateMs: 3000,
-            now: (): string => new Date().toISOString(),
-            onSection,
-            receiverVersion: version,
-            sectionTimeoutMs: 10_000
-        }),
-    timers: {
-        clear: (id: number): void => {
-            window.clearTimeout(id);
+const renderer = createScreenRenderer(document);
+
+renderer.setVersion(`Northern Light Cast receiver ${version}`);
+
+try {
+    if (typeof cast === 'undefined') {
+        throw new Error('Cast receiver framework did not load');
+    }
+
+    const receiver = createReceiver({
+        castRuntime: createCafRuntime(cast),
+        renderer,
+        runProbe: createBrowserProbeRunner(window, version),
+        timers: {
+            clear: (id: number): void => {
+                window.clearTimeout(id);
+            },
+            schedule: (callback: () => void, ms: number): number =>
+                window.setTimeout(callback, ms)
         },
-        schedule: (callback: () => void, ms: number): number =>
-            window.setTimeout(callback, ms)
-    },
-    version
-});
+        version
+    });
 
-window.addEventListener(
-    'pagehide',
-    () => {
-        receiver.shutdown();
-    },
-    { once: true }
-);
-
-receiver.start();
+    receiver.start();
+    window.addEventListener(
+        'pagehide',
+        () => {
+            receiver.shutdown();
+        },
+        { once: true }
+    );
+} catch (error) {
+    renderer.setStatus(`Receiver failed to start: ${describeError(error)}`);
+}

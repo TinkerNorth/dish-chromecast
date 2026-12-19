@@ -2,9 +2,8 @@
 *.{cmd,[cC][mM][dD]} text eol=crlf
 *.{bat,[bB][aA][tT]} text eol=crlf
 
-CONTRIBUTORS.md merge=union
 README.md       text
-LICENSE         text
+LICENSE.md      text
 
 *.css           text
 *.eot           binary
@@ -24,7 +23,6 @@ LICENSE         text
 *.svg           binary
 *.ts            text
 *.ttf           binary
-*.sass          text
 *.webp          binary
 *.woff          binary
 *.woff2         binary
@@ -34,4 +32,3 @@ LICENSE         text
 .gitignore      export-ignore
 
 *.gitattributes linguist-language=gitattributes
-locales/*.json merge=union

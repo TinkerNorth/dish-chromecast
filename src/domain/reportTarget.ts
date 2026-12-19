@@ -2,12 +2,17 @@ import { expectDefined } from './report';
 
 export const REPORT_PATH = '/result';
 
+const AUTHORITY_CREDENTIALS_PATTERN = /^\s*http:[/\\]*[^/?#\\]*@/iu;
+const CANONICAL_TARGET_PATTERN =
+    /^http:\/\/(?:0|[1-9][0-9]{0,2})(?:\.(?:0|[1-9][0-9]{0,2})){3}(?::[1-9][0-9]{0,4})?\/result$/u;
 const LABEL_PATTERN = /^[A-Za-z0-9_-]{1,32}$/u;
 const OCTET_PATTERN = /^(?:0|[1-9][0-9]{0,2})$/u;
 
 export type ReportTarget =
     | { readonly host: string; readonly ok: true; readonly url: string }
     | { readonly ok: false; readonly reason: string };
+
+export type AcceptedReportTarget = Extract<ReportTarget, { readonly ok: true }>;
 
 export interface EncodedReport {
     readonly data: string;
@@ -50,11 +55,12 @@ export function isPrivateIpv4(host: string): boolean {
 }
 
 /**
- * Validate the address a probe report is sent to. Only plain HTTP on a private
- * IPv4 address with the report path is accepted, so the page never sends its
- * visitors anywhere else.
+ * Validate the address a probe report is sent to. Only canonical plain HTTP
+ * URLs targeting a private IPv4 address with an exact /result path and no
+ * credentials, query, fragment or non-canonical encoding are accepted, so the
+ * page never navigates visitors anywhere else.
  * @param raw - The page's report parameter.
- * @returns Null when no address was given, else the accepted URL or the reason it was refused.
+ * @returns Null when no address was given, else a frozen accepted target or refusal reason.
  */
 export function parseReportTarget(raw: string | null): ReportTarget | null {
     if (raw === null || raw === '') {
@@ -66,49 +72,77 @@ export function parseReportTarget(raw: string | null): ReportTarget | null {
     try {
         url = new URL(raw);
     } catch {
-        return { ok: false, reason: 'it is not a URL' };
+        return Object.freeze({ ok: false, reason: 'it is not a URL' });
     }
 
     if (url.protocol !== 'http:') {
-        return { ok: false, reason: 'it must use http' };
+        return Object.freeze({ ok: false, reason: 'it must use http' });
     }
 
-    if (url.username !== '' || url.password !== '') {
-        return { ok: false, reason: 'it must not carry credentials' };
+    if (
+        url.username !== '' ||
+        url.password !== '' ||
+        AUTHORITY_CREDENTIALS_PATTERN.test(raw)
+    ) {
+        return Object.freeze({
+            ok: false,
+            reason: 'it must not carry credentials'
+        });
     }
 
     if (!isPrivateIpv4(url.hostname)) {
-        return { ok: false, reason: 'it must be a private IPv4 address' };
+        return Object.freeze({
+            ok: false,
+            reason: 'it must be a private IPv4 address'
+        });
     }
 
-    if (url.pathname !== REPORT_PATH || url.search !== '' || url.hash !== '') {
-        return { ok: false, reason: `its path must be exactly ${REPORT_PATH}` };
+    if (url.pathname !== REPORT_PATH) {
+        return Object.freeze({
+            ok: false,
+            reason: `its path must be exactly ${REPORT_PATH}`
+        });
     }
 
-    return {
+    if (raw.includes('?') || raw.includes('#')) {
+        return Object.freeze({
+            ok: false,
+            reason: 'it must not carry a query or fragment'
+        });
+    }
+
+    if (!CANONICAL_TARGET_PATTERN.test(raw)) {
+        return Object.freeze({
+            ok: false,
+            reason: `it must be a canonical http://<private-ipv4>[:port]${REPORT_PATH} URL`
+        });
+    }
+
+    return Object.freeze({
         host: url.host,
         ok: true,
         url: `http://${url.host}${REPORT_PATH}`
-    };
+    });
 }
 
 /**
- * Build the address a finished report is delivered to by navigation.
- * @param targetUrl - Accepted report URL from parseReportTarget.
+ * Build the address a finished report is delivered to by navigation. Parameters
+ * are ordered with device and format before the encoded report data.
+ * @param target - Accepted report target from parseReportTarget.
  * @param device - Device label.
  * @param encoded - The encoded report.
  * @returns The report URL with the device, format and data parameters.
  */
 export function buildReportUrl(
-    targetUrl: string,
+    target: AcceptedReportTarget,
     device: string,
     encoded: EncodedReport
 ): string {
-    const params = new URLSearchParams({
-        d: encoded.data,
-        device,
-        f: encoded.format
-    });
+    const params = new URLSearchParams();
 
-    return `${targetUrl}?${params.toString()}`;
+    params.append('device', device);
+    params.append('f', encoded.format);
+    params.append('d', encoded.data);
+
+    return `${target.url}?${params.toString()}`;
 }

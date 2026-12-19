@@ -33,4 +33,9 @@ if [ -f scripts/check_version_consistency.py ]; then
   python3 scripts/check_version_consistency.py
 fi
 
+if command -v gitleaks >/dev/null 2>&1; then
+  echo "[pre-commit] Scanning staged changes for secrets (gitleaks)..."
+  gitleaks git --pre-commit --staged --config=.gitleaks.toml --redact --exit-code=1
+fi
+
 echo "[pre-commit] All checks passed."

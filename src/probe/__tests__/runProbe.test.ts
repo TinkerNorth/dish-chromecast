@@ -5,7 +5,14 @@ import {
     type SectionOutcome
 } from '../../domain/report';
 import { createFakeScope } from '../../test/fakeScope';
-import { runProbe, type ProbeOptions } from '../runProbe';
+import {
+    createBrowserProbeRunner,
+    createProbeCancelController,
+    DEFAULT_PROBE_TIMING,
+    runProbe,
+    type ProbeOptions
+} from '../runProbe';
+import type { ProbeScope } from '../types';
 
 /**
  * Build probe options that run fast and record progress.
@@ -37,13 +44,46 @@ function fastOptions(
     };
 }
 
+describe('createProbeCancelController', () => {
+    test('notifies subscribed listeners once, supports unsubscribe and fires immediately after cancel', () => {
+        const controller = createProbeCancelController();
+        const calls: string[] = [];
+
+        expect(controller.signal.isCancelled()).toBe(false);
+
+        const removeFirst = controller.signal.onCancel(() => {
+            calls.push('first');
+        });
+
+        controller.signal.onCancel(() => {
+            calls.push('second');
+        });
+        removeFirst();
+        controller.cancel();
+        controller.cancel();
+
+        expect(controller.signal.isCancelled()).toBe(true);
+        expect(calls).toEqual(['second']);
+
+        controller.signal.onCancel(() => {
+            calls.push('late');
+        });
+        expect(calls).toEqual(['second', 'late']);
+    });
+});
+
 describe('runProbe', () => {
-    test('runs every section in order and freezes the report', async () => {
+    test('runs every section in SECTION_NAMES order, matches onSection, deeply freezes and leaks zero timers', async () => {
         const seen: [SectionName, SectionOutcome][] = [];
-        const report = await runProbe(createFakeScope(), fastOptions(seen));
+        const scope = createFakeScope();
+        const report = await runProbe(scope, fastOptions(seen));
 
         expect(seen.map(([name]) => name)).toEqual([...SECTION_NAMES]);
-        expect(Object.keys(report.sections)).toEqual([...SECTION_NAMES]);
+
+        for (const [name, outcome] of seen) {
+            expect(report.sections[name]).toBe(outcome);
+        }
+
         expect(report).toMatchObject({
             finishedAt: 't2',
             receiverVersion: '1.2.3',
@@ -55,11 +95,61 @@ describe('runProbe', () => {
         ).toBe(true);
         expect(Object.isFrozen(report)).toBe(true);
         expect(Object.isFrozen(report.sections)).toBe(true);
+        expect(Object.isFrozen(report.sections.screen)).toBe(true);
+
+        const screenOutcome = report.sections.screen;
+
+        expect(screenOutcome.ok).toBe(true);
+
+        if (screenOutcome.ok) {
+            const value = screenOutcome.value;
+
+            expect(typeof value === 'object' && value !== null).toBe(true);
+
+            if (typeof value === 'object' && value !== null) {
+                expect(Object.isFrozen(value)).toBe(true);
+                expect(() => {
+                    Object.assign(value, { colorDepth: 8 });
+                }).toThrow(TypeError);
+                expect(Reflect.get(value, 'colorDepth')).toBe(24);
+                expect(() => {
+                    Object.defineProperty(value, 'mutated', {
+                        value: true
+                    });
+                }).toThrow(TypeError);
+            }
+        }
+
+        expect(scope.activeTimerCount()).toBe(0);
+        expect(scope.activeRafCount()).toBe(0);
     });
 
-    test('records a section that throws and carries on', async () => {
+    test('records synchronous throws and async rejections and carries on with zero leaked timers', async () => {
         const seen: [SectionName, SectionOutcome][] = [];
+
+        /**
+         * AudioContext stand-in whose constructor throws synchronously inside async collectAudio.
+         */
+        class ThrowingAudioContext {
+            public readonly destination = { maxChannelCount: 2 };
+            public readonly sampleRate = 48_000;
+            public readonly state = 'suspended';
+
+            public constructor() {
+                throw new Error('audio init rejected');
+            }
+
+            public close(): Promise<void> {
+                return Promise.resolve();
+            }
+
+            public resume(): Promise<void> {
+                return Promise.resolve();
+            }
+        }
+
         const scope = createFakeScope({
+            AudioContext: ThrowingAudioContext,
             document: {
                 createElement: (): never => {
                     throw new Error('no elements here');
@@ -68,30 +158,214 @@ describe('runProbe', () => {
         });
         const report = await runProbe(scope, fastOptions(seen));
 
-        expect(report.sections['webGl']).toEqual({
+        expect(report.sections.webGl).toEqual({
             error: 'no elements here',
             ok: false
         });
-        expect(report.sections['apis']?.ok).toBe(false);
-        expect(report.sections['webRtc']?.ok).toBe(true);
+        expect(report.sections.video).toEqual({
+            error: 'no elements here',
+            ok: false
+        });
+        expect(report.sections.audio).toEqual({
+            error: 'audio init rejected',
+            ok: false
+        });
+        expect(report.sections.apis.ok).toBe(true);
+        expect(report.sections.webRtc.ok).toBe(true);
+        expect(scope.activeTimerCount()).toBe(0);
     });
 
-    test('gives up on a section that does not answer in time', async () => {
+    test('cancels a timed-out section signal and leaves zero leaked timers or rAFs', async () => {
         const seen: [SectionName, SectionOutcome][] = [];
+        let cancelledRafs = 0;
         const scope = createFakeScope({
-            VideoDecoder: {
-                isConfigSupported: () => new Promise(() => undefined)
-            }
+            cancelAnimationFrame: (): void => {
+                cancelledRafs += 1;
+            },
+            requestAnimationFrame: (): number => 99
         });
         const report = await runProbe(
             scope,
-            fastOptions(seen, { sectionTimeoutMs: 50 })
+            fastOptions(seen, { sectionTimeoutMs: 30 })
         );
 
-        expect(report.sections['webCodecs']).toEqual({
-            error: 'no answer within 50 ms',
+        expect(report.sections.frameRate).toEqual({
+            error: 'no answer within 30 ms',
             ok: false
         });
-        expect(report.sections['mediaSource']?.ok).toBe(true);
+        expect(cancelledRafs).toBe(1);
+        expect(report.sections.mediaSource.ok).toBe(true);
+        expect(scope.activeTimerCount()).toBe(0);
+    });
+
+    test('rejects immediately when options.signal is already cancelled', async () => {
+        const seen: [SectionName, SectionOutcome][] = [];
+        const controller = createProbeCancelController();
+
+        controller.cancel();
+
+        const scope = createFakeScope();
+
+        await expect(
+            runProbe(scope, fastOptions(seen, { signal: controller.signal }))
+        ).rejects.toThrow('probe cancelled');
+        expect(seen).toEqual([]);
+        expect(scope.activeTimerCount()).toBe(0);
+    });
+
+    test('cancels an in-flight section when options.signal fires and rejects with probe cancelled', async () => {
+        const seen: [SectionName, SectionOutcome][] = [];
+        const controller = createProbeCancelController();
+        const scope = createFakeScope({
+            VideoDecoder: {
+                isConfigSupported: () => {
+                    controller.cancel();
+
+                    return new Promise(() => undefined);
+                }
+            }
+        });
+
+        await expect(
+            runProbe(scope, fastOptions(seen, { signal: controller.signal }))
+        ).rejects.toThrow('probe cancelled');
+        expect(seen.map(([name]) => name)).toEqual([
+            'identity',
+            'screen',
+            'frameRate'
+        ]);
+        expect(scope.activeTimerCount()).toBe(0);
+        expect(scope.activeRafCount()).toBe(0);
+    });
+
+    test('cancels an active frameRate rAF when options.signal fires and leaks no rAFs or timers', async () => {
+        const seen: [SectionName, SectionOutcome][] = [];
+        const controller = createProbeCancelController();
+        const baseScope = createFakeScope();
+        let activeRafBeforeCancel = 0;
+        const scope: ProbeScope = {
+            ...baseScope,
+            requestAnimationFrame: (
+                onFrame: (time: number) => void
+            ): number => {
+                queueMicrotask(() => {
+                    activeRafBeforeCancel = baseScope.activeRafCount();
+                    controller.cancel();
+                });
+
+                return baseScope.requestAnimationFrame(onFrame);
+            }
+        };
+
+        await expect(
+            runProbe(scope, fastOptions(seen, { signal: controller.signal }))
+        ).rejects.toThrow('probe cancelled');
+        expect(seen.map(([name]) => name)).toEqual(['identity', 'screen']);
+        expect(activeRafBeforeCancel).toBe(1);
+        expect(baseScope.cancelAnimationFrameCalls()).toBe(1);
+        expect(baseScope.activeRafCount()).toBe(0);
+        expect(baseScope.activeTimerCount()).toBe(0);
+    });
+});
+
+describe('createBrowserProbeRunner', () => {
+    test('pins frozen DEFAULT_PROBE_TIMING and uses default ISO timestamps, custom clocks and cancel signals', async () => {
+        expect(DEFAULT_PROBE_TIMING).toEqual({
+            audioResumeWaitMs: 1000,
+            audioSettleMs: 500,
+            frameRateMs: 3000,
+            sectionTimeoutMs: 10_000
+        });
+        expect(Object.isFrozen(DEFAULT_PROBE_TIMING)).toBe(true);
+
+        let frameTime = 0;
+        const observedTimeouts: number[] = [];
+        const timers = new Map<
+            number,
+            ReturnType<typeof globalThis.setTimeout>
+        >();
+        let nextTimerId = 1;
+        const scope = createFakeScope({
+            clearTimeout: (id: number): void => {
+                const handle = timers.get(id);
+
+                if (handle !== undefined) {
+                    timers.delete(id);
+                    globalThis.clearTimeout(handle);
+                }
+            },
+            requestAnimationFrame: (
+                onFrame: (time: number) => void
+            ): number => {
+                frameTime += DEFAULT_PROBE_TIMING.frameRateMs;
+
+                const current = frameTime;
+
+                queueMicrotask(() => {
+                    onFrame(current);
+                });
+
+                return current;
+            },
+            setTimeout: (handler: () => void, timeout: number): number => {
+                observedTimeouts.push(timeout);
+
+                const id = nextTimerId;
+
+                nextTimerId += 1;
+
+                if (timeout === DEFAULT_PROBE_TIMING.audioSettleMs) {
+                    queueMicrotask(handler);
+
+                    return id;
+                }
+
+                const handle = globalThis.setTimeout(() => {
+                    timers.delete(id);
+                    handler();
+                }, timeout);
+
+                timers.set(id, handle);
+
+                return id;
+            }
+        });
+        const runner = createBrowserProbeRunner(scope, '2.0.0');
+        const seen: SectionName[] = [];
+        const report = await runner((name) => {
+            seen.push(name);
+        });
+
+        expect(seen).toEqual([...SECTION_NAMES]);
+        expect(report.receiverVersion).toBe('2.0.0');
+        expect(report.startedAt).toMatch(
+            /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/u
+        );
+        expect(report.finishedAt).toMatch(
+            /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/u
+        );
+        expect(timers.size).toBe(0);
+        expect(observedTimeouts).toContain(10_000);
+        expect(observedTimeouts).toContain(1000);
+        expect(observedTimeouts).toContain(500);
+
+        const customRunner = createBrowserProbeRunner(
+            scope,
+            '2.0.0',
+            () => 'fixed-time'
+        );
+        const customReport = await customRunner(() => undefined);
+
+        expect(customReport.startedAt).toBe('fixed-time');
+        expect(customReport.finishedAt).toBe('fixed-time');
+        expect(timers.size).toBe(0);
+
+        const controller = createProbeCancelController();
+
+        controller.cancel();
+
+        await expect(
+            customRunner(() => undefined, controller.signal)
+        ).rejects.toThrow('probe cancelled');
     });
 });

@@ -1,6 +1,6 @@
 ---
 name: Feature request
-about: Suggest an improvement to the Satellite Cast receiver
+about: Suggest an improvement to the Northern Light Cast receiver
 title: '[Feature]: '
 labels:
     - enhancement

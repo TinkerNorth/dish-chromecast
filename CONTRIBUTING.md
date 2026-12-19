@@ -1,48 +1,48 @@
-# Contributing to the Satellite Cast Receiver
+# Contributing to the Northern Light Cast Receiver
 
 Thank you for your interest in contributing. This repository follows TinkerNorth engineering standards: small pure modules, immutable data, dependency injection, zero suppressions, tests instead of comments, and transparent supply-chain practices.
 
 ## Prerequisites
 
 - **Node.js 24+** (matching `.nvmrc`)
-- **Python 3.12+** (for the repository's consistency, suppression and security helper scripts)
+- **Python 3.12+** with **PyYAML** (`python3 -m pip install pyyaml` or your OS package, required by `scripts/security-allowlist.py`) for the repository's consistency, suppression and security helper scripts
 - **Playwright Chromium** (installed with `npx playwright install chromium` for the end-to-end tests)
 - Optional local security scanners: `osv-scanner` and `gitleaks`
 
 ## Local Setup
 
 ```sh
-git clone https://github.com/TinkerNorth/satellite-chromecast.git
-cd satellite-chromecast
+git clone https://github.com/TinkerNorth/northernlight-chromecast.git
+cd northernlight-chromecast
 npm ci
 npm run hooks:install
 ```
 
-Installing the git hooks sets `core.hooksPath=.githooks`, which runs Prettier, ESLint, TypeScript, Stylelint, the action-pin lint, the allowlist expiry check, the zero-suppression check and `CHANGELOG.md` validation on every commit.
+Installing the git hooks sets `core.hooksPath=.githooks`, which runs Prettier, ESLint, split TypeScript checks, Stylelint, the action-pin lint, the allowlist expiry check, the zero-suppression check, `CHANGELOG.md` validation and (when `gitleaks` is installed) a staged secret scan on every commit.
 
 ## Coding Standards
 
-- **Immutability by default**: Keep messages, reports and state frozen (`Object.freeze`). Never mutate a message a sender delivered.
-- **One-way layering, no circular imports**: Pure logic lives in `src/domain/`, device probes in `src/probe/`, the CAF adapter in `src/cast/`, DOM output in `src/ui/` and wiring in `src/app/`. `import-x/no-cycle` rejects circular imports. See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
-- **No globals, no `innerHTML`, no suppressions**: Pass the browser scope and ports in through factories instead of reading `window` inside modules, build DOM with `textContent`, `createElement` and `replaceChildren`, and never add `eslint-disable`, `stylelint-disable`, `shellcheck disable`, `@ts-expect-error`, `@ts-ignore`, `@ts-nocheck`, `as any`, `noqa` or `type: ignore`; `scripts/check_no_suppressions.py` enforces this.
-- **Chrome 90 floor**: The build targets Chrome 90 and TypeScript's library is held at ES2021. Feature-detect every API a Cast device may lack; the probe's `ProbeScope` type marks those as optional.
-- **Tests instead of comments**: Express invariants and edge cases as unit and end-to-end tests. Keep JSDoc accurate on declared functions, as ESLint enforces.
-- **Coverage**: Vitest V8 coverage must stay at **100% statements, branches, functions and lines**. On Windows, open the repository through an upper-case drive letter (`D:\...`, not `d:\...`): Vitest miscounts branches when the working directory's drive letter is lower case.
+- **Immutability by default**: Keep messages, reports and state deeply frozen (`Object.freeze` / `deepFreeze`). Never mutate a message a sender delivered.
+- **One-way layering, no circular imports**: Pure logic lives in `src/domain/`, device probes in `src/probe/`, the CAF adapter in `src/cast/`, DOM output in `src/ui/` and wiring in `src/app/`. ESLint enforces these boundaries with `import-x/no-restricted-paths` (including inside unit tests and forbidding runtime imports from `src/test/`), `import-x/no-extraneous-dependencies` blocks `devDependencies` from runtime `src/`, and `import-x/no-cycle` rejects circular imports. See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
+- **No globals, no HTML sinks, no casts, no suppressions**: Pass the browser scope and ports in through factories instead of reading globals inside modules — ESLint's `no-restricted-globals` bans browser, Cast and Node globals outside the composition roots (`src/main.ts`, `src/probe.ts`). Build DOM only with `textContent`, `createElement`, `replaceChildren` and `append`; ESLint's `no-restricted-properties` bans `innerHTML`, `outerHTML`, `insertAdjacentHTML`, `srcdoc`, `document.write` and `document.writeln`. Type assertions (`as ...`, other than `as const`) are banned by `@typescript-eslint/consistent-type-assertions`. Inline ESLint directives are disabled (`linterOptions.noInlineConfig: true`), Stylelint enforces `--report-needless-disables` and camelCase selectors, and `scripts/check_no_suppressions.py` rejects `eslint-disable`, inline `/* eslint ... */` rule disables, `stylelint-disable`, `prettier-ignore`, `shellcheck disable`, `gitleaks:allow`, `v8 ignore`, `c8 ignore`, `istanbul ignore`, `@ts-expect-error`, `@ts-ignore`, `@ts-nocheck`, `as any`, `<any>`, `noqa`, `type: ignore`, `pyright: ignore`, `mypy: ignore-errors` and `mypy: disable-error-code`.
+- **Chrome 90 floor & split TypeScript configs**: Vite targets Chrome 90 for both JavaScript and CSS (`target: 'chrome90'`, `cssTarget: 'chrome90'`). TypeScript checking is split across `tsconfig.app.json` (ES2021 browser code without `@types/node`), `tsconfig.test.json` (unit tests with Node types) and `tsconfig.node.json` (Playwright E2E and config files on ES2021 + Node), all extending `tsconfig.base.json` (`strict`, `exactOptionalPropertyTypes`, `noUncheckedIndexedAccess`, `noPropertyAccessFromIndexSignature`, `erasableSyntaxOnly`). Feature-detect every post-Chrome-90 DOM API; the probe's `ProbeScope` type marks those as optional.
+- **Tests instead of comments**: Express invariants and edge cases as unit and end-to-end tests. Keep JSDoc accurate on declared functions, as `eslint-plugin-jsdoc` (`flat/recommended-typescript-error`) enforces.
+- **Coverage**: Vitest V8 coverage must stay at **100% statements, branches, functions and lines** across all modules underneath the minimal entry-point composition roots (`src/main.ts` and `src/probe.ts`), while those two entry points are verified end-to-end by Playwright Chromium against `dist/`. On Windows, open the repository through an upper-case drive letter (`D:\...`, not `d:\...`): Vitest miscounts branches when the working directory's drive letter is lower case.
 
 ## Verification Commands
 
-| Command                                                     | Purpose                                                                           |
-| ----------------------------------------------------------- | --------------------------------------------------------------------------------- |
-| `npm run format`                                            | Format all supported files with Prettier                                          |
-| `npm run lint`                                              | Run the Prettier check, ESLint (`--max-warnings=0`), `tsc --noEmit` and Stylelint |
-| `npm run test`                                              | Run the Vitest unit tests                                                         |
-| `npm run test:coverage`                                     | Run Vitest with the V8 coverage report and the 100% thresholds                    |
-| `npm run build`                                             | Build the receiver and probe pages into `dist/`                                   |
-| `npm run check`                                             | Run `lint`, `test:coverage` and `build`                                           |
-| `npm run test:e2e`                                          | Run the Playwright Chromium end-to-end tests against `dist/`                      |
-| `python3 -m unittest discover -s scripts -p '*_test.py' -v` | Run the helper script unit tests                                                  |
-| `sh scripts/ci-local.sh --quick`                            | Fast local CI parity without the end-to-end tests or external scanners            |
-| `sh scripts/ci-local.sh --allow-missing`                    | Full local CI parity (warns if `osv-scanner` or `gitleaks` are absent)            |
+| Command                                                     | Purpose                                                                                                        |
+| ----------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `npm run format`                                            | Format all supported files with Prettier                                                                       |
+| `npm run lint`                                              | Run Prettier check, ESLint (`--max-warnings=0`), split `tsc` (`app`, `test`, `node`) and Stylelint             |
+| `npm run test`                                              | Run the Vitest unit tests                                                                                      |
+| `npm run test:coverage`                                     | Run Vitest with the V8 coverage report and the 100% thresholds                                                 |
+| `npm run build`                                             | Build the receiver and probe pages into `dist/`                                                                |
+| `npm run check`                                             | Run `lint`, `test:coverage` and `build`                                                                        |
+| `npm run test:e2e`                                          | Run the Playwright Chromium end-to-end tests against `dist/`                                                   |
+| `python3 -m unittest discover -s scripts -p '*_test.py' -v` | Run the helper script unit tests                                                                               |
+| `sh scripts/ci-local.sh --quick`                            | Fast local CI parity without the end-to-end tests or external scanners                                         |
+| `sh scripts/ci-local.sh --allow-missing`                    | Full local CI parity (warns if `osv-scanner` or `gitleaks` are absent; requires PyYAML for allowlist checking) |
 
 ## Security and Supply-Chain Rules
 
@@ -53,7 +53,7 @@ Installing the git hooks sets `core.hooksPath=.githooks`, which runs Prettier, E
 
 ## Testing on Cast Hardware
 
-1. The probe page needs no Cast registration: open `https://tinkernorth.github.io/satellite-chromecast/probe.html` on the device with any Cast sender that can load a web page, and pass a `report` address on your PC to collect the report (see the README).
+1. The probe page needs no Cast registration: open `https://northernlight-cast.tinkernorth.com/probe.html` on the device with any Cast sender that can load a web page, and pass a `report` address on your PC to collect the report (see the README).
 2. The receiver needs a Custom Receiver application in the [Google Cast SDK Developer Console](https://cast.google.com/publish/) pointing at its HTTPS URL, and either the device's serial number registered as a test device or the application published.
 3. Open `chrome://inspect/#devices` in Chrome on the same network while a page runs to read its console and DOM on the device.
 
@@ -73,13 +73,13 @@ Installing the git hooks sets `core.hooksPath=.githooks`, which runs Prettier, E
     git tag -a X.Y.Z -m "Release X.Y.Z"
     git push origin X.Y.Z
     ```
-4. `.github/workflows/release.yml` runs the security gates and every check on the version-stamped build, deploys `dist/` to GitHub Pages and publishes the GitHub Release with the archive, the CycloneDX SBOM and `SHA256SUMS.txt`.
+4. `.github/workflows/release.yml` runs the security gates, resolves the tag to an immutable commit SHA, runs every check on the version-stamped build, runs isolated Playwright Chromium E2E verification against `dist/`, deploys `dist/` to GitHub Pages and publishes the GitHub Release with the archive, the verified CycloneDX SBOM and `SHA256SUMS.txt`.
 
-## Moving to a Custom Domain (Maintainers)
+## Custom Domain (Maintainers)
 
-The pages are served at `https://tinkernorth.github.io/satellite-chromecast/` until a custom domain is set up, as the other TinkerNorth Cast receivers have. To move to one, for example `satellite-cast.tinkernorth.com`:
+The pages are served over HTTPS at `https://northernlight-cast.tinkernorth.com/` via GitHub Pages (`src/public/CNAME` is copied into `dist/CNAME` on every build so deployments keep the custom domain). To change the domain later:
 
-1. Add a DNS `CNAME` record for the host pointing to `tinkernorth.github.io`.
-2. Add `src/public/CNAME` containing the host name, so every deployment keeps the domain.
-3. Set the custom domain in the repository's Pages settings and turn on Enforce HTTPS once the certificate is issued.
+1. Update the DNS `CNAME` record for the new host pointing to `tinkernorth.github.io`.
+2. Update `src/public/CNAME` with the new host name.
+3. Update the custom domain in the repository's Pages settings and verify Enforce HTTPS is enabled once the certificate is issued.
 4. Update the receiver URL of the Cast application in the Google Cast SDK Developer Console, and the `homepage` in `package.json`.

@@ -7,73 +7,101 @@ beforeEach(() => {
 });
 
 /**
- * Add the elements the renderer writes to.
+ * Mount the specified subset of screen elements in the document body.
+ * @param ids - Element ids to mount.
  */
-function mountScreen(): void {
-    const status = document.createElement('div');
-    const rows = document.createElement('ol');
-    const version = document.createElement('footer');
+function mountElements(ids: readonly ('rows' | 'status' | 'version')[]): void {
+    const tags: Record<'rows' | 'status' | 'version', string> = {
+        rows: 'ol',
+        status: 'div',
+        version: 'footer'
+    };
+    const nodes = ids.map((id) => {
+        const element = document.createElement(tags[id]);
 
-    status.id = 'status';
-    rows.id = 'rows';
-    version.id = 'version';
-    document.body.replaceChildren(status, rows, version);
+        element.id = id;
+
+        return element;
+    });
+
+    document.body.replaceChildren(...nodes);
 }
 
 describe('createScreenRenderer', () => {
-    test('needs the status, rows and version elements', () => {
+    test('throws when #status, #rows or #version is missing', () => {
         expect(() => createScreenRenderer(document)).toThrow(
             'the page has no #status element'
         );
+
+        mountElements(['status']);
+        expect(() => createScreenRenderer(document)).toThrow(
+            'the page has no #rows element'
+        );
+
+        mountElements(['status', 'rows']);
+        expect(() => createScreenRenderer(document)).toThrow(
+            'the page has no #version element'
+        );
     });
 
-    test('writes status and version as text', () => {
-        mountScreen();
+    test('returns a frozen renderer and writes status and version as plain text', () => {
+        mountElements(['status', 'rows', 'version']);
 
         const renderer = createScreenRenderer(document);
 
-        renderer.setStatus('<b>Ready</b>');
-        renderer.setVersion('Satellite Cast receiver 0.1.0');
+        expect(Object.isFrozen(renderer)).toBe(true);
+
+        renderer.setStatus('<img src=x onerror=alert(1)><b>Ready</b>');
+        renderer.setVersion('<script>alert(1)</script>0.1.0');
 
         expect(document.getElementById('status')?.textContent).toBe(
-            '<b>Ready</b>'
+            '<img src=x onerror=alert(1)><b>Ready</b>'
         );
-        expect(document.querySelector('#status b')).toBeNull();
+        expect(document.querySelector('#status *')).toBeNull();
         expect(document.getElementById('version')?.textContent).toBe(
-            'Satellite Cast receiver 0.1.0'
+            '<script>alert(1)</script>0.1.0'
         );
+        expect(document.querySelector('#version *')).toBeNull();
     });
 
-    test('adds and clears rows', () => {
-        mountScreen();
+    test('renders row labels and text safely, clears rows and allows re-adding rows', () => {
+        mountElements(['status', 'rows', 'version']);
 
         const renderer = createScreenRenderer(document);
 
-        renderer.addRow('webCodecs', '{available:true}');
-        renderer.addRow('audio', '<i>x</i>');
+        renderer.addRow('<b>webCodecs</b>', '{available:true}');
+        renderer.addRow('audio', '<script>x</script>');
 
-        const rows = [...document.querySelectorAll('#rows > li.row')];
-
-        expect(
-            rows.map((row) =>
+        const readRows = (): [string, string][][] =>
+            [...document.querySelectorAll('#rows > li.row')].map((row) =>
                 [...row.children].map((cell) => [
                     cell.className,
                     cell.textContent
                 ])
-            )
-        ).toEqual([
+            );
+
+        expect(readRows()).toEqual([
             [
-                ['rowLabel', 'webCodecs'],
+                ['rowLabel', '<b>webCodecs</b>'],
                 ['rowText', '{available:true}']
             ],
             [
                 ['rowLabel', 'audio'],
-                ['rowText', '<i>x</i>']
+                ['rowText', '<script>x</script>']
             ]
         ]);
+        expect(document.querySelector('#rows b')).toBeNull();
+        expect(document.querySelector('#rows script')).toBeNull();
 
         renderer.clearRows();
-
         expect(document.getElementById('rows')?.children).toHaveLength(0);
+
+        renderer.addRow('screen', '[1920,1080]');
+        expect(readRows()).toEqual([
+            [
+                ['rowLabel', 'screen'],
+                ['rowText', '[1920,1080]']
+            ]
+        ]);
     });
 });

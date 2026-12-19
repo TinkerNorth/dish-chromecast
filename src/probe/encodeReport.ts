@@ -1,22 +1,40 @@
 import type { CapabilityReport } from '../domain/report';
 import type { EncodedReport } from '../domain/reportTarget';
 
+export interface EncodeReportRuntime {
+    readonly CompressionStream: typeof CompressionStream | undefined;
+    readonly encodeUtf8: (text: string) => Uint8Array<ArrayBuffer>;
+}
+
+const BASE64URL_ALPHABET =
+    'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+
 /**
- * Encode bytes as unpadded base64url.
+ * Encode bytes as unpadded base64url (RFC 4648 section 5) in pure ES2021 so
+ * encoding never depends on browser globals or Latin-1 string limits.
  * @param bytes - Bytes to encode.
  * @returns Text safe in a URL query.
  */
 export function toBase64Url(bytes: Uint8Array): string {
-    let binary = '';
+    const output: string[] = [];
+    let buffer = 0;
+    let bits = 0;
 
     for (const byte of bytes) {
-        binary += String.fromCharCode(byte);
+        buffer = ((buffer & 0x0f) << 8) | byte;
+        bits += 8;
+
+        while (bits >= 6) {
+            bits -= 6;
+            output.push(BASE64URL_ALPHABET.charAt((buffer >> bits) & 0x3f));
+        }
     }
 
-    return btoa(binary)
-        .replace(/\+/gu, '-')
-        .replace(/\//gu, '_')
-        .replace(/=+$/u, '');
+    if (bits > 0) {
+        output.push(BASE64URL_ALPHABET.charAt((buffer << (6 - bits)) & 0x3f));
+    }
+
+    return output.join('');
 }
 
 /**
@@ -67,28 +85,66 @@ async function drain(
 }
 
 /**
+ * Deflate bytes through CompressionStream, acquiring both stream locks before
+ * starting I/O and aborting or cancelling both sides on failure before
+ * releasing the locks.
+ * @param Compression - The CompressionStream class.
+ * @param bytes - UTF-8 report bytes.
+ * @returns The compressed bytes.
+ */
+async function deflate(
+    Compression: typeof CompressionStream,
+    bytes: Uint8Array<ArrayBuffer>
+): Promise<Uint8Array> {
+    const stream = new Compression('deflate');
+    const writer = stream.writable.getWriter();
+    const reader = stream.readable.getReader();
+
+    try {
+        const [, compressed] = await Promise.all([
+            pump(writer, bytes),
+            drain(reader)
+        ]);
+
+        return compressed;
+    } catch (error) {
+        await Promise.allSettled([writer.abort(error), reader.cancel(error)]);
+
+        throw error;
+    } finally {
+        writer.releaseLock();
+        reader.releaseLock();
+    }
+}
+
+/**
  * Encode a report for a URL query: zlib-compressed where the device can
- * compress (CompressionStream 'deflate' exists from Chrome 80), plain JSON
- * otherwise, then base64url.
+ * compress (CompressionStream 'deflate' exists from Chrome 80), falling back
+ * to plain JSON when CompressionStream is absent or fails, then base64url.
  * @param report - The capability report.
- * @param Compression - The CompressionStream class, when the device has it.
- * @returns The encoded data and its format.
+ * @param runtime - UTF-8 encoder and optional CompressionStream constructor.
+ * @returns The frozen encoded data and its format.
  */
 export async function encodeReport(
     report: CapabilityReport,
-    Compression: typeof CompressionStream | undefined
+    runtime: EncodeReportRuntime
 ): Promise<EncodedReport> {
-    const bytes = new TextEncoder().encode(JSON.stringify(report));
+    const bytes = runtime.encodeUtf8(JSON.stringify(report));
+    const Compression = runtime.CompressionStream;
 
-    if (Compression === undefined) {
-        return { data: toBase64Url(bytes), format: 'json' };
+    if (Compression !== undefined) {
+        try {
+            return Object.freeze({
+                data: toBase64Url(await deflate(Compression, bytes)),
+                format: 'zlib'
+            });
+        } catch {
+            return Object.freeze({
+                data: toBase64Url(bytes),
+                format: 'json'
+            });
+        }
     }
 
-    const stream = new Compression('deflate');
-    const [, compressed] = await Promise.all([
-        pump(stream.writable.getWriter(), bytes),
-        drain(stream.readable.getReader())
-    ]);
-
-    return { data: toBase64Url(compressed), format: 'zlib' };
+    return Object.freeze({ data: toBase64Url(bytes), format: 'json' });
 }

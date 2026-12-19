@@ -1,111 +1,161 @@
-import { afterEach, describe, expect, test, vi } from 'vitest';
+import { describe, expect, test, vi } from 'vitest';
 import type { OutgoingMessage } from '../../domain/protocol';
-import { createCafRuntime, readDisconnectReason } from '../cafRuntime';
-
-type Listener = (event: unknown) => void;
+import { createCafRuntime, readDisconnectKind } from '../cafRuntime';
+import type {
+    CafEventType,
+    CafGlobal,
+    CafMessageLike,
+    CafReceiverOptionsLike,
+    CafSenderLike
+} from '../types';
 
 /**
  * Stand-in for cast.framework.CastReceiverOptions.
  */
-class FakeReceiverOptions {
-    public customNamespaces?: Record<string, string>;
-    public disableIdleTimeout?: boolean;
+class FakeReceiverOptions implements CafReceiverOptionsLike {
+    public customNamespaces?: Record<string, string> | undefined;
+    public disableIdleTimeout?: boolean | undefined;
+    public skipPlayersLoad?: boolean | undefined;
 }
 
 interface FakeCaf {
-    readonly customListeners: Map<string, Set<Listener>>;
-    readonly emit: (type: string, event?: object) => void;
+    readonly caf: CafGlobal;
+    readonly customListeners: Map<string, Set<(event: CafMessageLike) => void>>;
+    readonly emitCustom: (namespace: string, event: CafMessageLike) => void;
+    readonly emitSystem: (type: CafEventType, event?: object) => void;
+    readonly removeCustomMessageListener: ReturnType<
+        typeof vi.fn<
+            (
+                namespace: string,
+                listener: (event: CafMessageLike) => void
+            ) => void
+        >
+    >;
     readonly sendCustomMessage: ReturnType<
         typeof vi.fn<
             (namespace: string, senderId: string, message: unknown) => void
         >
     >;
-    readonly senders: { id: string }[];
-    readonly started: FakeReceiverOptions[];
+    readonly senders: CafSenderLike[];
+    readonly started: (CafReceiverOptionsLike | undefined)[];
     readonly stop: ReturnType<typeof vi.fn<() => void>>;
-    readonly systemListeners: Map<string, Set<Listener>>;
+    readonly systemListeners: Map<CafEventType, Set<(event: object) => void>>;
 }
 
 /**
- * Install an in-memory cast.framework global.
- * @returns The fake's handles.
+ * Build an injectable in-memory CAF v3 global without touching globalThis.
+ * @returns The CafGlobal and test inspection handles.
  */
-function installFakeCaf(): FakeCaf {
-    const customListeners = new Map<string, Set<Listener>>();
-    const systemListeners = new Map<string, Set<Listener>>();
-    const senders: { id: string }[] = [];
-    const started: FakeReceiverOptions[] = [];
+function createFakeCaf(): FakeCaf {
+    const customListeners = new Map<
+        string,
+        Set<(event: CafMessageLike) => void>
+    >();
+    const systemListeners = new Map<
+        CafEventType,
+        Set<(event: object) => void>
+    >();
+    const senders: CafSenderLike[] = [];
+    const started: (CafReceiverOptionsLike | undefined)[] = [];
     const sendCustomMessage =
         vi.fn<
             (namespace: string, senderId: string, message: unknown) => void
         >();
     const stop = vi.fn<() => void>();
-    const listenersFor = (
-        map: Map<string, Set<Listener>>,
-        key: string
-    ): Set<Listener> => {
-        const existing = map.get(key);
+
+    const customSet = (
+        namespace: string
+    ): Set<(event: CafMessageLike) => void> => {
+        const existing = customListeners.get(namespace);
 
         if (existing !== undefined) {
             return existing;
         }
 
-        const created = new Set<Listener>();
+        const created = new Set<(event: CafMessageLike) => void>();
 
-        map.set(key, created);
+        customListeners.set(namespace, created);
 
         return created;
     };
+    const systemSet = (type: CafEventType): Set<(event: object) => void> => {
+        const existing = systemListeners.get(type);
+
+        if (existing !== undefined) {
+            return existing;
+        }
+
+        const created = new Set<(event: object) => void>();
+
+        systemListeners.set(type, created);
+
+        return created;
+    };
+    const removeCustomMessageListener = vi.fn<
+        (namespace: string, listener: (event: CafMessageLike) => void) => void
+    >((namespace, listener) => {
+        customSet(namespace).delete(listener);
+    });
     const context = {
         addCustomMessageListener: (
             namespace: string,
-            listener: Listener
+            listener: (event: CafMessageLike) => void
         ): void => {
-            listenersFor(customListeners, namespace).add(listener);
+            customSet(namespace).add(listener);
         },
-        addEventListener: (type: string, listener: Listener): void => {
-            listenersFor(systemListeners, type).add(listener);
-        },
-        getSenders: (): { id: string }[] => senders,
-        removeCustomMessageListener: (
-            namespace: string,
-            listener: Listener
+        addEventListener: (
+            type: CafEventType,
+            listener: (event: object) => void
         ): void => {
-            listenersFor(customListeners, namespace).delete(listener);
+            systemSet(type).add(listener);
         },
-        removeEventListener: (type: string, listener: Listener): void => {
-            listenersFor(systemListeners, type).delete(listener);
+        getSenders: (): readonly CafSenderLike[] => senders,
+        removeCustomMessageListener,
+        removeEventListener: (
+            type: CafEventType,
+            listener: (event: object) => void
+        ): void => {
+            systemSet(type).delete(listener);
         },
         sendCustomMessage,
-        start: (options: FakeReceiverOptions): void => {
+        start: (options?: CafReceiverOptionsLike): void => {
             started.push(options);
         },
         stop
     };
-
-    vi.stubGlobal('cast', {
+    const caf: CafGlobal = {
         framework: {
             CastReceiverContext: { getInstance: () => context },
             CastReceiverOptions: FakeReceiverOptions,
             system: {
+                DisconnectReason: {
+                    REQUESTED_BY_SENDER: 'requested_by_sender'
+                },
                 EventType: {
                     READY: 'ready',
                     SENDER_CONNECTED: 'senderconnected',
                     SENDER_DISCONNECTED: 'senderdisconnected',
                     SHUTDOWN: 'shutdown'
                 },
-                MessageType: { JSON: 'JSON' }
+                MessageType: { JSON: 'json' }
             }
         }
-    });
+    };
 
     return {
+        caf,
         customListeners,
-        emit: (type, event = {}): void => {
-            for (const listener of [...listenersFor(systemListeners, type)]) {
+        emitCustom: (namespace, event): void => {
+            for (const listener of [...customSet(namespace)]) {
                 listener(event);
             }
         },
+        emitSystem: (type, event = {}): void => {
+            for (const listener of [...systemSet(type)]) {
+                listener(event);
+            }
+        },
+        removeCustomMessageListener,
         sendCustomMessage,
         senders,
         started,
@@ -121,86 +171,130 @@ const STATUS: OutgoingMessage = {
     version: '0.1.0'
 };
 
-afterEach(() => {
-    vi.unstubAllGlobals();
-});
-
-describe('readDisconnectReason', () => {
-    test('reads the reason CAF put on the event', () => {
-        expect(readDisconnectReason({ reason: 'requested_by_sender' })).toBe(
-            'requested_by_sender'
-        );
+describe('readDisconnectKind', () => {
+    test('maps REQUESTED_BY_SENDER to requested', () => {
+        expect(
+            readDisconnectKind(
+                { reason: 'requested_by_sender' },
+                'requested_by_sender'
+            )
+        ).toBe('requested');
     });
 
-    test('says unknown when there is none', () => {
-        expect(readDisconnectReason({})).toBe('unknown');
-    });
+    test.each([{ reason: 'error' }, { reason: '' }, { reason: 42 }, {}])(
+        'maps non-matching or missing reason %o to other',
+        (event) => {
+            expect(readDisconnectKind(event, 'requested_by_sender')).toBe(
+                'other'
+            );
+        }
+    );
 });
 
 describe('createCafRuntime', () => {
-    test('starts with the namespace as JSON and the idle timeout off', () => {
-        const caf = installFakeCaf();
+    test('returns a frozen runtime and starts CAF with expected options', () => {
+        const fake = createFakeCaf();
+        const runtime = createCafRuntime(fake.caf);
 
-        createCafRuntime().start('urn:x-cast:test');
+        expect(Object.isFrozen(runtime)).toBe(true);
 
-        expect(caf.started).toHaveLength(1);
-        expect(caf.started[0]?.customNamespaces).toEqual({
-            'urn:x-cast:test': 'JSON'
+        runtime.start('urn:x-cast:test');
+
+        expect(fake.started).toHaveLength(1);
+        expect(fake.started[0]).toBeInstanceOf(FakeReceiverOptions);
+        expect(fake.started[0]?.customNamespaces).toEqual({
+            'urn:x-cast:test': 'json'
         });
-        expect(caf.started[0]?.disableIdleTimeout).toBe(true);
+        expect(fake.started[0]?.disableIdleTimeout).toBe(true);
+        expect(fake.started[0]?.skipPlayersLoad).toBe(true);
     });
 
-    test('delivers custom messages until the listener is removed', () => {
-        const caf = installFakeCaf();
+    test('delivers frozen custom messages, ignores empty or missing senderId and stops after removal', () => {
+        const fake = createFakeCaf();
         const received: unknown[] = [];
-        const remove = createCafRuntime().addCustomMessageListener(
+        const remove = createCafRuntime(fake.caf).addCustomMessageListener(
             'urn:x-cast:test',
             (message) => {
                 received.push(message);
             }
         );
-        const listeners = caf.customListeners.get('urn:x-cast:test');
 
-        for (const listener of listeners ?? []) {
-            listener({ data: { type: 'PING' }, senderId: 's1' });
-        }
-
+        fake.emitCustom('urn:x-cast:test', {
+            data: { type: 'PING' },
+            senderId: undefined
+        });
+        fake.emitCustom('urn:x-cast:test', {
+            data: { type: 'PING' },
+            senderId: 123
+        });
+        fake.emitCustom('urn:x-cast:test', {
+            data: { type: 'PING' },
+            senderId: ''
+        });
+        fake.emitCustom('urn:x-cast:test', {
+            data: { type: 'PING' },
+            senderId: 's1'
+        });
         remove();
+        fake.emitCustom('urn:x-cast:test', {
+            data: { type: 'STOP' },
+            senderId: 's1'
+        });
 
         expect(received).toEqual([{ data: { type: 'PING' }, senderId: 's1' }]);
-        expect(listeners?.size).toBe(0);
+        expect(Object.isFrozen(received[0])).toBe(true);
+        expect(fake.customListeners.get('urn:x-cast:test')?.size).toBe(0);
     });
 
-    test('sends replies to one sender and ignores a sender that left', () => {
-        const caf = installFakeCaf();
-        const runtime = createCafRuntime();
+    test('swallows errors thrown by removeCustomMessageListener during cleanup', () => {
+        const fake = createFakeCaf();
+        const remove = createCafRuntime(fake.caf).addCustomMessageListener(
+            'urn:x-cast:test',
+            () => undefined
+        );
 
+        fake.removeCustomMessageListener.mockImplementationOnce(() => {
+            throw new Error('receiver system not ready');
+        });
+
+        expect(() => {
+            remove();
+        }).not.toThrow();
+        expect(fake.removeCustomMessageListener).toHaveBeenCalledTimes(1);
+    });
+
+    test('sends replies to one sender, skips empty senderId and swallows send errors', () => {
+        const fake = createFakeCaf();
+        const runtime = createCafRuntime(fake.caf);
+
+        runtime.sendCustomMessage('urn:x-cast:test', '', STATUS);
         runtime.sendCustomMessage('urn:x-cast:test', 's1', STATUS);
-        caf.sendCustomMessage.mockImplementationOnce(() => {
+        fake.sendCustomMessage.mockImplementationOnce(() => {
             throw new Error('sender not connected');
         });
 
         expect(() => {
             runtime.sendCustomMessage('urn:x-cast:test', 's2', STATUS);
         }).not.toThrow();
-        expect(caf.sendCustomMessage.mock.calls).toEqual([
+        expect(fake.sendCustomMessage.mock.calls).toEqual([
             ['urn:x-cast:test', 's1', STATUS],
             ['urn:x-cast:test', 's2', STATUS]
         ]);
     });
 
     test('stops the application', () => {
-        const caf = installFakeCaf();
+        const fake = createFakeCaf();
 
-        createCafRuntime().stopApplication();
+        createCafRuntime(fake.caf).stopApplication();
 
-        expect(caf.stop).toHaveBeenCalledTimes(1);
+        expect(fake.stop).toHaveBeenCalledTimes(1);
     });
 
-    test('forwards system events with sender counts until unsubscribed', () => {
-        const caf = installFakeCaf();
+    test('forwards system events, excludes departing senderId and unsubscribes cleanly', () => {
+        const fake = createFakeCaf();
         const seen: unknown[] = [];
-        const unsubscribe = createCafRuntime().subscribeSystemEvents({
+        const disconnectedPayloads: unknown[] = [];
+        const unsubscribe = createCafRuntime(fake.caf).subscribeSystemEvents({
             onReady: (senders) => {
                 seen.push(['ready', senders]);
             },
@@ -208,6 +302,7 @@ describe('createCafRuntime', () => {
                 seen.push(['connected']);
             },
             onSenderDisconnected: (event) => {
+                disconnectedPayloads.push(event);
                 seen.push(['disconnected', event]);
             },
             onShutdown: () => {
@@ -215,26 +310,67 @@ describe('createCafRuntime', () => {
             }
         });
 
-        caf.senders.push({ id: 's1' });
-        caf.emit('ready');
-        caf.emit('senderconnected');
-        caf.senders.length = 0;
-        caf.emit('senderdisconnected', { reason: 'requested_by_sender' });
-        caf.emit('shutdown');
+        fake.senders.push({ id: 's1' }, { id: 's2' });
+        fake.emitSystem('ready');
+        fake.emitSystem('senderconnected');
+        fake.emitSystem('senderdisconnected', {
+            reason: 'requested_by_sender',
+            senderId: 's1'
+        });
+        fake.senders.splice(0, 1);
+        fake.emitSystem('senderdisconnected', {
+            reason: 'error',
+            senderId: ''
+        });
+        fake.senders.length = 0;
+        fake.emitSystem('senderdisconnected', {});
+        fake.emitSystem('shutdown');
         unsubscribe();
-        caf.emit('ready');
+        fake.emitSystem('ready');
+        fake.emitSystem('senderconnected');
+        fake.emitSystem('senderdisconnected', {
+            reason: 'requested_by_sender',
+            senderId: 's2'
+        });
+        fake.emitSystem('shutdown');
 
         expect(seen).toEqual([
-            ['ready', 1],
+            ['ready', 2],
             ['connected'],
-            [
-                'disconnected',
-                { reason: 'requested_by_sender', remainingSenders: 0 }
-            ],
+            ['disconnected', { reason: 'requested', remainingSenders: 1 }],
+            ['disconnected', { reason: 'other', remainingSenders: 1 }],
+            ['disconnected', { reason: 'other', remainingSenders: 0 }],
             ['shutdown']
         ]);
         expect(
-            [...caf.systemListeners.values()].every((set) => set.size === 0)
+            disconnectedPayloads.every((payload) => Object.isFrozen(payload))
         ).toBe(true);
+        expect(
+            [...fake.systemListeners.values()].every((set) => set.size === 0)
+        ).toBe(true);
+    });
+
+    test('counts remaining senders accurately when departing sender is already absent from getSenders', () => {
+        const fake = createFakeCaf();
+        const disconnected: unknown[] = [];
+
+        createCafRuntime(fake.caf).subscribeSystemEvents({
+            onReady: () => undefined,
+            onSenderConnected: () => undefined,
+            onSenderDisconnected: (event) => {
+                disconnected.push(event);
+            },
+            onShutdown: () => undefined
+        });
+
+        fake.senders.push({ id: 's2' });
+        fake.emitSystem('senderdisconnected', {
+            reason: 'requested_by_sender',
+            senderId: 's1'
+        });
+
+        expect(disconnected).toEqual([
+            { reason: 'requested', remainingSenders: 1 }
+        ]);
     });
 });

@@ -1,24 +1,24 @@
-# Satellite Cast Receiver
+# Northern Light Cast Receiver
 
-[![CI](https://github.com/TinkerNorth/satellite-chromecast/actions/workflows/ci.yml/badge.svg)](https://github.com/TinkerNorth/satellite-chromecast/actions/workflows/ci.yml)
-[![Security](https://github.com/TinkerNorth/satellite-chromecast/actions/workflows/security.yml/badge.svg)](https://github.com/TinkerNorth/satellite-chromecast/actions/workflows/security.yml)
-[![CodeQL](https://github.com/TinkerNorth/satellite-chromecast/actions/workflows/codeql.yml/badge.svg)](https://github.com/TinkerNorth/satellite-chromecast/actions/workflows/codeql.yml)
-[![Release](https://img.shields.io/github/v/release/TinkerNorth/satellite-chromecast)](https://github.com/TinkerNorth/satellite-chromecast/releases)
-[![License: GPL-2.0-or-later](https://img.shields.io/github/license/TinkerNorth/satellite-chromecast)](LICENSE.md)
+[![CI](https://github.com/TinkerNorth/northernlight-chromecast/actions/workflows/ci.yml/badge.svg)](https://github.com/TinkerNorth/northernlight-chromecast/actions/workflows/ci.yml)
+[![Security](https://github.com/TinkerNorth/northernlight-chromecast/actions/workflows/security.yml/badge.svg)](https://github.com/TinkerNorth/northernlight-chromecast/actions/workflows/security.yml)
+[![CodeQL](https://github.com/TinkerNorth/northernlight-chromecast/actions/workflows/codeql.yml/badge.svg)](https://github.com/TinkerNorth/northernlight-chromecast/actions/workflows/codeql.yml)
+[![Release](https://img.shields.io/github/v/release/TinkerNorth/northernlight-chromecast)](https://github.com/TinkerNorth/northernlight-chromecast/releases)
+[![License: GPL-2.0-or-later](https://img.shields.io/github/license/TinkerNorth/northernlight-chromecast)](LICENSE.md)
 [![Sponsor](https://img.shields.io/badge/Sponsor-TinkerNorth-ea4aaa?logo=githubsponsors)](https://github.com/sponsors/TinkerNorth)
 
-A Google Cast Web Receiver (CAF v3) for streaming from [TinkerNorth](https://tinkernorth.com/) Satellite to Chromecast devices, with a capability probe that reports what a Cast device can decode and how fast it can show it. It has no runtime npm dependencies and is licensed GPL-2.0-or-later.
+A Google Cast Web Receiver (CAF v3) for streaming from [TinkerNorth](https://tinkernorth.com/) Northern Light to Chromecast devices, with a capability probe that reports what a Cast device can decode and how fast it can show it. It has no runtime npm dependencies and is licensed GPL-2.0-or-later.
 
-Version 0.1.0 is the groundwork: the receiver speaks the Satellite namespace and probes the device on request, and the standalone probe page measures a device without a registered Cast application. Streaming itself comes in later releases, built on what the probe finds.
+The 0.x groundwork speaks the Northern Light namespace and probes the device on request, and the standalone probe page measures a device without a registered Cast application. Streaming itself comes in later releases, built on what the probe finds.
 
 ## Hosted pages
 
-| Page                | URL                                                             |
-| ------------------- | --------------------------------------------------------------- |
-| Receiver            | `https://tinkernorth.github.io/satellite-chromecast/`           |
-| Capability probe    | `https://tinkernorth.github.io/satellite-chromecast/probe.html` |
-| Custom namespace    | `urn:x-cast:com.tinkernorth.satellite`                          |
-| Cast application ID | Not registered yet                                              |
+| Page                | URL                                                     |
+| ------------------- | ------------------------------------------------------- |
+| Receiver            | `https://northernlight-cast.tinkernorth.com/`           |
+| Capability probe    | `https://northernlight-cast.tinkernorth.com/probe.html` |
+| Custom namespace    | `urn:x-cast:com.tinkernorth.northernlight`              |
+| Cast application ID | `504F4E7F`                                              |
 
 Both pages are served over HTTPS by GitHub Pages. HTTPS matters on a Cast device: WebCodecs, the user-agent hints and other newer APIs exist only on secure pages, and a registered Cast receiver must be served over HTTPS.
 
@@ -26,38 +26,38 @@ Both pages are served over HTTPS by GitHub Pages. HTTPS matters on a Cast device
 
 The probe page runs eleven sections on the device, one after another, and shows each result on the screen:
 
-| Section        | What it measures                                                                          |
-| -------------- | ----------------------------------------------------------------------------------------- |
-| `identity`     | User agent, secure-context state, CPU count, memory and the user-agent hints              |
-| `screen`       | Screen and page size, pixel ratio and colour depth                                        |
-| `frameRate`    | Animation frames over three seconds: rate and the median, 95th percentile and largest gap |
-| `webCodecs`    | H.264, HEVC, VP8, VP9 and AV1 decoding, with and without hardware; AAC and Opus decoding  |
-| `mediaSource`  | Stream formats Media Source Extensions accept, Managed MSE and MSE in workers             |
-| `decodingInfo` | Whether 60 fps streams decode smoothly and power-efficiently, through MSE and WebRTC      |
-| `webRtc`       | WebRTC receive codecs, H.264 profiles and the receiver's playout-delay controls           |
-| `webGl`        | WebGL version, GPU names, texture size limit and compressed texture formats               |
-| `audio`        | Audio output latency, sample rate and channel count                                       |
-| `video`        | What a video element plays and whether it reports each frame                              |
-| `apis`         | WebTransport, WebGPU, VideoFrame, low-latency canvas and other building blocks            |
+| Section        | What it measures                                                                                                               |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `identity`     | User agent, secure-context state, CPU count, memory and the user-agent hints                                                   |
+| `screen`       | Screen and page size, pixel ratio, colour depth and HDR / wide colour gamut media queries                                      |
+| `frameRate`    | Animation frames over three seconds: rate and the median, 95th percentile and largest gap                                      |
+| `webCodecs`    | H.264, HEVC, VP8, VP9 and AV1 decoding (`no-preference` and `prefer-hardware`); AAC and Opus stereo/5.1 (with OpusHead header) |
+| `mediaSource`  | Stream formats Media Source Extensions accept, Managed MSE and MSE in workers                                                  |
+| `decodingInfo` | Whether 60 fps streams decode smoothly and power-efficiently, through MSE and WebRTC                                           |
+| `webRtc`       | WebRTC receive codecs, H.264 profiles, `setCodecPreferences` and the receiver's playout-delay controls                         |
+| `webGl`        | WebGL version, GPU names, texture size limit and `s3tc` and `astc` compressed texture formats                                  |
+| `audio`        | Audio output latency, sample rate and channel count                                                                            |
+| `video`        | What a video element plays, `requestVideoFrameCallback` and `getVideoPlaybackQuality`                                          |
+| `apis`         | WebTransport, WebGPU, VideoFrame, low-latency canvas and other building blocks                                                 |
 
 A section that fails or does not answer within ten seconds is recorded with its error, and the probe carries on.
 
 To collect the report on a PC, open the page on the Cast device with two parameters:
 
 ```text
-https://tinkernorth.github.io/satellite-chromecast/probe.html?device=office-tv&report=http://192.168.1.20:8765/result
+https://northernlight-cast.tinkernorth.com/probe.html?device=cast-device&report=http://192.168.1.20:8765/result
 ```
 
 - `device`: a label for the report, 1 to 32 letters, digits, `-` or `_`.
-- `report`: where the report goes. It must be plain `http://` to a private IPv4 address (`10/8`, `172.16/12`, `192.168/16` or loopback) with the path `/result`; anything else is refused and the results stay on screen.
+- `report`: where the report goes. It must be a canonical plain `http://` URL to a private or loopback IPv4 address (`10/8`, `127/8`, `172.16/12` or `192.168/16`), with an optional non-zero port (`1`–`65535`), exact path `/result`, and no credentials, query, fragment or non-canonical IP encoding; anything else is refused and the results stay on screen.
 
-When the probe finishes, the page navigates to the report address with three query parameters: `device`, `f` (`zlib` when the device could compress, else `json`) and `d` (the report as base64url, zlib-compressed when `f` is `zlib`). A page served over HTTPS may not fetch from a plain HTTP address, but it may navigate to one, which is why the report travels this way.
+When the probe finishes, the page navigates to the report address with three query parameters in order: `device`, `f` (`zlib` when the device could compress, else `json`) and `d` (the report as base64url, zlib-compressed when `f` is `zlib`). A page served over HTTPS may not fetch from a plain HTTP address, but it may navigate to one, which is why the report travels this way.
 
 The report is JSON with `schema: 1`, `receiverVersion`, `startedAt`, `finishedAt` and `sections`, where each section is `{ "ok": true, "value": ... }` or `{ "ok": false, "error": "..." }`.
 
 ## Custom Cast protocol
 
-Senders talk to the receiver on `urn:x-cast:com.tinkernorth.satellite`. Every message is a JSON object with a `type` and an optional `requestId` (1 to 64 letters, digits or `_.:-`), which the reply carries back.
+Senders talk to the receiver on `urn:x-cast:com.tinkernorth.northernlight`. Every message is a JSON object with a `type` and an optional `requestId` (1 to 64 letters, digits or `_.:-`, or `null` when absent), which the reply carries back.
 
 | Message | Reply                                                                  |
 | ------- | ---------------------------------------------------------------------- |
@@ -70,11 +70,11 @@ The receiver closes itself when its last sender disconnects on purpose, and 30 s
 
 ## Supported devices
 
-The pages are built for Chrome 90, the browser of the Chromecast Ultra and the Chromecast (3rd generation), so they also run on newer Cast devices such as the Chromecast with Google TV. The TypeScript library is held at ES2021 so that no newer runtime API slips in.
+The pages are built for Chrome 90 (both JavaScript and CSS targets), the browser of the Chromecast Ultra and the Chromecast (3rd generation), so they also run on newer Cast devices such as the Chromecast with Google TV. TypeScript's ES standard library is held at ES2021 and the split `tsconfig.app.json` keeps Node.js types out of browser code, while post-Chrome-90 DOM APIs are feature-detected through `ProbeScope` and guarded by ESLint.
 
 ## Development
 
-Requires **Node.js 24+** (see `.nvmrc`) and **Python 3.12+** for the repository's verification scripts.
+Requires **Node.js 24+** (see `.nvmrc`), **Python 3.12+**, and **PyYAML** (used by `scripts/security-allowlist.py`) for the repository's verification scripts.
 
 ```sh
 npm ci
@@ -98,7 +98,7 @@ npm start
 
 ## Releases
 
-Releases are cut from semantic version tags (`X.Y.Z`) that match an entry in [`CHANGELOG.md`](CHANGELOG.md). Pushing a tag runs [`.github/workflows/release.yml`](.github/workflows/release.yml), which runs the shared TinkerNorth security gates, checks the tag against the changelog, runs every check and the Playwright suite on the version-stamped build, packages `satellite-chromecast-<version>.zip` with a CycloneDX SBOM and `SHA256SUMS.txt`, deploys `dist/` to GitHub Pages and publishes the GitHub Release.
+Releases are cut from semantic version tags (`X.Y.Z`) that match an entry in [`CHANGELOG.md`](CHANGELOG.md). Pushing a tag runs [`.github/workflows/release.yml`](.github/workflows/release.yml), which runs the shared TinkerNorth security gates, resolves the tag to an immutable commit SHA, checks the tag against the changelog, runs every check on the version-stamped build, packages `northernlight-chromecast-<version>.zip` with a verified CycloneDX SBOM and `SHA256SUMS.txt`, runs isolated Playwright Chromium end-to-end verification against the built `dist/` bundle, deploys `dist/` to GitHub Pages and publishes the GitHub Release.
 
 ## Documentation
 

@@ -1,24 +1,8 @@
 {
+    "extends": "./tsconfig.base.json",
     "compilerOptions": {
-        "target": "ES2022",
-        "module": "ESNext",
-        "moduleResolution": "bundler",
         "lib": ["DOM", "DOM.Iterable", "ES2021"],
-        "skipLibCheck": true,
-        "resolveJsonModule": true,
-        "allowSyntheticDefaultImports": true,
-        "sourceMap": true,
-        "noEmit": true,
-        "strict": true,
-        "isolatedModules": true,
-        "verbatimModuleSyntax": true,
-        "noUncheckedIndexedAccess": true,
-        "noPropertyAccessFromIndexSignature": true,
-        "noUnusedLocals": true,
-        "noUnusedParameters": true,
-        "noImplicitReturns": true,
-        "noFallthroughCasesInSwitch": true,
-        "types": ["@types/chromecast-caf-receiver", "vite/client"]
+        "types": ["@types/chromecast-caf-receiver", "node", "vite/client"]
     },
     "include": [
         "src",

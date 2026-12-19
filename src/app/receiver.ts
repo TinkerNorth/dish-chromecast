@@ -1,33 +1,32 @@
 import type { CastCustomMessage, CastRuntimePort } from '../cast/types';
 import {
+    NORTHERN_LIGHT_NAMESPACE,
     parseCommand,
-    SATELLITE_NAMESPACE,
     type OutgoingMessage,
     type ReceiverPhase
 } from '../domain/protocol';
-import {
-    describeError,
-    type CapabilityReport,
-    type SectionName,
-    type SectionOutcome
-} from '../domain/report';
+import { describeError, type CapabilityReport } from '../domain/report';
 import {
     decideAtReady,
     decideWhenSenderLeaves,
     SENDER_GRACE_MS,
     type PresenceAction
 } from '../domain/senderPresence';
+import {
+    createProbeCancelController,
+    type ProbeRunner
+} from '../probe/runProbe';
 import { summarizeOutcome } from '../probe/summary';
 import type { ScreenRenderer } from '../ui/screen';
+
+export type { ProbeRunner };
+
+export const MAX_PROBE_WAITERS = 16;
 
 export interface TimerPort {
     readonly clear: (id: number) => void;
     readonly schedule: (callback: () => void, ms: number) => number;
 }
-
-export type ProbeRunner = (
-    onSection: (name: SectionName, outcome: SectionOutcome) => void
-) => Promise<CapabilityReport>;
 
 export interface ReceiverDependencies {
     readonly castRuntime: CastRuntimePort;
@@ -43,28 +42,39 @@ export interface Receiver {
 }
 
 /**
- * Create the Cast receiver: it answers the Satellite namespace, probes the
- * device on request and closes once its senders are gone.
+ * Create the Cast receiver: it answers the Northern Light namespace, shares one
+ * cancellable probe run across overlapping requests, bounds pending probe
+ * waiters and closes once its senders are gone.
  * @param deps - Cast runtime, screen, probe runner, timers and version.
  * @returns Frozen Receiver.
  */
 export function createReceiver(deps: ReceiverDependencies): Receiver {
     const cleanups: (() => void)[] = [];
-    let phase: ReceiverPhase = 'starting';
-    let probing: Promise<CapabilityReport> | null = null;
     let leaveTimer: number | null = null;
+    let phase: ReceiverPhase = 'starting';
+    let probeCancel: ReturnType<typeof createProbeCancelController> | null =
+        null;
+    let probeWaiters = 0;
+    let probing: Promise<CapabilityReport> | null = null;
+    let ready = false;
+    let started = false;
     let stopped = false;
 
+    const isStopped = (): boolean => stopped;
     const showPhase = (next: ReceiverPhase, statusText: string): void => {
         phase = next;
         deps.renderer.setStatus(statusText);
     };
     const reply = (senderId: string, message: OutgoingMessage): void => {
-        deps.castRuntime.sendCustomMessage(
-            SATELLITE_NAMESPACE,
-            senderId,
-            message
-        );
+        try {
+            deps.castRuntime.sendCustomMessage(
+                NORTHERN_LIGHT_NAMESPACE,
+                senderId,
+                Object.freeze(message)
+            );
+        } catch {
+            return;
+        }
     };
     const cancelLeave = (): void => {
         if (leaveTimer !== null) {
@@ -79,14 +89,25 @@ export function createReceiver(deps: ReceiverDependencies): Receiver {
 
         stopped = true;
         cancelLeave();
+        probeCancel?.cancel();
+        probeCancel = null;
+        probing = null;
 
-        for (const cleanup of cleanups.reverse()) {
-            cleanup();
+        const pending = cleanups.splice(0).reverse();
+
+        for (const cleanup of pending) {
+            try {
+                cleanup();
+            } catch {
+                continue;
+            }
         }
-
-        cleanups.length = 0;
     };
     const stopApplication = (): void => {
+        if (stopped) {
+            return;
+        }
+
         shutdown();
         deps.castRuntime.stopApplication();
     };
@@ -99,38 +120,88 @@ export function createReceiver(deps: ReceiverDependencies): Receiver {
             leaveTimer = deps.timers.schedule(stopApplication, SENDER_GRACE_MS);
         }
     };
-    const startProbe = async (): Promise<CapabilityReport> => {
-        showPhase('probing', 'Probing this device');
-        deps.renderer.clearRows();
+    const startProbe = (): Promise<CapabilityReport> => {
+        const controller = createProbeCancelController();
 
-        try {
-            return await deps.runProbe((name, outcome) => {
-                deps.renderer.addRow(name, summarizeOutcome(outcome));
-            });
-        } finally {
-            probing = null;
-            showPhase('ready', 'Ready');
-        }
+        probeCancel = controller;
+
+        return (async (): Promise<CapabilityReport> => {
+            await Promise.resolve();
+
+            if (isStopped()) {
+                throw new Error('receiver stopped');
+            }
+
+            try {
+                showPhase('probing', 'Probing this device');
+                deps.renderer.clearRows();
+
+                return await deps.runProbe((name, outcome) => {
+                    if (!isStopped()) {
+                        deps.renderer.addRow(name, summarizeOutcome(outcome));
+                    }
+                }, controller.signal);
+            } finally {
+                probing = null;
+                probeCancel = null;
+
+                if (!isStopped()) {
+                    if (ready) {
+                        showPhase('ready', 'Ready');
+                    } else {
+                        showPhase('starting', 'Starting');
+                    }
+                }
+            }
+        })();
     };
     const answerProbe = async (
         senderId: string,
         requestId: string | null
     ): Promise<void> => {
-        probing ??= startProbe();
-
-        try {
-            const report = await probing;
-
-            reply(senderId, { report, requestId, type: 'CAPABILITIES' });
-        } catch (error) {
+        if (probeWaiters >= MAX_PROBE_WAITERS) {
             reply(senderId, {
-                message: describeError(error),
+                message: 'too many pending probe requests',
                 requestId,
                 type: 'ERROR'
             });
+
+            return;
         }
+
+        probeWaiters += 1;
+
+        const run = probing ?? startProbe();
+
+        probing = run;
+
+        let message: OutgoingMessage;
+
+        try {
+            const report = await run;
+
+            message = { report, requestId, type: 'CAPABILITIES' };
+        } catch (error) {
+            message = {
+                message: describeError(error),
+                requestId,
+                type: 'ERROR'
+            };
+        } finally {
+            probeWaiters -= 1;
+        }
+
+        if (stopped) {
+            return;
+        }
+
+        reply(senderId, message);
     };
     const onMessage = (message: CastCustomMessage): void => {
+        if (stopped) {
+            return;
+        }
+
         const parsed = parseCommand(message.data);
 
         if (!parsed.ok) {
@@ -147,7 +218,7 @@ export function createReceiver(deps: ReceiverDependencies): Receiver {
 
         if (type === 'PING') {
             reply(message.senderId, {
-                phase,
+                phase: probing !== null ? 'probing' : phase,
                 requestId,
                 type: 'STATUS',
                 version: deps.version
@@ -162,31 +233,65 @@ export function createReceiver(deps: ReceiverDependencies): Receiver {
     return Object.freeze({
         shutdown,
         start: (): void => {
-            deps.renderer.setVersion(`Satellite Cast receiver ${deps.version}`);
-            showPhase('starting', 'Starting');
-            cleanups.push(
-                deps.castRuntime.subscribeSystemEvents({
-                    onReady: (senders: number): void => {
-                        showPhase('ready', 'Ready');
-                        applyPresence(decideAtReady(senders));
-                    },
-                    onSenderConnected: cancelLeave,
-                    onSenderDisconnected: (event): void => {
-                        applyPresence(
-                            decideWhenSenderLeaves(
-                                event.remainingSenders,
-                                event.reason
-                            )
-                        );
-                    },
-                    onShutdown: shutdown
-                }),
-                deps.castRuntime.addCustomMessageListener(
-                    SATELLITE_NAMESPACE,
-                    onMessage
-                )
+            if (started || stopped) {
+                return;
+            }
+
+            started = true;
+            deps.renderer.setVersion(
+                `Northern Light Cast receiver ${deps.version}`
             );
-            deps.castRuntime.start(SATELLITE_NAMESPACE);
+            showPhase('starting', 'Starting');
+
+            try {
+                cleanups.push(
+                    deps.castRuntime.subscribeSystemEvents({
+                        onReady: (senders: number): void => {
+                            if (stopped) {
+                                return;
+                            }
+
+                            ready = true;
+
+                            if (probing === null) {
+                                showPhase('ready', 'Ready');
+                            }
+
+                            applyPresence(decideAtReady(senders));
+                        },
+                        onSenderConnected: (): void => {
+                            if (stopped) {
+                                return;
+                            }
+
+                            cancelLeave();
+                        },
+                        onSenderDisconnected: (event): void => {
+                            if (stopped) {
+                                return;
+                            }
+
+                            applyPresence(
+                                decideWhenSenderLeaves(
+                                    event.remainingSenders,
+                                    event.reason
+                                )
+                            );
+                        },
+                        onShutdown: shutdown
+                    })
+                );
+                cleanups.push(
+                    deps.castRuntime.addCustomMessageListener(
+                        NORTHERN_LIGHT_NAMESPACE,
+                        onMessage
+                    )
+                );
+                deps.castRuntime.start(NORTHERN_LIGHT_NAMESPACE);
+            } catch (error) {
+                shutdown();
+                throw error;
+            }
         }
     });
 }

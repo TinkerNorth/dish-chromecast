@@ -1,4 +1,4 @@
-# gitleaks configuration for satellite-chromecast.
+# gitleaks configuration for northernlight-chromecast.
 #
 # Default rule set is inherited from gitleaks 8.x. The allowlist below
 # covers the license text and the npm lock file so any real finding
@@ -6,14 +6,14 @@
 #
 # Reference: https://github.com/gitleaks/gitleaks#configuration
 
-title = "satellite-chromecast gitleaks config"
+title = "northernlight-chromecast gitleaks config"
 
 [extend]
 useDefault = true
 
 [allowlist]
-description = "Allowlist for reviewed non-secret files in satellite-chromecast."
+description = "Allowlist for reviewed non-secret files in northernlight-chromecast."
 paths = [
-    '''LICENSE\.md''',
-    '''package-lock\.json''',
+    '''^LICENSE\.md$''',
+    '''^package-lock\.json$''',
 ]

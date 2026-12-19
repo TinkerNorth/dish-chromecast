@@ -1,4 +1,73 @@
 import type { OutgoingMessage } from '../domain/protocol';
+import type { DisconnectKind } from '../domain/senderPresence';
+
+export type CafEventType =
+    'ready' | 'senderconnected' | 'senderdisconnected' | 'shutdown';
+
+export interface CafMessageLike {
+    readonly data: unknown;
+    readonly senderId: unknown;
+}
+
+export interface CafReceiverOptionsLike {
+    customNamespaces?: Record<string, string> | undefined;
+    disableIdleTimeout?: boolean | undefined;
+    skipPlayersLoad?: boolean | undefined;
+}
+
+export interface CafSenderLike {
+    readonly id: string;
+}
+
+export interface CafContextLike {
+    readonly addCustomMessageListener: (
+        namespace: string,
+        listener: (event: CafMessageLike) => void
+    ) => void;
+    readonly addEventListener: (
+        type: CafEventType,
+        listener: (event: object) => void
+    ) => void;
+    readonly getSenders: () => readonly CafSenderLike[];
+    readonly removeCustomMessageListener: (
+        namespace: string,
+        listener: (event: CafMessageLike) => void
+    ) => void;
+    readonly removeEventListener: (
+        type: CafEventType,
+        listener: (event: object) => void
+    ) => void;
+    readonly sendCustomMessage: (
+        namespace: string,
+        senderId: string,
+        message: unknown
+    ) => void;
+    readonly start: (options?: CafReceiverOptionsLike) => unknown;
+    readonly stop: () => void;
+}
+
+export interface CafGlobal {
+    readonly framework: {
+        readonly CastReceiverContext: {
+            readonly getInstance: () => CafContextLike;
+        };
+        readonly CastReceiverOptions: new () => CafReceiverOptionsLike;
+        readonly system: {
+            readonly DisconnectReason: {
+                readonly REQUESTED_BY_SENDER: string;
+            };
+            readonly EventType: {
+                readonly READY: 'ready';
+                readonly SENDER_CONNECTED: 'senderconnected';
+                readonly SENDER_DISCONNECTED: 'senderdisconnected';
+                readonly SHUTDOWN: 'shutdown';
+            };
+            readonly MessageType: {
+                readonly JSON: string;
+            };
+        };
+    };
+}
 
 export interface CastCustomMessage {
     readonly data: unknown;
@@ -6,7 +75,7 @@ export interface CastCustomMessage {
 }
 
 export interface SenderLeft {
-    readonly reason: string;
+    readonly reason: DisconnectKind;
     readonly remainingSenders: number;
 }
 

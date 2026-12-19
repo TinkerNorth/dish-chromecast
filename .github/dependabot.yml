@@ -7,6 +7,8 @@ updates:
       day: 'monday'
       time: '06:00'
       timezone: 'UTC'
+    cooldown:
+      default-days: 7
     open-pull-requests-limit: 5
     labels:
       - 'dependencies'
@@ -21,6 +23,12 @@ updates:
       day: 'monday'
       time: '06:00'
       timezone: 'UTC'
+    cooldown:
+      default-days: 7
+    groups:
+      codeql-action:
+        patterns:
+          - 'github/codeql-action/*'
     open-pull-requests-limit: 5
     labels:
       - 'dependencies'
