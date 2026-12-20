@@ -1,4 +1,4 @@
-import { roundOrNull } from '../domain/dhwc';
+import { createFpsWindow } from '../domain/dhwc';
 import type { StreamIceOutgoing } from '../domain/protocol';
 import type {
     StreamIceInput,
@@ -141,45 +141,32 @@ export function createPeerIceControl(
 }
 
 /**
- * Create a requestAnimationFrame cadence tracker with clean cancellation.
+ * Create a requestAnimationFrame rolling-window cadence tracker with clean
+ * cancellation.
  * @param scope - Browser scope providing rAF and performance.now().
  * @returns Frozen RafTracker.
  */
 export function createRafTracker(scope: StreamScope): RafTracker {
+    const fpsWindow = createFpsWindow();
     let active = false;
-    let count = 0;
     let handle: number | null = null;
-    let startedAtMs = 0;
 
     return Object.freeze({
-        fps: (): number | null => {
-            if (count === 0) {
-                return null;
-            }
-
-            const spanSec = (scope.performance.now() - startedAtMs) / 1000;
-
-            if (spanSec <= 0) {
-                return null;
-            }
-
-            return roundOrNull(count / spanSec, 2);
-        },
+        fps: (): number | null => fpsWindow.fps(scope.performance.now()),
         start: (onFrame?: () => void): void => {
             if (active) {
                 return;
             }
 
             active = true;
-            count = 0;
-            startedAtMs = scope.performance.now();
+            fpsWindow.reset();
 
             const tick = (): void => {
                 if (!active) {
                     return;
                 }
 
-                count += 1;
+                fpsWindow.push(scope.performance.now());
                 onFrame?.();
                 handle = scope.requestAnimationFrame(tick);
             };

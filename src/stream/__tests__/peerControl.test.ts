@@ -161,12 +161,20 @@ describe('createRafTracker', () => {
         env.advanceTime(500);
         env.fireRaf();
         expect(callbacks).toBe(2);
-        expect(tracker.fps()).toBe(4);
+        expect(tracker.fps()).toBe(2);
+
+        // Steady 60 FPS for 1.5s scrolls the slow initial 500 ms interval out.
+        for (let idx = 0; idx < 90; idx += 1) {
+            env.advanceTime(1000 / 60);
+            env.fireRaf();
+        }
+
+        expect(tracker.fps()).toBe(60);
 
         tracker.stop();
         tracker.stop();
         env.fireRaf();
-        expect(callbacks).toBe(2);
+        expect(callbacks).toBe(92);
     });
 
     test('guards stale rAF callbacks invoked after stop', () => {

@@ -39,6 +39,8 @@ const BASE_WC_METRICS: WebCodecsDcMetrics = {
     render: 'webgl2',
     rttMs: 1.8,
     unorderedVideo: true,
+    videoPlaybackDropped: null,
+    videoPlaybackTotal: null,
     webgpuAdapter: null
 };
 

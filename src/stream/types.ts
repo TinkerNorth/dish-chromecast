@@ -249,6 +249,7 @@ export interface StreamWebGpuContextLike {
 
 export interface StreamMstgWriterLike {
     readonly close: () => Promise<void>;
+    readonly desiredSize?: number | null | undefined;
     readonly write: (frame: StreamVideoFrameLike) => Promise<void>;
 }
 
@@ -439,6 +440,7 @@ export type StreamEncodedAudioChunkCtor = new (init: {
 
 export interface StreamAudioMstgWriterLike {
     readonly close: () => Promise<void>;
+    readonly desiredSize?: number | null | undefined;
     readonly write: (data: StreamAudioDataLike) => Promise<void>;
 }
 
@@ -499,6 +501,8 @@ export interface StreamAudioSink {
 
 export interface StreamFrameRenderer {
     readonly destroy: () => void;
+    readonly droppedCount?: () => number;
+    readonly getPlaybackQuality?: () => VideoPlaybackQualityLike | null;
     readonly kind: WebCodecsRenderMode;
     readonly render: (frame: StreamVideoFrameLike) => void;
     readonly webgpuAdapter: WebGpuAdapterInfo | null;

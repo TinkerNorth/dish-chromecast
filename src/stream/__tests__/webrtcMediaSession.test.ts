@@ -203,6 +203,22 @@ describe('startWebRtcMediaSession', () => {
             rxInternalMs: 8
         });
 
+        // After a long pause and steady 60 FPS rVFC frames, rolling rvfcFps reports 60.0.
+        env.advanceTime(3000);
+
+        for (let idx = 0; idx < 65; idx += 1) {
+            const now = env.scope.performance.now();
+
+            stage.emitRvfc(now, { presentationTime: now });
+            env.advanceTime(1000 / 60);
+        }
+
+        const rolledSnapshot = await started.session.getMetrics();
+
+        expect(rolledSnapshot.metrics).toMatchObject({
+            rvfcFps: 60
+        });
+
         started.session.stop();
         started.session.stop();
         expect(trackStopped).toBe(2);

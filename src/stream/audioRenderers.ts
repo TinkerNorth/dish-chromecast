@@ -1,10 +1,12 @@
 import {
     buildAacLcAudioSpecificConfig,
+    createMonotonicTimestampAnchor,
     createSampleWindow,
     DHWA_CODEC_ID,
     DHWA_FLAG,
     isAdtsFrame,
     lookupDhwaCodec,
+    parseOpusTocFrameDurationUs,
     roundOrNull,
     type ClockSyncTracker,
     type DhwaPacket
@@ -37,9 +39,12 @@ export type { StreamAudioSink };
 
 const AAC_SAMPLES_PER_FRAME = 1024;
 const AUDIO_METRIC_WINDOW_SIZE = 256;
+const MAX_AUDIO_ARRIVAL_AGE_MS = 120;
 const MAX_IN_FLIGHT_AUDIO_DECODE = 120;
-const MAX_MSTG_IN_FLIGHT_WRITES = 8;
-const MAX_PENDING_AUDIO_DURING_CONFIG = 16;
+const MAX_MSTG_IN_FLIGHT_WRITES = 2;
+const MAX_PENDING_AUDIO_DURING_CONFIG = 2;
+const MSTG_MAX_LEAD_MS = 45;
+const MSTG_UNDERFLOW_RESET_MS = 40;
 const OPUS_DEFAULT_FRAME_STEP_US = 10_000;
 const WEBAUDIO_MAX_ACTIVE_SOURCES = 16;
 const WEBAUDIO_MAX_LEAD_SEC = 0.12;
@@ -113,13 +118,18 @@ async function closeAudioMstgWriter(
 }
 
 /**
- * Compute an initial frame duration estimate in microseconds for a codec and
- * sample rate before decoded AudioData.duration is observed.
+ * Compute an initial frame duration estimate in microseconds for a codec,
+ * sample rate and leading packet payload before AudioData.duration is observed.
  * @param codec - Wire DHWA codec id.
  * @param sampleRate - Audio sample rate in Hz.
+ * @param payload - Encoded audio frame bytes (used for Opus TOC duration).
  * @returns Estimated frame duration in microseconds.
  */
-function defaultFrameStepUs(codec: number, sampleRate: number): number {
+function defaultFrameStepUs(
+    codec: number,
+    sampleRate: number,
+    payload: Uint8Array
+): number {
     if (codec === DHWA_CODEC_ID.AAC) {
         return Math.max(
             1,
@@ -127,7 +137,7 @@ function defaultFrameStepUs(codec: number, sampleRate: number): number {
         );
     }
 
-    return OPUS_DEFAULT_FRAME_STEP_US;
+    return parseOpusTocFrameDurationUs(payload) ?? OPUS_DEFAULT_FRAME_STEP_US;
 }
 
 /**
@@ -159,6 +169,8 @@ export function createMstgAudioSink(
     let destroyed = false;
     let dropped = 0;
     let inFlightWrites = 0;
+    let playOriginMs: number | null = null;
+    let writtenDurationMs = 0;
 
     const writeAudioData = async (
         clone: StreamAudioDataLike
@@ -194,11 +206,48 @@ export function createMstgAudioSink(
                 return;
             }
 
-            if (inFlightWrites >= MAX_MSTG_IN_FLIGHT_WRITES) {
+            const desiredSize = writer.desiredSize;
+
+            if (
+                inFlightWrites >= MAX_MSTG_IN_FLIGHT_WRITES ||
+                (typeof desiredSize === 'number' &&
+                    Number.isFinite(desiredSize) &&
+                    desiredSize <= 0)
+            ) {
                 dropped += 1;
 
                 return;
             }
+
+            const rawDurationUs = audioData.duration;
+            const frameDurMs =
+                Number.isFinite(rawDurationUs) && rawDurationUs > 0
+                    ? rawDurationUs / 1000
+                    : audioData.sampleRate > 0 && audioData.numberOfFrames > 0
+                      ? (audioData.numberOfFrames / audioData.sampleRate) * 1000
+                      : 0;
+            const nowMs = scope.performance.now();
+
+            if (playOriginMs === null) {
+                playOriginMs = nowMs;
+                writtenDurationMs = 0;
+            } else {
+                const elapsedMs = Math.max(0, nowMs - playOriginMs);
+
+                if (writtenDurationMs < elapsedMs - MSTG_UNDERFLOW_RESET_MS) {
+                    playOriginMs = nowMs;
+                    writtenDurationMs = 0;
+                } else if (
+                    writtenDurationMs + frameDurMs >
+                    elapsedMs + MSTG_MAX_LEAD_MS
+                ) {
+                    dropped += 1;
+
+                    return;
+                }
+            }
+
+            writtenDurationMs += frameDurMs;
 
             const clone = audioData.clone();
 
@@ -440,6 +489,7 @@ export function createWebCodecsAudioPipeline(
     const decodeWindow = createSampleWindow(AUDIO_METRIC_WINDOW_SIZE);
     const inFlightDecode = new Map<number, InFlightAudioMeta>();
     const pendingDuringConfig: PendingAudioPacket[] = [];
+    const timestampAnchor = createMonotonicTimestampAnchor();
 
     let audioError: string | null = null;
     let configuredChannels: number | null = null;
@@ -457,7 +507,6 @@ export function createWebCodecsAudioPipeline(
     let framesDecoded = 0;
     let framesDropped = 0;
     let lastSubmittedFrameId = -1;
-    let lastTimestampUs = -1;
     let needsKeyFrame = true;
     let observedFrameStepUs = OPUS_DEFAULT_FRAME_STEP_US;
 
@@ -571,15 +620,26 @@ export function createWebCodecsAudioPipeline(
             return;
         }
 
+        const expectedClientCaptureMs = clockSync.hostToClientMs(
+            packet.hostCaptureMs
+        );
+
+        if (
+            expectedClientCaptureMs !== null &&
+            arrivalMs - expectedClientCaptureMs > MAX_AUDIO_ARRIVAL_AGE_MS
+        ) {
+            framesDropped += 1;
+
+            return;
+        }
+
         const stepUs = Math.max(1, Math.round(observedFrameStepUs));
-        const timestampUs =
-            lastTimestampUs < 0
-                ? 0
-                : lastTimestampUs +
-                  (packet.frameId - lastSubmittedFrameId) * stepUs;
+        const timestampUs = timestampAnchor.next(
+            packet.hostCaptureMs,
+            (packet.frameId - lastSubmittedFrameId) * stepUs
+        );
 
         lastSubmittedFrameId = packet.frameId;
-        lastTimestampUs = timestampUs;
 
         const decodeStartMs = scope.performance.now();
 
@@ -675,7 +735,8 @@ export function createWebCodecsAudioPipeline(
             needsKeyFrame = true;
             observedFrameStepUs = defaultFrameStepUs(
                 packet.codec,
-                packet.sampleRate
+                packet.sampleRate,
+                packet.payload
             );
             audioError = null;
 
@@ -776,12 +837,14 @@ export function createWebCodecsAudioPipeline(
                 }
 
                 if (
-                    pendingDuringConfig.length < MAX_PENDING_AUDIO_DURING_CONFIG
+                    pendingDuringConfig.length >=
+                    MAX_PENDING_AUDIO_DURING_CONFIG
                 ) {
-                    pendingDuringConfig.push({ arrivalMs, packet });
-                } else {
+                    pendingDuringConfig.shift();
                     framesDropped += 1;
                 }
+
+                pendingDuringConfig.push({ arrivalMs, packet });
 
                 return;
             }

@@ -1,8 +1,10 @@
 import {
     bytesEqual,
     createClockSync,
+    createFpsWindow,
     createFrameReassembler,
     createKeyframeRequestGate,
+    createMonotonicTimestampAnchor,
     createSampleWindow,
     decodeClockPacket,
     decodeDhwaPacket,
@@ -13,7 +15,6 @@ import {
     DHWC_FLAG,
     encodeClockPacket,
     lookupDhwcCodec,
-    roundOrNull,
     type DhwcFrame
 } from '../domain/dhwc';
 import {
@@ -55,10 +56,10 @@ const CLOCK_BURST_INTERVAL_MS = 25;
 const CLOCK_REFRESH_INTERVAL_MS = 1000;
 const FRAME_TIMESTAMP_STEP_US = 16_667;
 const KEYFRAME_MIN_INTERVAL_MS = 250;
-const MAX_DECODER_QUEUE_SIZE = 4;
+const MAX_DECODER_QUEUE_SIZE = 3;
 const MAX_DECODER_RECOVERIES = 5;
 const MAX_IN_FLIGHT_DECODE = 120;
-const MAX_PENDING_DURING_CONFIG = 16;
+const MAX_PENDING_DURING_CONFIG = 4;
 const METRIC_WINDOW_SIZE = 256;
 const REASSEMBLER_MAX_AGE_MS = 80;
 const REASSEMBLER_MAX_PENDING = 32;
@@ -133,6 +134,7 @@ export async function startWebCodecsDcSession(
     const arrivalE2eWindow = createSampleWindow(METRIC_WINDOW_SIZE);
     const channels = new Set<StreamDataChannelLike>();
     const clockSync = createClockSync(16);
+    const decodeFpsWindow = createFpsWindow();
     const decodeWindow = createSampleWindow(METRIC_WINDOW_SIZE);
     const drawWindow = createSampleWindow(METRIC_WINDOW_SIZE);
     const inFlightDecode = new Map<number, InFlightDecodeMeta>();
@@ -145,6 +147,7 @@ export async function startWebCodecsDcSession(
         REASSEMBLER_MAX_PENDING,
         REASSEMBLER_MAX_AGE_MS
     );
+    const videoTimestampAnchor = createMonotonicTimestampAnchor();
 
     let audioInitError: string | null = null;
     let audioPipeline: WebCodecsAudioPipeline | null = null;
@@ -168,12 +171,10 @@ export async function startWebCodecsDcSession(
     let decoderDescription: Uint8Array | null = null;
     let decoderFailed = false;
     let decoderRecoveries = 0;
-    let firstDecodeAtMs = 0;
     let frameHeight: number | null = null;
     let framesDecoded = 0;
     let framesDropped = 0;
     let frameWidth: number | null = null;
-    let lastDecodeAtMs = 0;
     let lastSubmittedFrameId = -1;
     let pendingRafEntry: PendingRafFrame | null = null;
     let pingSeq = 0;
@@ -293,11 +294,7 @@ export async function startWebCodecsDcSession(
                     frameHeight = frame.displayHeight;
                 }
 
-                if (firstDecodeAtMs === 0) {
-                    firstDecodeAtMs = decodeDoneMs;
-                }
-
-                lastDecodeAtMs = decodeDoneMs;
+                decodeFpsWindow.push(decodeDoneMs);
                 framesDecoded += 1;
                 notifyRendering();
 
@@ -336,6 +333,7 @@ export async function startWebCodecsDcSession(
         configuring = false;
         configGeneration += 1;
         decoderConfiguredCodec = 0;
+        videoTimestampAnchor.reset();
         waitingForKey = false;
 
         if (pendingRafEntry !== null) {
@@ -426,7 +424,10 @@ export async function startWebCodecsDcSession(
 
         lastSubmittedFrameId = frameId;
 
-        const timestampUs = frameId * FRAME_TIMESTAMP_STEP_US;
+        const timestampUs = videoTimestampAnchor.next(
+            hostDrawMs,
+            FRAME_TIMESTAMP_STEP_US
+        );
         const decodeStartMs = scope.performance.now();
 
         inFlightDecode.set(timestampUs, {
@@ -571,6 +572,7 @@ export async function startWebCodecsDcSession(
             configGeneration += 1;
             pendingDuringConfig.length = 0;
             inFlightDecode.clear();
+            videoTimestampAnchor.reset();
             waitingForKey = false;
 
             if (pendingRafEntry !== null) {
@@ -624,12 +626,26 @@ export async function startWebCodecsDcSession(
                 return;
             }
 
+            if (isKey) {
+                framesDropped += pendingDuringConfig.length;
+                pendingDuringConfig.length = 0;
+                pendingDuringConfig.push({
+                    arrivalMs,
+                    frameId: frame.frameId,
+                    hostDrawMs: frame.hostDrawMs,
+                    isKey: true,
+                    payload: frame.payload
+                });
+
+                return;
+            }
+
             if (pendingDuringConfig.length < MAX_PENDING_DURING_CONFIG) {
                 pendingDuringConfig.push({
                     arrivalMs,
                     frameId: frame.frameId,
                     hostDrawMs: frame.hostDrawMs,
-                    isKey,
+                    isKey: false,
                     payload: frame.payload
                 });
             } else {
@@ -822,8 +838,6 @@ export async function startWebCodecsDcSession(
     );
 
     rafTracker.start(() => {
-        sweepExpiredFrames();
-
         if (request.present === 'raf' && pendingRafEntry !== null) {
             const entry = pendingRafEntry;
 
@@ -867,11 +881,8 @@ export async function startWebCodecsDcSession(
                 );
             }
 
-            const decodeSpanSec = (lastDecodeAtMs - firstDecodeAtMs) / 1000;
-            const fps =
-                framesDecoded > 1 && decodeSpanSec > 0
-                    ? roundOrNull((framesDecoded - 1) / decodeSpanSec, 2)
-                    : null;
+            const fps = decodeFpsWindow.fps(scope.performance.now());
+            const playback = renderer.getPlaybackQuality?.() ?? null;
             const decodeStats = decodeWindow.percentiles();
             const drawStats = drawWindow.percentiles();
             const presentStats = presentE2eWindow.percentiles();
@@ -905,7 +916,10 @@ export async function startWebCodecsDcSession(
                 fps,
                 frameHeight,
                 framesDecoded,
-                framesDropped: framesDropped + reassembler.droppedIncomplete(),
+                framesDropped:
+                    framesDropped +
+                    reassembler.droppedIncomplete() +
+                    (renderer.droppedCount?.() ?? 0),
                 frameWidth,
                 keyframeRequests: keyframeGate.count(),
                 present: request.present,
@@ -916,6 +930,8 @@ export async function startWebCodecsDcSession(
                 render: renderer.kind,
                 rttMs: clockSync.summary().rttMinMs,
                 unorderedVideo: request.unorderedVideo,
+                videoPlaybackDropped: playback?.droppedVideoFrames ?? null,
+                videoPlaybackTotal: playback?.totalVideoFrames ?? null,
                 webgpuAdapter: renderer.webgpuAdapter
             };
 

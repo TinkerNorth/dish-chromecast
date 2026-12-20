@@ -78,6 +78,14 @@ const AAC_SAMPLE_RATE_INDEX: ReadonlyMap<number, number> = new Map<
     [7350, 12]
 ]);
 
+// RFC 6716 Section 3.1 Table 2: frame duration in microseconds indexed by TOC config (0..31).
+const OPUS_TOC_FRAME_DURATION_US: readonly number[] = Object.freeze([
+    10_000, 20_000, 40_000, 60_000, 10_000, 20_000, 40_000, 60_000, 10_000,
+    20_000, 40_000, 60_000, 10_000, 20_000, 10_000, 20_000, 2500, 5000, 10_000,
+    20_000, 2500, 5000, 10_000, 20_000, 2500, 5000, 10_000, 20_000, 2500, 5000,
+    10_000, 20_000
+]);
+
 export const DHPP_MAGIC_0 = 0x44;
 export const DHPP_MAGIC_1 = 0x48;
 export const DHPP_MAGIC_2 = 0x50;
@@ -283,6 +291,17 @@ export interface PercentileSummary {
 export interface SampleWindow {
     readonly percentiles: () => PercentileSummary;
     readonly push: (value: number) => void;
+    readonly reset: () => void;
+}
+
+export interface FpsWindow {
+    readonly fps: (nowMs?: number) => number | null;
+    readonly push: (timestampMs: number) => void;
+    readonly reset: () => void;
+}
+
+export interface MonotonicTimestampAnchor {
+    readonly next: (hostMs: number, fallbackStepUs: number) => number;
     readonly reset: () => void;
 }
 
@@ -684,6 +703,27 @@ export function buildAacLcAudioSpecificConfig(
     const byte1 = ((freqIdx & 1) << 7) | (channels << 3);
 
     return new Uint8Array([byte0, byte1]);
+}
+
+/**
+ * Parse the RFC 6716 frame duration in microseconds from an Opus packet's
+ * leading TOC byte (config = payload[0] >> 3).
+ * @param payload - Raw encoded Opus frame bytes.
+ * @returns Frame duration in microseconds (2500 to 60000), or null when empty.
+ */
+export function parseOpusTocFrameDurationUs(
+    payload: Uint8Array
+): number | null {
+    const toc = payload[0];
+
+    if (toc === undefined) {
+        return null;
+    }
+
+    return expectDefined(
+        OPUS_TOC_FRAME_DURATION_US[toc >> 3],
+        'opus toc duration'
+    );
 }
 
 /**
@@ -1253,6 +1293,119 @@ export function createClockSync(windowSize = 16): ClockSyncTracker {
                 rttP95Ms: rttStats.p95,
                 samples: samples.length
             });
+        }
+    });
+}
+
+/**
+ * Create a rolling frame-rate window recording frame timestamps over the most
+ * recent windowMs milliseconds (default 1000 ms) so startup ramps or pauses
+ * cannot permanently drag down reported FPS.
+ * @param windowMs - Sliding window duration in milliseconds (default 1000).
+ * @returns Frozen FpsWindow.
+ */
+export function createFpsWindow(windowMs = 1000): FpsWindow {
+    const limitMs = Math.max(1, windowMs);
+    const timestamps: number[] = [];
+    let head = 0;
+
+    const prune = (cutoffMs: number): void => {
+        while (head < timestamps.length) {
+            const oldest = expectDefined(
+                timestamps[head],
+                'oldest fps timestamp'
+            );
+
+            if (oldest >= cutoffMs) {
+                break;
+            }
+
+            head += 1;
+        }
+
+        if (head > 0 && head * 2 >= timestamps.length) {
+            timestamps.splice(0, head);
+            head = 0;
+        }
+    };
+
+    return Object.freeze({
+        fps: (nowMs?: number): number | null => {
+            if (nowMs !== undefined && Number.isFinite(nowMs)) {
+                prune(nowMs - limitMs);
+            }
+
+            const count = timestamps.length - head;
+
+            if (count < 2) {
+                return null;
+            }
+
+            const first = expectDefined(
+                timestamps[head],
+                'first fps timestamp'
+            );
+            const last = expectDefined(
+                timestamps[timestamps.length - 1],
+                'last fps timestamp'
+            );
+            const spanSec = (last - first) / 1000;
+
+            if (spanSec <= 0) {
+                return null;
+            }
+
+            return roundOrNull((count - 1) / spanSec, 2);
+        },
+        push: (timestampMs: number): void => {
+            if (!Number.isFinite(timestampMs)) {
+                return;
+            }
+
+            timestamps.push(timestampMs);
+            prune(timestampMs - limitMs);
+        },
+        reset: (): void => {
+            timestamps.length = 0;
+            head = 0;
+        }
+    });
+}
+
+/**
+ * Create a monotonic microsecond timestamp anchor derived from host monotonic
+ * millisecond timestamps, clamping strictly increasing and falling back to an
+ * explicit step duration when hostMs is non-finite or negative.
+ * @returns Frozen MonotonicTimestampAnchor.
+ */
+export function createMonotonicTimestampAnchor(): MonotonicTimestampAnchor {
+    let anchorHostMs: number | null = null;
+    let lastTimestampUs = -1;
+
+    return Object.freeze({
+        next: (hostMs: number, fallbackStepUs: number): number => {
+            let timestampUs: number;
+
+            if (Number.isFinite(hostMs) && hostMs >= 0) {
+                anchorHostMs ??= hostMs;
+
+                const derivedUs = Math.round((hostMs - anchorHostMs) * 1000);
+
+                timestampUs = Math.max(lastTimestampUs + 1, derivedUs);
+            } else {
+                const stepUs = Math.max(1, Math.round(fallbackStepUs));
+
+                timestampUs =
+                    lastTimestampUs < 0 ? 0 : lastTimestampUs + stepUs;
+            }
+
+            lastTimestampUs = timestampUs;
+
+            return timestampUs;
+        },
+        reset: (): void => {
+            anchorHostMs = null;
+            lastTimestampUs = -1;
         }
     });
 }

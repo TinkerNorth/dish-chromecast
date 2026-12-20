@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-20
+
+### Changed
+
+- **Cold-boot bundle reduction and hot-path allocation cleanup (`src/main.ts`, `src/domain/dhwc.ts`, `src/ui/overlay.ts`, `src/stream/audioRenderers.ts`, `src/stream/renderers.ts`, `e2e/bundle.spec.ts`)**: Cut receiver cold-boot gzipped assets via lazy-loaded probe and stream chunks, preconnect and deferred CAF loading, zero-copy numeric-key DHWC frame reassembly and `Float64Array` percentile sorting, O(1) cached minimum-RTT `ClockSync`, pooled in-place `#streamOverlay` DOM updates, cached canvas dimensions and Web Audio `copyTo` descriptors, and enforced gzip bundle budgets in Playwright E2E.
+
+### Fixed
+
+- **Low-latency WebCodecs audio startup and drift elimination (`src/stream/audioRenderers.ts`, `src/domain/dhwc.ts`)**: Capped audio packets buffered during async `AudioDecoder` configuration to the newest 2 packets (`MAX_PENDING_AUDIO_DURING_CONFIG = 2`) to eliminate startup bursts, lowered `createMstgAudioSink` in-flight writes from 8 to 2 with `writer.desiredSize <= 0` backpressure drops and wall-clock FIFO drift shedding (`MSTG_MAX_LEAD_MS = 45`, `MSTG_UNDERFLOW_RESET_MS = 40`), added a `120 ms` stale-arrival drop gate using DHPP clock sync, anchored monotonic `EncodedAudioChunk.timestamp` values to `hostCaptureMs`, and parsed RFC 6716 Opus TOC bytes (`parseOpusTocFrameDurationUs`) for exact initial frame steps.
+- **60 FPS video pacing, compositor telemetry and rolling 1-second FPS (`src/stream/renderers.ts`, `src/stream/webcodecsDcSession.ts`, `src/stream/peerControl.ts`, `src/stream/webrtcMediaSession.ts`, `src/domain/protocol.ts`)**: Bounded video MSTG writes (`MAX_VIDEO_MSTG_IN_FLIGHT_WRITES = 2` and `writer.desiredSize <= 0`), exposed `getPlaybackQuality()` and `droppedCount()` on `StreamFrameRenderer`, added `videoPlaybackDropped` and `videoPlaybackTotal` to `WebCodecsDcMetrics` while folding MSTG drops into `framesDropped`, anchored monotonic `VideoFrame.timestamp` to `hostDrawMs` with resets on `DESC` reconfig and decoder recovery, capped startup `pendingDuringConfig` to 4 frames with keyframe replacement, tightened `MAX_DECODER_QUEUE_SIZE` from 4 to 3, removed redundant `sweepExpiredFrames()` work from the 60 Hz `requestAnimationFrame` callback, and replaced session-lifetime FPS averages with a rolling 1-second `createFpsWindow()` across WebCodecs decode FPS, rAF FPS and WebRTC rVFC FPS.
+
 ## [0.7.0] - 2026-12-19
 
 ### Changed

@@ -153,6 +153,8 @@ export interface WebCodecsDcMetrics {
     readonly render: WebCodecsRenderMode;
     readonly rttMs: number | null;
     readonly unorderedVideo: boolean;
+    readonly videoPlaybackDropped: number | null;
+    readonly videoPlaybackTotal: number | null;
     readonly webgpuAdapter: WebGpuAdapterInfo | null;
 }
 

@@ -245,7 +245,7 @@ describe('createWebCodecsRenderer', () => {
         expect(gpuNoUnconfig.destroyedCount()).toBe(1);
     });
 
-    test('creates mstg renderer, closes clone on write failure and cleans up writer/generator', async () => {
+    test('creates mstg renderer, enforces bounded writes and desiredSize, reports playback quality and cleans up cleanly', async () => {
         const noMstg = createFakeStreamEnv({ noMstg: true });
         const noMediaStream = createFakeStreamEnv({ noMediaStream: true });
         const stage = createFakeStage();
@@ -262,25 +262,79 @@ describe('createWebCodecsRenderer', () => {
             )
         ).rejects.toThrow('MediaStreamTrackGenerator unavailable');
 
-        const env = createFakeStreamEnv();
+        const env = createFakeStreamEnv({ mstgDeferWrites: true });
         const renderer = await createWebCodecsRenderer(
             'mstg',
             env.scope,
             stage.port,
             null
         );
+        const gen = env.mstgGenerators[0];
 
         expect(renderer.kind).toBe('mstg');
+        expect(renderer.droppedCount?.()).toBe(0);
+        expect(renderer.getPlaybackQuality?.()).toBeNull();
 
-        const frame = createFakeVideoFrame(1);
+        stage.setPlaybackQuality({
+            droppedVideoFrames: 3,
+            totalVideoFrames: 120
+        });
+        expect(renderer.getPlaybackQuality?.()).toEqual({
+            droppedVideoFrames: 3,
+            totalVideoFrames: 120
+        });
 
-        renderer.render(frame);
-        await Promise.resolve();
-        expect(env.mstgGenerators[0]?.written).toHaveLength(1);
+        // In-flight write cap = 2: first two write, third drops cleanly without cloning.
+        const droppedInFlight = createFakeVideoFrame(3);
+
+        renderer.render(createFakeVideoFrame(1));
+        renderer.render(createFakeVideoFrame(2));
+        renderer.render(droppedInFlight);
+        expect(gen?.written).toHaveLength(2);
+        expect(droppedInFlight.clones).toHaveLength(0);
+        expect(renderer.droppedCount?.()).toBe(1);
+
+        gen?.resolveWrites();
+        await new Promise((resolve) => {
+            setTimeout(resolve, 0);
+        });
+
+        // desiredSize <= 0 drops without cloning or writing; null, NaN and > 0 allow writes.
+        const droppedDesiredZero = createFakeVideoFrame(4);
+
+        gen?.setDesiredSize(0);
+        renderer.render(droppedDesiredZero);
+        gen?.setDesiredSize(-1);
+        renderer.render(createFakeVideoFrame(5));
+        expect(gen?.written).toHaveLength(2);
+        expect(droppedDesiredZero.clones).toHaveLength(0);
+        expect(renderer.droppedCount?.()).toBe(3);
+
+        gen?.setDesiredSize(null);
+        renderer.render(createFakeVideoFrame(6));
+        gen?.setDesiredSize(Number.NaN);
+        renderer.render(createFakeVideoFrame(7));
+        expect(gen?.written).toHaveLength(4);
+
+        gen?.resolveWrites();
+        await new Promise((resolve) => {
+            setTimeout(resolve, 0);
+        });
+
+        gen?.setDesiredSize(2);
+        renderer.render(createFakeVideoFrame(8));
+        expect(gen?.written).toHaveLength(5);
 
         renderer.destroy();
-        expect(env.mstgGenerators[0]?.stopped()).toBe(true);
-        expect(env.mstgGenerators[0]?.writerClosed()).toBe(true);
+        renderer.destroy();
+
+        const afterDestroy = createFakeVideoFrame(9);
+
+        renderer.render(afterDestroy);
+        expect(afterDestroy.clones).toHaveLength(0);
+        expect(gen?.written).toHaveLength(5);
+        expect(gen?.stopped()).toBe(true);
+        expect(gen?.writerClosed()).toBe(true);
         expect(stage.pauseCalls()).toBe(1);
 
         const failEnv = createFakeStreamEnv({
@@ -301,50 +355,12 @@ describe('createWebCodecsRenderer', () => {
             setTimeout(resolve, 0);
         });
         expect(failFrame.clones[0]?.closedCount()).toBe(1);
+        expect(failRenderer.droppedCount?.()).toBe(1);
         failRenderer.destroy();
         await new Promise((resolve) => {
             setTimeout(resolve, 0);
         });
         expect(failStage.clearCalls()).toBe(1);
-
-        const capEnv = createFakeStreamEnv({ mstgDeferWrites: true });
-        const capStage = createFakeStage();
-        const capRenderer = await createWebCodecsRenderer(
-            'mstg',
-            capEnv.scope,
-            capStage.port,
-            null
-        );
-        const queuedFrames = Array.from({ length: 6 }, (_, index) =>
-            createFakeVideoFrame(index + 1)
-        );
-
-        for (const item of queuedFrames) {
-            capRenderer.render(item);
-        }
-
-        expect(capEnv.mstgGenerators[0]?.written).toHaveLength(4);
-        expect(queuedFrames[4]?.clones).toHaveLength(0);
-        expect(queuedFrames[5]?.clones).toHaveLength(0);
-
-        capEnv.mstgGenerators[0]?.resolveWrites();
-        await new Promise((resolve) => {
-            setTimeout(resolve, 0);
-        });
-
-        const afterDrain = createFakeVideoFrame(7);
-
-        capRenderer.render(afterDrain);
-        expect(capEnv.mstgGenerators[0]?.written).toHaveLength(5);
-
-        capRenderer.destroy();
-        capRenderer.destroy();
-
-        const afterDestroy = createFakeVideoFrame(8);
-
-        capRenderer.render(afterDestroy);
-        expect(afterDestroy.clones).toHaveLength(0);
-        expect(capEnv.mstgGenerators[0]?.written).toHaveLength(5);
     });
 
     test('resolves auto renderer in order mstg -> webgl2 -> 2d when earlier backends are unavailable or throw', async () => {
