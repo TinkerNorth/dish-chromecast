@@ -1,7 +1,7 @@
 import {
     createClockSync,
-    createSampleWindow,
-    roundOrNull
+    createFpsWindow,
+    createSampleWindow
 } from '../domain/dhwc';
 import type { WebRtcMediaMetrics } from '../domain/protocol';
 import {
@@ -72,14 +72,12 @@ export async function startWebRtcMediaSession(
     const pingIntervals: number[] = [];
     const pingTimeouts: number[] = [];
     const rafTracker = createRafTracker(scope);
+    const rvfcFpsWindow = createFpsWindow();
     const rxInternalWindow = createSampleWindow(METRIC_WINDOW_SIZE);
     let pingSeq = 0;
     let prevStats: WebRtcStatsCursor | null = null;
     let rendered = false;
-    let rvfcCount = 0;
-    let rvfcFirstMs = 0;
     let rvfcHandle: number | null = null;
-    let rvfcLastMs = 0;
     let stopped = false;
 
     const notifyRendering = (): void => {
@@ -260,12 +258,7 @@ export async function startWebRtcMediaSession(
 
             const presTime = metadata.presentationTime ?? now;
 
-            if (rvfcCount === 0) {
-                rvfcFirstMs = presTime;
-            }
-
-            rvfcLastMs = presTime;
-            rvfcCount += 1;
+            rvfcFpsWindow.push(presTime);
 
             const expDisp = metadata.expectedDisplayTime;
             const recvTime = metadata.receiveTime;
@@ -344,11 +337,7 @@ export async function startWebRtcMediaSession(
             prevStats = extracted.cursor;
 
             const playback = video.getPlaybackQuality();
-            const rvfcSpanSec = (rvfcLastMs - rvfcFirstMs) / 1000;
-            const rvfcFps =
-                rvfcCount > 1 && rvfcSpanSec > 0
-                    ? roundOrNull((rvfcCount - 1) / rvfcSpanSec, 2)
-                    : null;
+            const rvfcFps = rvfcFpsWindow.fps(scope.performance.now());
             const metrics: WebRtcMediaMetrics = {
                 audioJbDelayMs: extracted.audioJbDelayMs,
                 codec: extracted.codec,

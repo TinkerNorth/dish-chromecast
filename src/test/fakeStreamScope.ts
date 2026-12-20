@@ -819,9 +819,16 @@ export interface FakeAudioContextInstance {
 export interface FakeMstgRecord {
     readonly kind: 'audio' | 'video';
     readonly resolveWrites: () => void;
+    readonly setDesiredSize: (size: number | null | undefined) => void;
     readonly stopped: () => boolean;
     readonly writerClosed: () => boolean;
     readonly written: unknown[];
+}
+
+export interface FakeEncodedVideoChunkRecord {
+    readonly data: Uint8Array;
+    readonly timestamp: number;
+    readonly type: 'delta' | 'key';
 }
 
 export interface FakeDecoderInstance {
@@ -844,6 +851,7 @@ export interface FakeStreamEnv {
     readonly audioDecoders: FakeAudioDecoderInstance[];
     readonly decoders: FakeDecoderInstance[];
     readonly encodedAudioChunks: FakeEncodedAudioChunkRecord[];
+    readonly encodedVideoChunks: FakeEncodedVideoChunkRecord[];
     readonly fireIntervals: () => void;
     readonly fireRaf: () => void;
     readonly fireTimeouts: () => void;
@@ -878,6 +886,7 @@ export interface FakeStreamEnvOptions {
         | undefined;
     readonly mstgCloseThrows?: boolean | undefined;
     readonly mstgDeferWrites?: boolean | undefined;
+    readonly mstgDesiredSize?: number | null | undefined;
     readonly mstgWriteThrows?: boolean | undefined;
     readonly noAudioContext?: boolean | undefined;
     readonly noAudioDecoder?: boolean | undefined;
@@ -905,6 +914,7 @@ export function createFakeStreamEnv(
     const audioDecoders: FakeAudioDecoderInstance[] = [];
     const decoders: FakeDecoderInstance[] = [];
     const encodedAudioChunks: FakeEncodedAudioChunkRecord[] = [];
+    const encodedVideoChunks: FakeEncodedVideoChunkRecord[] = [];
     const intervals = new Map<number, () => void>();
     const mstgGenerators: FakeMstgRecord[] = [];
     const pcs: FakePeerConnection[] = [];
@@ -967,6 +977,11 @@ export function createFakeStreamEnv(
             this.data = init.data;
             this.timestamp = init.timestamp;
             this.type = init.type;
+            encodedVideoChunks.push({
+                data: init.data,
+                timestamp: init.timestamp,
+                type: init.type
+            });
         }
     }
 
@@ -1343,6 +1358,7 @@ export function createFakeStreamEnv(
      * In-memory MediaStreamTrackGenerator stand-in.
      */
     class FakeMstg implements StreamMstgLike {
+        private desiredSize: number | null | undefined;
         private isStopped = false;
         private isWriterClosed = false;
         private readonly pendingResolvers: (() => void)[] = [];
@@ -1362,7 +1378,12 @@ export function createFakeStreamEnv(
                 throw new Error('video mstg unsupported');
             }
 
+            this.desiredSize = options.mstgDesiredSize;
             this.kind = init.kind;
+
+            const readDesiredSize = (): number | null | undefined =>
+                this.desiredSize;
+
             this.writable = {
                 getWriter: (): StreamMstgWriterLike => ({
                     close: (): Promise<void> => {
@@ -1373,6 +1394,9 @@ export function createFakeStreamEnv(
                         }
 
                         return Promise.resolve();
+                    },
+                    get desiredSize(): number | null | undefined {
+                        return readDesiredSize();
                     },
                     write: (frame: StreamVideoFrameLike): Promise<void> => {
                         this.written.push(frame);
@@ -1397,6 +1421,9 @@ export function createFakeStreamEnv(
                     for (const resolve of this.pendingResolvers.splice(0)) {
                         resolve();
                     }
+                },
+                setDesiredSize: (size: number | null | undefined): void => {
+                    this.desiredSize = size;
                 },
                 stopped: (): boolean => this.isStopped,
                 writerClosed: (): boolean => this.isWriterClosed,
@@ -1482,6 +1509,7 @@ export function createFakeStreamEnv(
         audioDecoders,
         decoders,
         encodedAudioChunks,
+        encodedVideoChunks,
         fireIntervals: (): void => {
             for (const handler of [...intervals.values()]) {
                 handler();

@@ -19,8 +19,11 @@ import type {
     StreamScope,
     StreamStagePort,
     StreamVideoFrameLike,
-    StreamWebGl2ContextLike
+    StreamWebGl2ContextLike,
+    VideoPlaybackQualityLike
 } from './types';
+
+const MAX_VIDEO_MSTG_IN_FLIGHT_WRITES = 2;
 
 const WEBGL2_VERT = `#version 300 es
 out vec2 vUv;
@@ -69,7 +72,6 @@ fn fsMain(in: VsOut) -> @location(0) vec4<f32> {
 }
 `;
 
-const MAX_MSTG_VIDEO_IN_FLIGHT_WRITES = 4;
 const WEBGPU_CLEAR_COLOR = Object.freeze({ a: 1, b: 0, g: 0, r: 0 });
 
 /**
@@ -439,8 +441,9 @@ async function closeMstgWriter(writer: StreamMstgWriterLike): Promise<void> {
 
 /**
  * Create a MediaStreamTrackGenerator renderer feeding a fullscreen video
- * element with bounded in-flight write backpressure so slow video sinks never
- * exhaust hardware VideoFrame surface pools.
+ * element with bounded in-flight write backpressure, desiredSize gating and
+ * playback quality telemetry so slow video sinks never exhaust hardware
+ * VideoFrame surface pools.
  * @param scope - Injected browser scope.
  * @param stage - Stage container port.
  * @param webgpuAdapter - Probed WebGPU adapter metadata.
@@ -467,6 +470,7 @@ function createMstgRenderer(
     void video.play();
 
     let destroyed = false;
+    let dropped = 0;
     let inFlightWrites = 0;
 
     const writeMstgFrame = async (
@@ -476,6 +480,7 @@ function createMstgRenderer(
             await writer.write(clone);
         } catch {
             clone.close();
+            dropped += 1;
         } finally {
             inFlightWrites -= 1;
         }
@@ -494,12 +499,25 @@ function createMstgRenderer(
             video.setSrcObject(null);
             stage.clear();
         },
+        droppedCount: (): number => dropped,
+        getPlaybackQuality: (): VideoPlaybackQualityLike | null =>
+            video.getPlaybackQuality(),
         kind: 'mstg',
         render: (frame: StreamVideoFrameLike): void => {
+            if (destroyed) {
+                return;
+            }
+
+            const desiredSize = writer.desiredSize;
+
             if (
-                destroyed ||
-                inFlightWrites >= MAX_MSTG_VIDEO_IN_FLIGHT_WRITES
+                inFlightWrites >= MAX_VIDEO_MSTG_IN_FLIGHT_WRITES ||
+                (typeof desiredSize === 'number' &&
+                    Number.isFinite(desiredSize) &&
+                    desiredSize <= 0)
             ) {
+                dropped += 1;
+
                 return;
             }
 

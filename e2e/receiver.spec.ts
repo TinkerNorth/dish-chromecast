@@ -2059,6 +2059,14 @@ test('streams WebCodecs DC with render auto, unordered video-u, pinned HUD, STRE
                 );
                 const fw: unknown = Reflect.get(metrics, 'frameWidth');
                 const fh: unknown = Reflect.get(metrics, 'frameHeight');
+                const playbackDropped: unknown = Reflect.get(
+                    metrics,
+                    'videoPlaybackDropped'
+                );
+                const playbackTotal: unknown = Reflect.get(
+                    metrics,
+                    'videoPlaybackTotal'
+                );
 
                 if (typeof decoded === 'number') {
                     decodedBeforeSwitch = decoded;
@@ -2070,7 +2078,9 @@ test('streams WebCodecs DC with render auto, unordered video-u, pinned HUD, STRE
                     fw === 320 &&
                     fh === 180 &&
                     typeof decoded === 'number' &&
-                    decoded > 0
+                    decoded > 0 &&
+                    typeof playbackDropped === 'number' &&
+                    typeof playbackTotal === 'number'
                 );
             },
             { timeout: 15_000 }

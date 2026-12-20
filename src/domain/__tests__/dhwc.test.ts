@@ -5,8 +5,10 @@ import {
     chunkDhwcFrame,
     computePercentiles,
     createClockSync,
+    createFpsWindow,
     createFrameReassembler,
     createKeyframeRequestGate,
+    createMonotonicTimestampAnchor,
     createSampleWindow,
     decodeClockPacket,
     decodeDhwaPacket,
@@ -34,6 +36,7 @@ import {
     isAdtsFrame,
     lookupDhwaCodec,
     lookupDhwcCodec,
+    parseOpusTocFrameDurationUs,
     roundOrNull
 } from '../dhwc';
 
@@ -954,5 +957,92 @@ describe('DHWA audio framing, ADTS detection and AAC-LC AudioSpecificConfig', ()
             0x15, 0x90
         ]);
         expect(buildAacLcAudioSpecificConfig(25_000, 2)).toBeNull();
+    });
+
+    test('parses RFC 6716 Opus TOC frame durations across all 32 configs and handles empty payload', () => {
+        expect(parseOpusTocFrameDurationUs(new Uint8Array(0))).toBeNull();
+
+        const expectedByConfig: readonly number[] = [
+            10_000, 20_000, 40_000, 60_000, 10_000, 20_000, 40_000, 60_000,
+            10_000, 20_000, 40_000, 60_000, 10_000, 20_000, 10_000, 20_000,
+            2500, 5000, 10_000, 20_000, 2500, 5000, 10_000, 20_000, 2500, 5000,
+            10_000, 20_000, 2500, 5000, 10_000, 20_000
+        ];
+
+        for (let config = 0; config < 32; config += 1) {
+            expect(
+                parseOpusTocFrameDurationUs(new Uint8Array([(config << 3) | 4]))
+            ).toBe(expectedByConfig[config]);
+        }
+    });
+});
+
+describe('createFpsWindow and createMonotonicTimestampAnchor', () => {
+    test('tracks live rolling 1-second FPS across startup ramps, loading pauses and stalls', () => {
+        const win = createFpsWindow(1000);
+
+        expect(Object.isFrozen(win)).toBe(true);
+        expect(win.fps()).toBeNull();
+
+        win.push(Number.NaN);
+        win.push(1000);
+        expect(win.fps(1000)).toBeNull();
+
+        win.push(1000);
+        expect(win.fps(1000)).toBeNull();
+
+        win.reset();
+        expect(win.fps()).toBeNull();
+
+        // Slow startup ramp (10 FPS for 500 ms).
+        for (let idx = 0; idx <= 5; idx += 1) {
+            win.push(1000 + idx * 100);
+        }
+
+        expect(win.fps(1500)).toBe(10);
+
+        // Steady 60 FPS for 1.5 seconds scrolls the slow startup completely out.
+        for (let idx = 1; idx <= 90; idx += 1) {
+            win.push(1500 + (idx * 1000) / 60);
+        }
+
+        expect(win.fps(3000)).toBe(60);
+        expect(win.fps()).toBe(60);
+        expect(win.fps(Number.NaN)).toBe(60);
+
+        // After a 5-second loading pause, steady 60 FPS resumes immediately at 60.0.
+        for (let idx = 0; idx < 10; idx += 1) {
+            win.push(8000 + (idx * 1000) / 60);
+        }
+
+        expect(win.fps(8150)).toBe(60);
+
+        // Stalling beyond the window clears stale timestamps and returns null.
+        expect(win.fps(10_000)).toBeNull();
+    });
+
+    test('anchors monotonic microsecond timestamps to hostMs, clamps monotonicity, falls back cleanly and resets', () => {
+        const anchor = createMonotonicTimestampAnchor();
+
+        expect(Object.isFrozen(anchor)).toBe(true);
+
+        // Invalid hostMs before anchor starts at 0 and advances by fallback step.
+        expect(anchor.next(Number.NaN, 10_000)).toBe(0);
+        expect(anchor.next(-5, 10_000)).toBe(10_000);
+        expect(anchor.next(Number.POSITIVE_INFINITY, 0)).toBe(10_001);
+
+        anchor.reset();
+
+        // Real hostMs anchors first frame at 0 us and preserves exact intervals.
+        expect(anchor.next(5000, 16_667)).toBe(0);
+        expect(anchor.next(5016.667, 16_667)).toBe(16_667);
+        expect(anchor.next(5016.667, 16_667)).toBe(16_668);
+        expect(anchor.next(5010, 16_667)).toBe(16_669);
+        expect(anchor.next(5516.667, 16_667)).toBe(516_667);
+        expect(anchor.next(-1, 16_667)).toBe(533_334);
+
+        anchor.reset();
+        expect(anchor.next(9000, 16_667)).toBe(0);
+        expect(anchor.next(9020, 16_667)).toBe(20_000);
     });
 });
