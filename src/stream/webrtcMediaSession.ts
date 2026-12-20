@@ -1,9 +1,11 @@
 import {
     createClockSync,
     createFpsWindow,
-    createSampleWindow
+    createSampleWindow,
+    decodeDhwaPacket
 } from '../domain/dhwc';
 import type { WebRtcMediaMetrics } from '../domain/protocol';
+import { describeError } from '../domain/report';
 import {
     createMetaFrameTable,
     extractWebRtcStats,
@@ -11,10 +13,16 @@ import {
     type WebRtcStatsCursor
 } from '../domain/webrtcStats';
 import {
+    createWebCodecsAudioPipeline,
+    readWebCodecsAudioMetrics,
+    type WebCodecsAudioPipeline
+} from './audioRenderers';
+import {
     applyReceiverLatencyHint,
     isMediaStreamCtor,
     isPeerConnectionCtor,
-    mapPeerState
+    mapPeerState,
+    toBinaryBytes
 } from './guards';
 import { createPeerIceControl, createRafTracker } from './peerControl';
 import type {
@@ -61,13 +69,14 @@ export async function startWebRtcMediaSession(
 
     const pc = new scope.RTCPeerConnection({ iceServers: [] });
     const mediaStream = new scope.MediaStream();
-    const video = stage.mountVideo(!request.audio);
+    const useDcAudio = request.audio && request.dcAudio;
+    const video = stage.mountVideo(!request.audio || useDcAudio);
 
     video.setSrcObject(mediaStream);
 
+    const channels = new Set<StreamDataChannelLike>();
     const clockSync = createClockSync(24);
     const e2eWindow = createSampleWindow(METRIC_WINDOW_SIZE);
-    const metaChannels = new Set<StreamDataChannelLike>();
     const metaTable = createMetaFrameTable(METRIC_WINDOW_SIZE);
     const pingIntervals: number[] = [];
     const pingTimeouts: number[] = [];
@@ -75,11 +84,31 @@ export async function startWebRtcMediaSession(
     const rafTracker = createRafTracker(scope);
     const rvfcFpsWindow = createFpsWindow();
     const rxInternalWindow = createSampleWindow(METRIC_WINDOW_SIZE);
+    let audioInitError: string | null = null;
+    let audioPipeline: WebCodecsAudioPipeline | null = null;
+
+    if (useDcAudio) {
+        try {
+            audioPipeline = createWebCodecsAudioPipeline(
+                request.audioRender,
+                scope,
+                stage,
+                clockSync
+            );
+        } catch (error) {
+            audioInitError = describeError(error);
+        }
+    }
+
     let pingSeq = 0;
     let prevStats: WebRtcStatsCursor | null = null;
     let rendered = false;
     let rvfcHandle: number | null = null;
     let stopped = false;
+    let videoSyncDelayMs = request.videoSyncDelayMs;
+
+    const effectiveVideoHintMs = (): number | null =>
+        videoSyncDelayMs > 0 ? videoSyncDelayMs : request.hintMs;
 
     const notifyRendering = (): void => {
         if (stopped || rendered) {
@@ -110,7 +139,7 @@ export async function startWebRtcMediaSession(
             scope.clearInterval(id);
         }
 
-        for (const channel of metaChannels) {
+        for (const channel of channels) {
             channel.onopen = null;
             channel.onmessage = null;
 
@@ -121,7 +150,7 @@ export async function startWebRtcMediaSession(
             }
         }
 
-        metaChannels.clear();
+        channels.clear();
 
         for (const track of mediaStream.getTracks()) {
             track.stop?.();
@@ -135,6 +164,7 @@ export async function startWebRtcMediaSession(
         pc.onconnectionstatechange = null;
         pc.oniceconnectionstatechange = null;
         pc.close();
+        audioPipeline?.destroy();
         stage.clear();
     };
     const sendMetaPing = (channel: StreamDataChannelLike): void => {
@@ -157,7 +187,7 @@ export async function startWebRtcMediaSession(
         }
     };
     const attachMetaChannel = (channel: StreamDataChannelLike): void => {
-        metaChannels.add(channel);
+        channels.add(channel);
 
         const startPings = (): void => {
             if (stopped) {
@@ -204,19 +234,42 @@ export async function startWebRtcMediaSession(
             channel.onopen = startPings;
         }
     };
+    const attachAudioChannel = (channel: StreamDataChannelLike): void => {
+        channels.add(channel);
+        channel.binaryType = 'arraybuffer';
+        channel.onmessage = (event): void => {
+            if (stopped || audioPipeline === null) {
+                return;
+            }
+
+            const arrivalMs = scope.performance.now();
+            const bytes = toBinaryBytes(event.data);
+
+            if (bytes === null) {
+                return;
+            }
+
+            const packet = decodeDhwaPacket(bytes);
+
+            if (packet !== null) {
+                audioPipeline.pushPacket(packet, arrivalMs);
+            }
+        };
+    };
 
     const videoTransceiver = pc.addTransceiver('video', {
         direction: 'recvonly'
     });
 
-    applyReceiverLatencyHint(videoTransceiver.receiver, request.hintMs);
+    applyReceiverLatencyHint(videoTransceiver.receiver, effectiveVideoHintMs());
 
-    const audioTransceiver = request.audio
-        ? pc.addTransceiver('audio', { direction: 'recvonly' })
-        : null;
+    const audioTransceiver =
+        request.audio && !useDcAudio
+            ? pc.addTransceiver('audio', { direction: 'recvonly' })
+            : null;
 
     if (audioTransceiver !== null) {
-        applyReceiverLatencyHint(audioTransceiver.receiver, request.hintMs);
+        applyReceiverLatencyHint(audioTransceiver.receiver, 0);
     }
 
     const metaChannel = pc.createDataChannel('meta', {
@@ -226,9 +279,24 @@ export async function startWebRtcMediaSession(
 
     attachMetaChannel(metaChannel);
 
+    if (useDcAudio) {
+        attachAudioChannel(
+            pc.createDataChannel('audio', {
+                maxRetransmits: 0,
+                ordered: false
+            })
+        );
+    }
+
     pc.ondatachannel = (event): void => {
-        if (!stopped && event.channel.label === 'meta') {
+        if (stopped) {
+            return;
+        }
+
+        if (event.channel.label === 'meta') {
             attachMetaChannel(event.channel);
+        } else if (event.channel.label === 'audio' && useDcAudio) {
+            attachAudioChannel(event.channel);
         }
     };
 
@@ -239,18 +307,18 @@ export async function startWebRtcMediaSession(
 
         mediaStream.addTrack(event.track);
 
-        const receiver =
-            event.receiver ??
-            (event.track.kind === 'video'
-                ? videoTransceiver.receiver
-                : audioTransceiver?.receiver);
-
-        if (receiver !== undefined) {
-            applyReceiverLatencyHint(receiver, request.hintMs);
-        }
-
         if (event.track.kind === 'video') {
+            applyReceiverLatencyHint(
+                event.receiver ?? videoTransceiver.receiver,
+                effectiveVideoHintMs()
+            );
             notifyRendering();
+        } else {
+            const audioReceiver = event.receiver ?? audioTransceiver?.receiver;
+
+            if (audioReceiver !== undefined) {
+                applyReceiverLatencyHint(audioReceiver, 0);
+            }
         }
 
         void video.play();
@@ -327,13 +395,13 @@ export async function startWebRtcMediaSession(
         },
         applyAnswer: async (answerSdp: string): Promise<void> => {
             await peerControl.applyAnswer(answerSdp);
-            applyReceiverLatencyHint(videoTransceiver.receiver, request.hintMs);
+            applyReceiverLatencyHint(
+                videoTransceiver.receiver,
+                effectiveVideoHintMs()
+            );
 
             if (audioTransceiver !== null) {
-                applyReceiverLatencyHint(
-                    audioTransceiver.receiver,
-                    request.hintMs
-                );
+                applyReceiverLatencyHint(audioTransceiver.receiver, 0);
             }
         },
         getMetrics: async (): Promise<StreamMetricsSnapshot> => {
@@ -355,16 +423,29 @@ export async function startWebRtcMediaSession(
 
             prevStats = extracted.cursor;
 
+            const audioMetrics = readWebCodecsAudioMetrics(
+                audioPipeline,
+                audioInitError
+            );
             const e2eSummary = e2eWindow.percentiles();
             const playback = video.getPlaybackQuality();
             const rvfcFps = rvfcFpsWindow.fps(scope.performance.now());
             const metrics: WebRtcMediaMetrics = {
+                audioArrivalE2eP50Ms: audioMetrics.audioArrivalE2eP50Ms,
+                audioChannels: audioMetrics.audioChannels,
+                audioCodec: audioMetrics.audioCodec,
                 audioConcealedSamples: extracted.audioConcealedSamples,
+                audioDecodeP50Ms: audioMetrics.audioDecodeP50Ms,
+                audioError: audioMetrics.audioError,
+                audioFramesDecoded: audioMetrics.audioFramesDecoded,
+                audioFramesDropped: audioMetrics.audioFramesDropped,
                 audioJbDelayMs: extracted.audioJbDelayMs,
                 audioJbMinDelayMs: extracted.audioJbMinDelayMs,
+                audioOutputLatencyMs: audioMetrics.audioOutputLatencyMs,
                 audioPacketsLost: extracted.audioPacketsLost,
                 audioPacketsReceived: extracted.audioPacketsReceived,
                 audioPlayoutDelayMs: extracted.audioPlayoutDelayMs,
+                audioRender: audioMetrics.audioRender,
                 codec: extracted.codec,
                 decodeMs: extracted.decodeMs,
                 e2eMinMs: e2eSummary.min,
@@ -395,6 +476,17 @@ export async function startWebRtcMediaSession(
             });
         },
         sessionId: request.sessionId,
+        setSyncDelay: (nextDelayMs: number): void => {
+            if (stopped) {
+                return;
+            }
+
+            videoSyncDelayMs = nextDelayMs;
+            applyReceiverLatencyHint(
+                videoTransceiver.receiver,
+                effectiveVideoHintMs()
+            );
+        },
         stop
     });
 

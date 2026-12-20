@@ -23,6 +23,7 @@ export interface StreamIceInput {
 export interface StreamStartRequest {
     readonly audio: boolean;
     readonly audioRender: WebCodecsAudioRenderMode;
+    readonly dcAudio: boolean;
     readonly hintMs: number | null;
     readonly mode: StreamMode;
     readonly onIceCandidate: (candidate: StreamIceOutgoing) => void;
@@ -32,6 +33,7 @@ export interface StreamStartRequest {
     readonly render: StreamRenderMode;
     readonly sessionId: string;
     readonly unorderedVideo: boolean;
+    readonly videoSyncDelayMs: number;
 }
 
 export interface StreamOfferResult {
@@ -53,6 +55,7 @@ export interface StreamEnginePort {
     ) => Promise<void>;
     readonly applyAnswer: (sessionId: string, sdp: string) => Promise<void>;
     readonly getMetrics: () => Promise<StreamMetricsSnapshot>;
+    readonly setSyncDelay: (videoSyncDelayMs: number) => void;
     readonly start: (request: StreamStartRequest) => Promise<StreamOfferResult>;
     readonly stop: () => void;
 }
@@ -62,6 +65,7 @@ export interface ActiveStreamSession {
     readonly applyAnswer: (sdp: string) => Promise<void>;
     readonly getMetrics: () => Promise<StreamMetricsSnapshot>;
     readonly sessionId: string;
+    readonly setSyncDelay: (videoSyncDelayMs: number) => void;
     readonly stop: () => void;
 }
 

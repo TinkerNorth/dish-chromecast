@@ -45,12 +45,21 @@ const BASE_WC_METRICS: WebCodecsDcMetrics = {
 };
 
 const BASE_WEBRTC_METRICS: WebRtcMediaMetrics = {
+    audioArrivalE2eP50Ms: null,
+    audioChannels: null,
+    audioCodec: null,
     audioConcealedSamples: 0,
+    audioDecodeP50Ms: null,
+    audioError: null,
+    audioFramesDecoded: 0,
+    audioFramesDropped: 0,
     audioJbDelayMs: 18.5,
     audioJbMinDelayMs: 10.0,
+    audioOutputLatencyMs: null,
     audioPacketsLost: 0,
     audioPacketsReceived: 500,
     audioPlayoutDelayMs: 24.3,
+    audioRender: null,
     codec: 'video/H264',
     decodeMs: 3.1,
     e2eMinMs: 14.0,
@@ -374,6 +383,44 @@ describe('buildOverlayViewModel', () => {
         );
 
         expect(playoutOnly.lines[2]).toBe('AUD JB --  OUT 24.3ms');
+
+        const hybridDcAudio = buildOverlayViewModel(
+            'pinned',
+            {
+                metrics: {
+                    ...BASE_WEBRTC_METRICS,
+                    audioArrivalE2eP50Ms: 8.5,
+                    audioChannels: 6,
+                    audioCodec: 'opus',
+                    audioDecodeP50Ms: 0.8,
+                    audioFramesDecoded: 40,
+                    audioFramesDropped: 1,
+                    audioJbDelayMs: null,
+                    audioPlayoutDelayMs: null,
+                    audioRender: 'mstg'
+                },
+                mode: 'webrtc-media',
+                state: 'connected'
+            },
+            0
+        );
+
+        expect(hybridDcAudio).toEqual({
+            badges: [
+                'WEBRTC',
+                'VIDEO',
+                'H264',
+                '1440p',
+                'OPUS 5.1 \u00b7 MSTG'
+            ],
+            lines: [
+                'FPS 60.0  E2E 16.4ms  RTT 2.0ms',
+                'DEC 3.1ms  JB 6.2ms  DROP 2',
+                'AUD DEC 0.8ms  E2E 8.5ms  DROP 1'
+            ],
+            phase: 'visible',
+            title: 'Dish'
+        });
 
         const sparse = buildOverlayViewModel(
             'pinned',

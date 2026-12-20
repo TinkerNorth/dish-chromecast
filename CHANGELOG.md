@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-20
+
+### Fixed
+
+- **Zero-delta WebRTC `getStats()` stats freeze (`src/domain/webrtcStats.ts`)**: Stored the last computed video and audio delta rates (`lastJbDelayMs`, `lastDecodeMs`, `lastProcessingDelayMs`, `lastAudioJbDelayMs`, `lastAudioJbMinDelayMs`, `lastAudioPlayoutDelayMs`) on the frozen stats cursor and only advanced cumulative counters when their denominator increased, preventing cached `getStats()` polls from resetting live rates to `null` while still resetting cleanly on non-monotonic counter rollbacks.
+
+### Added
+
+- **Separate zero-floor audio hint, opt-in `videoSyncDelayMs` and live `STREAM_SYNC_DELAY` (`src/domain/protocol.ts`, `src/app/receiver.ts`, `src/stream/streamEngine.ts`, `src/stream/webrtcMediaSession.ts`, `src/stream/webcodecsDcSession.ts`)**: Always pinned WebRTC RTP audio receiver latency hints to `0 ms` independent of video sync delay, added opt-in `videoSyncDelayMs` (`0`..`500`, default `0`) on `STREAM_START` and live mid-stream `STREAM_SYNC_DELAY` updates adjusting WebRTC video receiver hints or a bounded 32-frame WebCodecs video delay queue (zero overhead when `0`).
+- **Hybrid WebRTC video + WebCodecs DataChannel audio (`dcAudio: true`) (`src/domain/protocol.ts`, `src/stream/webrtcMediaSession.ts`, `src/domain/overlay.ts`)**: Added `dcAudio` (default `false`) to `STREAM_START` so `webrtc-media` can pair hardware WebRTC video with an unordered `'audio'` DataChannel carrying 24-byte `DHWA` frames through `createWebCodecsAudioPipeline` (enabling 5.1 surround Opus over MSTG alongside 60 fps HEVC video), exposed the 9 DataChannel audio metrics on `WebRtcMediaMetrics` and rendered DataChannel audio badges and telemetry in the WebRTC HUD overlay.
+
 ## [0.9.0] - 2026-12-20
 
 ### Fixed

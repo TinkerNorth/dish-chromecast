@@ -12,7 +12,8 @@ import {
     type StreamAnswerCommand,
     type StreamIceCommand,
     type StreamOverlayMode,
-    type StreamStartCommand
+    type StreamStartCommand,
+    type StreamSyncDelayCommand
 } from '../domain/protocol';
 import {
     deepFreeze,
@@ -364,6 +365,7 @@ export function createReceiver(deps: ReceiverDependencies): Receiver {
             const offer = await deps.streamEngine.start({
                 audio: command.audio,
                 audioRender: command.audioRender,
+                dcAudio: command.dcAudio,
                 hintMs: command.hintMs,
                 mode: command.mode,
                 onIceCandidate: (ice): void => {
@@ -399,7 +401,8 @@ export function createReceiver(deps: ReceiverDependencies): Receiver {
                 present: command.present,
                 render: command.render,
                 sessionId,
-                unorderedVideo: command.unorderedVideo
+                unorderedVideo: command.unorderedVideo,
+                videoSyncDelayMs: command.videoSyncDelayMs
             });
 
             if (stopped || streamGeneration !== myGeneration) {
@@ -552,6 +555,39 @@ export function createReceiver(deps: ReceiverDependencies): Receiver {
             });
         }
     };
+    const handleStreamSyncDelay = (
+        senderId: string,
+        command: StreamSyncDelayCommand
+    ): void => {
+        if (refuseNonOwner(senderId, command.requestId)) {
+            return;
+        }
+
+        if (activeSessionId === null) {
+            reply(senderId, {
+                message: 'unknown or inactive stream session',
+                requestId: command.requestId,
+                type: 'ERROR'
+            });
+
+            return;
+        }
+
+        try {
+            deps.streamEngine.setSyncDelay(command.videoSyncDelayMs);
+            reply(senderId, {
+                requestId: command.requestId,
+                sessionId: activeSessionId,
+                type: 'STREAM_ACK'
+            });
+        } catch (error) {
+            reply(senderId, {
+                message: describeError(error),
+                requestId: command.requestId,
+                type: 'ERROR'
+            });
+        }
+    };
     const handleStreamStop = (
         senderId: string,
         requestId: string | null
@@ -621,6 +657,9 @@ export function createReceiver(deps: ReceiverDependencies): Receiver {
                 break;
             case 'STREAM_STOP':
                 handleStreamStop(message.senderId, command.requestId);
+                break;
+            case 'STREAM_SYNC_DELAY':
+                handleStreamSyncDelay(message.senderId, command);
                 break;
         }
     };

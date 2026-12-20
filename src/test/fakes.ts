@@ -70,6 +70,7 @@ export interface FakeStreamEngineOptions {
     readonly onApplyAnswer?:
         ((sessionId: string, sdp: string) => Promise<void>) | undefined;
     readonly onGetMetrics?: (() => Promise<StreamMetricsSnapshot>) | undefined;
+    readonly onSetSyncDelay?: ((videoSyncDelayMs: number) => void) | undefined;
     readonly onStart?:
         | ((request: StreamStartRequest) => Promise<StreamOfferResult>)
         | undefined;
@@ -85,6 +86,7 @@ export interface FakeStreamEngine {
     readonly port: StreamEnginePort;
     readonly starts: StreamStartRequest[];
     readonly stopCalls: () => number;
+    readonly syncDelays: number[];
 }
 
 export interface FakeTimers {
@@ -304,6 +306,7 @@ export function createFakeStreamEngine(
         readonly sessionId: string;
     }[] = [];
     const starts: StreamStartRequest[] = [];
+    const syncDelays: number[] = [];
     let stops = 0;
 
     return {
@@ -336,6 +339,10 @@ export function createFakeStreamEngine(
                     state: 'idle'
                 });
             },
+            setSyncDelay: (videoSyncDelayMs): void => {
+                syncDelays.push(videoSyncDelayMs);
+                options.onSetSyncDelay?.(videoSyncDelayMs);
+            },
             start: async (request): Promise<StreamOfferResult> => {
                 starts.push(request);
 
@@ -354,7 +361,8 @@ export function createFakeStreamEngine(
             }
         },
         starts,
-        stopCalls: (): number => stops
+        stopCalls: (): number => stops,
+        syncDelays
     };
 }
 

@@ -1,10 +1,22 @@
 import { describe, expect, test } from 'vitest';
+import { DHWA_CODEC_ID, DHWA_FLAG, encodeDhwaPacket } from '../../domain/dhwc';
 import {
+    createFakeAudioData,
     createFakeDataChannel,
     createFakeStage,
     createFakeStreamEnv
 } from '../../test/fakeStreamScope';
 import { startWebRtcMediaSession } from '../webrtcMediaSession';
+
+/**
+ * Flush queued microtasks and one macrotask tick.
+ * @returns Promise resolving on next tick.
+ */
+async function flush(): Promise<void> {
+    await new Promise((resolve) => {
+        setTimeout(resolve, 0);
+    });
+}
 
 describe('startWebRtcMediaSession', () => {
     test('rejects when RTCPeerConnection or MediaStream is unavailable', async () => {
@@ -15,6 +27,7 @@ describe('startWebRtcMediaSession', () => {
             startWebRtcMediaSession(noPc.scope, stage.port, {
                 audio: false,
                 audioRender: 'auto',
+                dcAudio: false,
                 hintMs: null,
                 mode: 'webrtc-media',
                 onIceCandidate: () => undefined,
@@ -23,7 +36,8 @@ describe('startWebRtcMediaSession', () => {
                 present: 'immediate',
                 render: 'video',
                 sessionId: 's-1',
-                unorderedVideo: false
+                unorderedVideo: false,
+                videoSyncDelayMs: 0
             })
         ).rejects.toThrow('WebRTC is not supported on this device');
 
@@ -33,6 +47,7 @@ describe('startWebRtcMediaSession', () => {
             startWebRtcMediaSession(noMs.scope, stage.port, {
                 audio: false,
                 audioRender: 'auto',
+                dcAudio: false,
                 hintMs: null,
                 mode: 'webrtc-media',
                 onIceCandidate: () => undefined,
@@ -41,7 +56,8 @@ describe('startWebRtcMediaSession', () => {
                 present: 'immediate',
                 render: 'video',
                 sessionId: 's-2',
-                unorderedVideo: false
+                unorderedVideo: false,
+                videoSyncDelayMs: 0
             })
         ).rejects.toThrow('WebRTC is not supported on this device');
     });
@@ -53,6 +69,7 @@ describe('startWebRtcMediaSession', () => {
         const started = await startWebRtcMediaSession(env.scope, stage.port, {
             audio: true,
             audioRender: 'auto',
+            dcAudio: false,
             hintMs: 10,
             mode: 'webrtc-media',
             onIceCandidate: () => undefined,
@@ -63,7 +80,8 @@ describe('startWebRtcMediaSession', () => {
             present: 'immediate',
             render: 'video',
             sessionId: 's-1',
-            unorderedVideo: false
+            unorderedVideo: false,
+            videoSyncDelayMs: 0
         });
         const pc = env.pcs[0];
 
@@ -78,8 +96,9 @@ describe('startWebRtcMediaSession', () => {
         ]);
         expect(pc?.transceivers[0]?.receiver.playoutDelayHint).toBe(0.01);
         expect(pc?.transceivers[0]?.receiver.jitterBufferTarget).toBe(10);
-        expect(pc?.transceivers[1]?.receiver.playoutDelayHint).toBe(0.01);
-        expect(pc?.transceivers[1]?.receiver.jitterBufferTarget).toBe(10);
+        // Audio receiver is always pinned to 0 ms floor regardless of video hintMs.
+        expect(pc?.transceivers[1]?.receiver.playoutDelayHint).toBe(0);
+        expect(pc?.transceivers[1]?.receiver.jitterBufferTarget).toBe(0);
 
         const metaChannel = pc?.channels[0];
 
@@ -133,18 +152,18 @@ describe('startWebRtcMediaSession', () => {
             },
             explicitAudioReceiver
         );
-        expect(explicitAudioReceiver.playoutDelayHint).toBe(0.01);
-        expect(explicitAudioReceiver.jitterBufferTarget).toBe(10);
+        expect(explicitAudioReceiver.playoutDelayHint).toBe(0);
+        expect(explicitAudioReceiver.jitterBufferTarget).toBe(0);
 
-        // Audio track without explicit event.receiver falls back to audioTransceiver.receiver.
+        // Audio track without explicit event.receiver falls back to audioTransceiver.receiver with 0 ms floor.
         if (pc?.transceivers[1] !== undefined) {
             pc.transceivers[1].receiver.playoutDelayHint = null;
             pc.transceivers[1].receiver.jitterBufferTarget = null;
         }
 
         pc?.emitTrack({ kind: 'audio' });
-        expect(pc?.transceivers[1]?.receiver.playoutDelayHint).toBe(0.01);
-        expect(pc?.transceivers[1]?.receiver.jitterBufferTarget).toBe(10);
+        expect(pc?.transceivers[1]?.receiver.playoutDelayHint).toBe(0);
+        expect(pc?.transceivers[1]?.receiver.jitterBufferTarget).toBe(0);
 
         pc?.emitTrack(
             { kind: 'video' },
@@ -230,8 +249,19 @@ describe('startWebRtcMediaSession', () => {
         await started.session.applyAnswer('v=0\r\n;answer');
         expect(pc?.transceivers[0]?.receiver.playoutDelayHint).toBe(0.01);
         expect(pc?.transceivers[0]?.receiver.jitterBufferTarget).toBe(10);
-        expect(pc?.transceivers[1]?.receiver.playoutDelayHint).toBe(0.01);
-        expect(pc?.transceivers[1]?.receiver.jitterBufferTarget).toBe(10);
+        expect(pc?.transceivers[1]?.receiver.playoutDelayHint).toBe(0);
+        expect(pc?.transceivers[1]?.receiver.jitterBufferTarget).toBe(0);
+
+        // Live setSyncDelay adjusts video receiver only while keeping audio at 0 ms floor.
+        started.session.setSyncDelay(75);
+        expect(pc?.transceivers[0]?.receiver.playoutDelayHint).toBe(0.075);
+        expect(pc?.transceivers[0]?.receiver.jitterBufferTarget).toBe(75);
+        expect(pc?.transceivers[1]?.receiver.playoutDelayHint).toBe(0);
+        expect(pc?.transceivers[1]?.receiver.jitterBufferTarget).toBe(0);
+
+        started.session.setSyncDelay(0);
+        expect(pc?.transceivers[0]?.receiver.playoutDelayHint).toBe(0.01);
+        expect(pc?.transceivers[0]?.receiver.jitterBufferTarget).toBe(10);
 
         await started.session.addIceCandidate({
             candidate: 'candidate:1 1 UDP 1 192.0.2.1 5000 typ host',
@@ -337,6 +367,7 @@ describe('startWebRtcMediaSession', () => {
 
         started.session.stop();
         started.session.stop();
+        started.session.setSyncDelay(50);
         expect(trackStopped).toBe(2);
         expect(pc?.closed()).toBe(true);
         expect(stage.clearCalls()).toBe(1);
@@ -361,6 +392,7 @@ describe('startWebRtcMediaSession', () => {
             startWebRtcMediaSession(failEnv.scope, failStage.port, {
                 audio: false,
                 audioRender: 'auto',
+                dcAudio: false,
                 hintMs: null,
                 mode: 'webrtc-media',
                 onIceCandidate: () => undefined,
@@ -369,7 +401,8 @@ describe('startWebRtcMediaSession', () => {
                 present: 'immediate',
                 render: 'video',
                 sessionId: 's-fail',
-                unorderedVideo: false
+                unorderedVideo: false,
+                videoSyncDelayMs: 0
             })
         ).rejects.toThrow('offer failed');
         expect(failStage.clearCalls()).toBe(1);
@@ -379,6 +412,7 @@ describe('startWebRtcMediaSession', () => {
         const started = await startWebRtcMediaSession(env.scope, stage.port, {
             audio: false,
             audioRender: 'auto',
+            dcAudio: false,
             hintMs: null,
             mode: 'webrtc-media',
             onIceCandidate: () => undefined,
@@ -387,7 +421,8 @@ describe('startWebRtcMediaSession', () => {
             present: 'immediate',
             render: 'video',
             sessionId: 's-stop-guard',
-            unorderedVideo: false
+            unorderedVideo: false,
+            videoSyncDelayMs: 0
         });
         const pc = env.pcs[0];
         const metaChannel = pc?.channels[0];
@@ -453,6 +488,7 @@ describe('startWebRtcMediaSession', () => {
             {
                 audio: false,
                 audioRender: 'auto',
+                dcAudio: false,
                 hintMs: null,
                 mode: 'webrtc-media',
                 onIceCandidate: () => undefined,
@@ -461,7 +497,8 @@ describe('startWebRtcMediaSession', () => {
                 present: 'immediate',
                 render: 'video',
                 sessionId: 's-rvfc-guard',
-                unorderedVideo: false
+                unorderedVideo: false,
+                videoSyncDelayMs: 0
             }
         );
         const leakyPc = env.pcs[1];
@@ -479,5 +516,151 @@ describe('startWebRtcMediaSession', () => {
         savedOnMessage?.({ data: '{}' });
         savedOnTrack?.({ track: { kind: 'video' } });
         savedOnDc?.({ channel: createFakeDataChannel('meta') });
+    });
+
+    test('supports hybrid dcAudio mode with unordered DHWA audio DataChannel, muted video and AudioDecoder fallback', async () => {
+        const env = createFakeStreamEnv();
+        const stage = createFakeStage();
+        let mountVideoMuted: boolean | null = null;
+        const wrappedStage = {
+            ...stage.port,
+            mountVideo: (
+                muted: boolean
+            ): ReturnType<typeof stage.port.mountVideo> => {
+                mountVideoMuted = muted;
+
+                return stage.port.mountVideo(muted);
+            }
+        };
+        const started = await startWebRtcMediaSession(env.scope, wrappedStage, {
+            audio: true,
+            audioRender: 'auto',
+            dcAudio: true,
+            hintMs: 0,
+            mode: 'webrtc-media',
+            onIceCandidate: () => undefined,
+            onKeyframeRequest: () => undefined,
+            onRendering: () => undefined,
+            present: 'immediate',
+            render: 'video',
+            sessionId: 's-hybrid',
+            unorderedVideo: false,
+            videoSyncDelayMs: 60
+        });
+        const pc = env.pcs[0];
+        const audioDc = pc?.channels.find((ch) => ch.label === 'audio');
+        const audioDecoder = env.audioDecoders[0];
+
+        expect(mountVideoMuted).toBe(true);
+        expect(pc?.transceivers.map((tr) => tr.kind)).toEqual(['video']);
+        expect(pc?.transceivers[0]?.receiver.jitterBufferTarget).toBe(60);
+        expect(audioDc?.binaryType).toBe('arraybuffer');
+        expect(audioDc?.init).toEqual({ maxRetransmits: 0, ordered: false });
+
+        audioDc?.emitMessage('ignored-text');
+        audioDc?.emitMessage(new Uint8Array([1, 2, 3]));
+        audioDc?.emitMessage(
+            encodeDhwaPacket(
+                {
+                    channels: 6,
+                    codec: DHWA_CODEC_ID.OPUS,
+                    flags: DHWA_FLAG.KEY,
+                    frameId: 1,
+                    hostCaptureMs: 5000,
+                    sampleRate: 48_000
+                },
+                new Uint8Array([0xfc, 0x01])
+            )
+        );
+        await flush();
+
+        const remoteAudioDc = createFakeDataChannel('audio', 'open');
+
+        pc?.emitDataChannel(remoteAudioDc);
+        remoteAudioDc.emitMessage(
+            encodeDhwaPacket(
+                {
+                    channels: 6,
+                    codec: DHWA_CODEC_ID.OPUS,
+                    flags: DHWA_FLAG.KEY,
+                    frameId: 2,
+                    hostCaptureMs: 5020,
+                    sampleRate: 48_000
+                },
+                new Uint8Array([0xfc, 0x02])
+            )
+        );
+        await flush();
+
+        const audioFrame = createFakeAudioData(0, { numberOfChannels: 6 });
+
+        audioDecoder?.emitOutput(audioFrame);
+        expect(audioFrame.closedCount()).toBe(1);
+
+        const metrics = await started.session.getMetrics();
+
+        expect(metrics.metrics).toMatchObject({
+            audioChannels: 6,
+            audioCodec: 'opus',
+            audioError: null,
+            audioFramesDecoded: 1,
+            audioFramesDropped: 0,
+            audioRender: 'mstg'
+        });
+
+        const savedAudioOnMsg = audioDc?.onmessage;
+
+        started.session.stop();
+        expect(audioDecoder?.closedCount()).toBe(1);
+        expect(stage.audioHandles[0]?.unmounted()).toBe(true);
+        savedAudioOnMsg?.({ data: new Uint8Array(0) });
+
+        // Degraded mode when AudioDecoder is unavailable preserves video session and reports audioError.
+        const noAudioDecEnv = createFakeStreamEnv({ noAudioDecoder: true });
+        const degradedStage = createFakeStage();
+        const degraded = await startWebRtcMediaSession(
+            noAudioDecEnv.scope,
+            degradedStage.port,
+            {
+                audio: true,
+                audioRender: 'auto',
+                dcAudio: true,
+                hintMs: 0,
+                mode: 'webrtc-media',
+                onIceCandidate: () => undefined,
+                onKeyframeRequest: () => undefined,
+                onRendering: () => undefined,
+                present: 'immediate',
+                render: 'video',
+                sessionId: 's-hybrid-degraded',
+                unorderedVideo: false,
+                videoSyncDelayMs: 0
+            }
+        );
+
+        noAudioDecEnv.pcs[0]?.channels
+            .find((ch) => ch.label === 'audio')
+            ?.emitMessage(
+                encodeDhwaPacket(
+                    {
+                        channels: 2,
+                        codec: DHWA_CODEC_ID.OPUS,
+                        flags: DHWA_FLAG.KEY,
+                        frameId: 1,
+                        hostCaptureMs: 5000,
+                        sampleRate: 48_000
+                    },
+                    new Uint8Array([0xfc, 0x01])
+                )
+            );
+
+        const degradedMetrics = await degraded.session.getMetrics();
+
+        expect(degradedMetrics.metrics).toMatchObject({
+            audioError: 'AudioDecoder is not supported on this device',
+            audioFramesDecoded: 0,
+            audioRender: null
+        });
+        degraded.session.stop();
     });
 });
