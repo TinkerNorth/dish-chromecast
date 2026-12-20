@@ -71,6 +71,7 @@ export async function startWebRtcMediaSession(
     const metaTable = createMetaFrameTable(METRIC_WINDOW_SIZE);
     const pingIntervals: number[] = [];
     const pingTimeouts: number[] = [];
+    const presE2eWindow = createSampleWindow(METRIC_WINDOW_SIZE);
     const rafTracker = createRafTracker(scope);
     const rvfcFpsWindow = createFpsWindow();
     const rxInternalWindow = createSampleWindow(METRIC_WINDOW_SIZE);
@@ -210,8 +211,12 @@ export async function startWebRtcMediaSession(
 
     applyReceiverLatencyHint(videoTransceiver.receiver, request.hintMs);
 
-    if (request.audio) {
-        pc.addTransceiver('audio', { direction: 'recvonly' });
+    const audioTransceiver = request.audio
+        ? pc.addTransceiver('audio', { direction: 'recvonly' })
+        : null;
+
+    if (audioTransceiver !== null) {
+        applyReceiverLatencyHint(audioTransceiver.receiver, request.hintMs);
     }
 
     const metaChannel = pc.createDataChannel('meta', {
@@ -234,11 +239,17 @@ export async function startWebRtcMediaSession(
 
         mediaStream.addTrack(event.track);
 
+        const receiver =
+            event.receiver ??
+            (event.track.kind === 'video'
+                ? videoTransceiver.receiver
+                : audioTransceiver?.receiver);
+
+        if (receiver !== undefined) {
+            applyReceiverLatencyHint(receiver, request.hintMs);
+        }
+
         if (event.track.kind === 'video') {
-            applyReceiverLatencyHint(
-                event.receiver ?? videoTransceiver.receiver,
-                request.hintMs
-            );
             notifyRendering();
         }
 
@@ -282,6 +293,7 @@ export async function startWebRtcMediaSession(
                     const displayMs = expDisp ?? presTime;
 
                     e2eWindow.push(displayMs - clientDrawMs);
+                    presE2eWindow.push(presTime - clientDrawMs);
                 }
             }
 
@@ -316,6 +328,13 @@ export async function startWebRtcMediaSession(
         applyAnswer: async (answerSdp: string): Promise<void> => {
             await peerControl.applyAnswer(answerSdp);
             applyReceiverLatencyHint(videoTransceiver.receiver, request.hintMs);
+
+            if (audioTransceiver !== null) {
+                applyReceiverLatencyHint(
+                    audioTransceiver.receiver,
+                    request.hintMs
+                );
+            }
         },
         getMetrics: async (): Promise<StreamMetricsSnapshot> => {
             if (stopped) {
@@ -336,13 +355,21 @@ export async function startWebRtcMediaSession(
 
             prevStats = extracted.cursor;
 
+            const e2eSummary = e2eWindow.percentiles();
             const playback = video.getPlaybackQuality();
             const rvfcFps = rvfcFpsWindow.fps(scope.performance.now());
             const metrics: WebRtcMediaMetrics = {
+                audioConcealedSamples: extracted.audioConcealedSamples,
                 audioJbDelayMs: extracted.audioJbDelayMs,
+                audioJbMinDelayMs: extracted.audioJbMinDelayMs,
+                audioPacketsLost: extracted.audioPacketsLost,
+                audioPacketsReceived: extracted.audioPacketsReceived,
+                audioPlayoutDelayMs: extracted.audioPlayoutDelayMs,
                 codec: extracted.codec,
                 decodeMs: extracted.decodeMs,
-                e2eP50Ms: e2eWindow.percentiles().p50,
+                e2eMinMs: e2eSummary.min,
+                e2eP50Ms: e2eSummary.p50,
+                e2eP95Ms: e2eSummary.p95,
                 fps: extracted.fps,
                 frameHeight: extracted.frameHeight,
                 framesDecoded: extracted.framesDecoded,
@@ -352,6 +379,7 @@ export async function startWebRtcMediaSession(
                 jbDelayMs: extracted.jbDelayMs,
                 playbackDropped: playback?.droppedVideoFrames ?? null,
                 playbackTotal: playback?.totalVideoFrames ?? null,
+                presE2eP50Ms: presE2eWindow.percentiles().p50,
                 processingDelayMs: extracted.processingDelayMs,
                 rafFps: rafTracker.fps(),
                 rttMs: clockSync.summary().rttMinMs ?? extracted.rttMs,

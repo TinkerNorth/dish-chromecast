@@ -999,10 +999,17 @@ describe('createReceiver', () => {
                     Promise.resolve(
                         Object.freeze({
                             metrics: {
+                                audioConcealedSamples: null,
                                 audioJbDelayMs: null,
+                                audioJbMinDelayMs: null,
+                                audioPacketsLost: null,
+                                audioPacketsReceived: null,
+                                audioPlayoutDelayMs: null,
                                 codec: 'video/H264',
                                 decodeMs: 1.5,
+                                e2eMinMs: 10.1,
                                 e2eP50Ms: 12.3,
+                                e2eP95Ms: 15.2,
                                 fps: 60,
                                 frameHeight: 1080,
                                 framesDecoded: 120,
@@ -1012,6 +1019,7 @@ describe('createReceiver', () => {
                                 jbDelayMs: 4.2,
                                 playbackDropped: 0,
                                 playbackTotal: 120,
+                                presE2eP50Ms: 8.4,
                                 processingDelayMs: 2.1,
                                 rafFps: 60,
                                 rttMs: 0.8,

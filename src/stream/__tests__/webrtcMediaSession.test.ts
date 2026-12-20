@@ -78,6 +78,8 @@ describe('startWebRtcMediaSession', () => {
         ]);
         expect(pc?.transceivers[0]?.receiver.playoutDelayHint).toBe(0.01);
         expect(pc?.transceivers[0]?.receiver.jitterBufferTarget).toBe(10);
+        expect(pc?.transceivers[1]?.receiver.playoutDelayHint).toBe(0.01);
+        expect(pc?.transceivers[1]?.receiver.jitterBufferTarget).toBe(10);
 
         const metaChannel = pc?.channels[0];
 
@@ -111,6 +113,10 @@ describe('startWebRtcMediaSession', () => {
         incomingMeta.setCloseThrows(true);
 
         let trackStopped = 0;
+        const explicitAudioReceiver: {
+            jitterBufferTarget: number | null;
+            playoutDelayHint: number | null;
+        } = { jitterBufferTarget: null, playoutDelayHint: null };
 
         pc?.emitTrack({
             kind: 'video',
@@ -125,15 +131,28 @@ describe('startWebRtcMediaSession', () => {
                     trackStopped += 1;
                 }
             },
-            { playoutDelayHint: null }
+            explicitAudioReceiver
         );
+        expect(explicitAudioReceiver.playoutDelayHint).toBe(0.01);
+        expect(explicitAudioReceiver.jitterBufferTarget).toBe(10);
+
+        // Audio track without explicit event.receiver falls back to audioTransceiver.receiver.
+        if (pc?.transceivers[1] !== undefined) {
+            pc.transceivers[1].receiver.playoutDelayHint = null;
+            pc.transceivers[1].receiver.jitterBufferTarget = null;
+        }
+
+        pc?.emitTrack({ kind: 'audio' });
+        expect(pc?.transceivers[1]?.receiver.playoutDelayHint).toBe(0.01);
+        expect(pc?.transceivers[1]?.receiver.jitterBufferTarget).toBe(10);
+
         pc?.emitTrack(
             { kind: 'video' },
             { jitterBufferTarget: null, playoutDelayHint: null }
         );
 
         expect(renderingCalls).toBe(1);
-        expect(stage.playCalls()).toBe(3);
+        expect(stage.playCalls()).toBe(4);
 
         stage.emitRvfc(1020, {
             expectedDisplayTime: 1026,
@@ -171,11 +190,49 @@ describe('startWebRtcMediaSession', () => {
                         timestamp: 1500,
                         type: 'inbound-rtp'
                     }
+                ],
+                [
+                    'a1',
+                    {
+                        concealedSamples: 10,
+                        jitterBufferDelay: 0.1,
+                        jitterBufferEmittedCount: 50,
+                        jitterBufferMinimumDelay: 0.05,
+                        kind: 'audio',
+                        packetsLost: 0,
+                        packetsReceived: 100,
+                        type: 'inbound-rtp'
+                    }
+                ],
+                [
+                    'p1',
+                    {
+                        kind: 'audio',
+                        totalPlayoutDelay: 480,
+                        totalSamplesCount: 24_000,
+                        type: 'media-playout'
+                    }
                 ]
             ])
         );
 
+        // Verify applyAnswer re-applies latency hints to both video and audio receivers.
+        if (pc?.transceivers[0] !== undefined) {
+            pc.transceivers[0].receiver.playoutDelayHint = null;
+            pc.transceivers[0].receiver.jitterBufferTarget = null;
+        }
+
+        if (pc?.transceivers[1] !== undefined) {
+            pc.transceivers[1].receiver.playoutDelayHint = null;
+            pc.transceivers[1].receiver.jitterBufferTarget = null;
+        }
+
         await started.session.applyAnswer('v=0\r\n;answer');
+        expect(pc?.transceivers[0]?.receiver.playoutDelayHint).toBe(0.01);
+        expect(pc?.transceivers[0]?.receiver.jitterBufferTarget).toBe(10);
+        expect(pc?.transceivers[1]?.receiver.playoutDelayHint).toBe(0.01);
+        expect(pc?.transceivers[1]?.receiver.jitterBufferTarget).toBe(10);
+
         await started.session.addIceCandidate({
             candidate: 'candidate:1 1 UDP 1 192.0.2.1 5000 typ host',
             sdpMid: '0',
@@ -188,8 +245,16 @@ describe('startWebRtcMediaSession', () => {
         expect(snapshot.mode).toBe('webrtc-media');
         expect(snapshot.state).toBe('connected');
         expect(snapshot.metrics).toMatchObject({
+            audioConcealedSamples: 10,
+            audioJbDelayMs: null,
+            audioJbMinDelayMs: null,
+            audioPacketsLost: 0,
+            audioPacketsReceived: 100,
+            audioPlayoutDelayMs: null,
             codec: 'video/H264',
+            e2eMinMs: 17,
             e2eP50Ms: 17,
+            e2eP95Ms: 17,
             fps: 60,
             frameHeight: 1080,
             framesDecoded: 60,
@@ -198,10 +263,55 @@ describe('startWebRtcMediaSession', () => {
             frameWidth: 1920,
             playbackDropped: 1,
             playbackTotal: 60,
+            presE2eP50Ms: 11,
             rttMs: 2,
             rvfcFps: 62.5,
             rxInternalMs: 8
         });
+
+        // Second stats poll computes audio JB, min JB and playout delay deltas.
+        pc?.setStats(
+            new Map<string, unknown>([
+                ['c1', { mimeType: 'video/H264', type: 'codec' }],
+                [
+                    'v1',
+                    {
+                        codecId: 'c1',
+                        frameHeight: 1080,
+                        framesDecoded: 120,
+                        framesDropped: 1,
+                        framesPerSecond: 60,
+                        framesReceived: 121,
+                        frameWidth: 1920,
+                        kind: 'video',
+                        timestamp: 2500,
+                        type: 'inbound-rtp'
+                    }
+                ],
+                [
+                    'a1',
+                    {
+                        concealedSamples: 12,
+                        jitterBufferDelay: 0.35,
+                        jitterBufferEmittedCount: 100,
+                        jitterBufferMinimumDelay: 0.2,
+                        kind: 'audio',
+                        packetsLost: 1,
+                        packetsReceived: 200,
+                        type: 'inbound-rtp'
+                    }
+                ],
+                [
+                    'p1',
+                    {
+                        kind: 'audio',
+                        totalPlayoutDelay: 1200,
+                        totalSamplesCount: 48_000,
+                        type: 'media-playout'
+                    }
+                ]
+            ])
+        );
 
         // After a long pause and steady 60 FPS rVFC frames, rolling rvfcFps reports 60.0.
         env.advanceTime(3000);
@@ -216,6 +326,12 @@ describe('startWebRtcMediaSession', () => {
         const rolledSnapshot = await started.session.getMetrics();
 
         expect(rolledSnapshot.metrics).toMatchObject({
+            audioConcealedSamples: 12,
+            audioJbDelayMs: 5,
+            audioJbMinDelayMs: 3,
+            audioPacketsLost: 1,
+            audioPacketsReceived: 200,
+            audioPlayoutDelayMs: 30,
             rvfcFps: 60
         });
 
@@ -285,12 +401,24 @@ describe('startWebRtcMediaSession', () => {
             rtpTimestamp: 123
         });
 
+        // Audio-disabled session safely handles unexpected audio track without receiver and applyAnswer().
+        pc?.emitTrack({ kind: 'audio' });
+        await started.session.applyAnswer('v=0\r\n;no-audio-answer');
+
         const preSyncMetrics = await started.session.getMetrics();
 
         expect(preSyncMetrics.metrics).toMatchObject({
+            audioConcealedSamples: null,
+            audioJbMinDelayMs: null,
+            audioPacketsLost: null,
+            audioPacketsReceived: null,
+            audioPlayoutDelayMs: null,
+            e2eMinMs: null,
             e2eP50Ms: null,
+            e2eP95Ms: null,
             playbackDropped: null,
             playbackTotal: null,
+            presE2eP50Ms: null,
             rvfcFps: null
         });
 

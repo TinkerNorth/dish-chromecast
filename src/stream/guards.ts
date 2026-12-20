@@ -335,8 +335,8 @@ export async function probeWebGpuAdapter(
 
 /**
  * Apply optional playoutDelayHint (seconds) and jitterBufferTarget (ms) to an
- * RTCRtpReceiver when those properties exist on the runtime.
- * @param receiver - Video RTCRtpReceiver.
+ * audio or video RTCRtpReceiver when those properties exist on the runtime.
+ * @param receiver - Audio or video RTCRtpReceiver.
  * @param hintMs - Target buffer hint in milliseconds, or null to leave default.
  */
 export function applyReceiverLatencyHint(

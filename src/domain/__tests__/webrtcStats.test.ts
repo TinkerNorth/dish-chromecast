@@ -46,10 +46,23 @@ describe('extractWebRtcStats', () => {
             [
                 'a-in',
                 {
+                    concealedSamples: 120,
                     jitterBufferDelay: 0.2,
                     jitterBufferEmittedCount: 50,
+                    jitterBufferMinimumDelay: 0.1,
                     mediaType: 'audio',
+                    packetsLost: 1,
+                    packetsReceived: 200,
                     type: 'inbound-rtp'
+                }
+            ],
+            [
+                'playout-1',
+                {
+                    kind: 'audio',
+                    totalPlayoutDelay: 960,
+                    totalSamplesCount: 48_000,
+                    type: 'media-playout'
                 }
             ],
             [
@@ -92,6 +105,12 @@ describe('extractWebRtcStats', () => {
         expect(first.decodeMs).toBeNull();
         expect(first.processingDelayMs).toBeNull();
         expect(first.audioJbDelayMs).toBeNull();
+        expect(first.audioJbMinDelayMs).toBeNull();
+        expect(first.audioPlayoutDelayMs).toBeNull();
+        expect(first.audioPacketsReceived).toBe(200);
+        expect(first.audioPacketsLost).toBe(1);
+        expect(first.audioConcealedSamples).toBe(120);
+        expect(Object.isFrozen(first.cursor.audio)).toBe(true);
         expect(first.rttMs).toBe(2.2);
 
         const secondMap = new Map<string, unknown>([
@@ -118,10 +137,23 @@ describe('extractWebRtcStats', () => {
             [
                 'a-in',
                 {
+                    concealedSamples: 144,
                     jitterBufferDelay: 0.5,
                     jitterBufferEmittedCount: 100,
+                    jitterBufferMinimumDelay: 0.25,
                     kind: 'audio',
+                    packetsLost: 2,
+                    packetsReceived: 400,
                     type: 'inbound-rtp'
+                }
+            ],
+            [
+                'playout-1',
+                {
+                    kind: 'audio',
+                    totalPlayoutDelay: 2160,
+                    totalSamplesCount: 96_000,
+                    type: 'media-playout'
                 }
             ],
             [
@@ -140,7 +172,75 @@ describe('extractWebRtcStats', () => {
         expect(second.decodeMs).toBe(3);
         expect(second.processingDelayMs).toBe(7);
         expect(second.audioJbDelayMs).toBe(6);
+        expect(second.audioJbMinDelayMs).toBe(3);
+        expect(second.audioPlayoutDelayMs).toBe(25);
+        expect(second.audioPacketsReceived).toBe(400);
+        expect(second.audioPacketsLost).toBe(2);
+        expect(second.audioConcealedSamples).toBe(144);
         expect(second.rttMs).toBe(1.8);
+
+        // Zero-delta and non-monotonic media-playout / audio JB return null cleanly.
+        const stalledMap = new Map<string, unknown>([
+            [
+                'a-in',
+                {
+                    jitterBufferDelay: 0.5,
+                    jitterBufferEmittedCount: 100,
+                    jitterBufferMinimumDelay: 0.2,
+                    kind: 'audio',
+                    type: 'inbound-rtp'
+                }
+            ],
+            [
+                'playout-1',
+                {
+                    kind: 'audio',
+                    totalPlayoutDelay: 2000,
+                    totalSamplesCount: 120_000,
+                    type: 'media-playout'
+                }
+            ]
+        ]);
+        const stalled = extractWebRtcStats(stalledMap, second.cursor, 3000);
+
+        expect(stalled.audioJbDelayMs).toBeNull();
+        expect(stalled.audioJbMinDelayMs).toBeNull();
+        expect(stalled.audioPlayoutDelayMs).toBeNull();
+
+        // media-playout present without inbound-rtp audio still extracts playout delay cleanly.
+        const playoutOnlyFirst = extractWebRtcStats(
+            new Map<string, unknown>([
+                [
+                    'p1',
+                    {
+                        totalPlayoutDelay: 100,
+                        totalSamplesCount: 10_000,
+                        type: 'media-playout'
+                    }
+                ]
+            ]),
+            null,
+            4000
+        );
+        const playoutOnlySecond = extractWebRtcStats(
+            new Map<string, unknown>([
+                [
+                    'p1',
+                    {
+                        totalPlayoutDelay: 250,
+                        totalSamplesCount: 20_000,
+                        type: 'media-playout'
+                    }
+                ]
+            ]),
+            playoutOnlyFirst.cursor,
+            5000
+        );
+
+        expect(playoutOnlyFirst.audioPlayoutDelayMs).toBeNull();
+        expect(playoutOnlySecond.audioPlayoutDelayMs).toBe(15);
+        expect(playoutOnlySecond.audioJbDelayMs).toBeNull();
+        expect(playoutOnlySecond.audioPacketsReceived).toBeNull();
     });
 
     test('falls back to Chrome 90 legacy track report, computes delta fps and handles missing or invalid records', () => {

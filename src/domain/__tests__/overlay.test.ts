@@ -45,10 +45,17 @@ const BASE_WC_METRICS: WebCodecsDcMetrics = {
 };
 
 const BASE_WEBRTC_METRICS: WebRtcMediaMetrics = {
+    audioConcealedSamples: 0,
     audioJbDelayMs: 18.5,
+    audioJbMinDelayMs: 10.0,
+    audioPacketsLost: 0,
+    audioPacketsReceived: 500,
+    audioPlayoutDelayMs: 24.3,
     codec: 'video/H264',
     decodeMs: 3.1,
+    e2eMinMs: 14.0,
     e2eP50Ms: 16.4,
+    e2eP95Ms: 21.8,
     fps: 60,
     frameHeight: 1440,
     framesDecoded: 300,
@@ -58,6 +65,7 @@ const BASE_WEBRTC_METRICS: WebRtcMediaMetrics = {
     jbDelayMs: 6.2,
     playbackDropped: 0,
     playbackTotal: 300,
+    presE2eP50Ms: 12.0,
     processingDelayMs: 4.0,
     rafFps: 60,
     rttMs: 2.0,
@@ -315,7 +323,7 @@ describe('buildOverlayViewModel', () => {
         expect(noAudioModel.lines).toHaveLength(2);
     });
 
-    test('renders webrtc-media metrics with and without optional codec, resolution and audio JB', () => {
+    test('renders webrtc-media metrics with and without optional codec, resolution, audio JB and audio playout OUT', () => {
         const full = buildOverlayViewModel(
             'pinned',
             {
@@ -331,11 +339,41 @@ describe('buildOverlayViewModel', () => {
             lines: [
                 'FPS 60.0  E2E 16.4ms  RTT 2.0ms',
                 'DEC 3.1ms  JB 6.2ms  DROP 2',
-                'AUD JB 18.5ms'
+                'AUD JB 18.5ms  OUT 24.3ms'
             ],
             phase: 'visible',
             title: 'Dish'
         });
+
+        const jbOnly = buildOverlayViewModel(
+            'pinned',
+            {
+                metrics: {
+                    ...BASE_WEBRTC_METRICS,
+                    audioPlayoutDelayMs: null
+                },
+                mode: 'webrtc-media',
+                state: 'connected'
+            },
+            0
+        );
+
+        expect(jbOnly.lines[2]).toBe('AUD JB 18.5ms');
+
+        const playoutOnly = buildOverlayViewModel(
+            'pinned',
+            {
+                metrics: {
+                    ...BASE_WEBRTC_METRICS,
+                    audioJbDelayMs: null
+                },
+                mode: 'webrtc-media',
+                state: 'connected'
+            },
+            0
+        );
+
+        expect(playoutOnly.lines[2]).toBe('AUD JB --  OUT 24.3ms');
 
         const sparse = buildOverlayViewModel(
             'pinned',
@@ -343,6 +381,7 @@ describe('buildOverlayViewModel', () => {
                 metrics: {
                     ...BASE_WEBRTC_METRICS,
                     audioJbDelayMs: null,
+                    audioPlayoutDelayMs: null,
                     codec: null,
                     decodeMs: null,
                     e2eP50Ms: null,
