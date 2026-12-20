@@ -720,12 +720,22 @@ test('streams live WebRTC Media over loopback PeerConnection, enforces ownership
 
                 const decoded: unknown = Reflect.get(metrics, 'framesDecoded');
                 const rtt: unknown = Reflect.get(metrics, 'rttMs');
+                const hasTelemetryKeys =
+                    'e2eP95Ms' in metrics &&
+                    'e2eMinMs' in metrics &&
+                    'presE2eP50Ms' in metrics &&
+                    'audioPlayoutDelayMs' in metrics &&
+                    'audioJbMinDelayMs' in metrics &&
+                    'audioPacketsReceived' in metrics &&
+                    'audioPacketsLost' in metrics &&
+                    'audioConcealedSamples' in metrics;
 
                 return (
                     latest?.message['state'] === 'connected' &&
                     typeof decoded === 'number' &&
                     decoded > 0 &&
-                    typeof rtt === 'number'
+                    typeof rtt === 'number' &&
+                    hasTelemetryKeys
                 );
             },
             { timeout: 15_000 }

@@ -300,8 +300,16 @@ export function buildOverlayViewModel(
         `DEC ${formatMs(metrics.decodeMs)}  JB ${formatMs(metrics.jbDelayMs)}  DROP ${metrics.framesDropped ?? 0}`
     ];
 
-    if (metrics.audioJbDelayMs !== null) {
-        lines.push(`AUD JB ${formatMs(metrics.audioJbDelayMs)}`);
+    if (
+        metrics.audioJbDelayMs !== null ||
+        metrics.audioPlayoutDelayMs !== null
+    ) {
+        const outPart =
+            metrics.audioPlayoutDelayMs === null
+                ? ''
+                : `  OUT ${formatMs(metrics.audioPlayoutDelayMs)}`;
+
+        lines.push(`AUD JB ${formatMs(metrics.audioJbDelayMs)}${outPart}`);
     }
 
     return Object.freeze({

@@ -103,10 +103,17 @@ export interface WebGpuAdapterInfo {
 }
 
 export interface WebRtcMediaMetrics {
+    readonly audioConcealedSamples: number | null;
     readonly audioJbDelayMs: number | null;
+    readonly audioJbMinDelayMs: number | null;
+    readonly audioPacketsLost: number | null;
+    readonly audioPacketsReceived: number | null;
+    readonly audioPlayoutDelayMs: number | null;
     readonly codec: string | null;
     readonly decodeMs: number | null;
+    readonly e2eMinMs: number | null;
     readonly e2eP50Ms: number | null;
+    readonly e2eP95Ms: number | null;
     readonly fps: number | null;
     readonly frameHeight: number | null;
     readonly framesDecoded: number | null;
@@ -116,6 +123,7 @@ export interface WebRtcMediaMetrics {
     readonly jbDelayMs: number | null;
     readonly playbackDropped: number | null;
     readonly playbackTotal: number | null;
+    readonly presE2eP50Ms: number | null;
     readonly processingDelayMs: number | null;
     readonly rafFps: number | null;
     readonly rttMs: number | null;

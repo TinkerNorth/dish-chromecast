@@ -10,6 +10,9 @@ export interface StatsReportLike {
 export interface WebRtcAudioCursor {
     readonly jbDelay: number | null;
     readonly jbEmitted: number | null;
+    readonly jbMinDelay: number | null;
+    readonly playoutDelay: number | null;
+    readonly playoutSamples: number | null;
 }
 
 export interface WebRtcStatsCursor {
@@ -23,7 +26,12 @@ export interface WebRtcStatsCursor {
 }
 
 export interface ExtractedWebRtcStats {
+    readonly audioConcealedSamples: number | null;
     readonly audioJbDelayMs: number | null;
+    readonly audioJbMinDelayMs: number | null;
+    readonly audioPacketsLost: number | null;
+    readonly audioPacketsReceived: number | null;
+    readonly audioPlayoutDelayMs: number | null;
     readonly codec: string | null;
     readonly cursor: WebRtcStatsCursor;
     readonly decodeMs: number | null;
@@ -186,12 +194,14 @@ export function extractWebRtcStats(
         inboundAudio: Readonly<Record<string, unknown>> | null;
         inboundVideo: Readonly<Record<string, unknown>> | null;
         legacyTrack: Readonly<Record<string, unknown>> | null;
+        mediaPlayout: Readonly<Record<string, unknown>> | null;
         selectedPairId: string | null;
     } = {
         activePair: null,
         inboundAudio: null,
         inboundVideo: null,
         legacyTrack: null,
+        mediaPlayout: null,
         selectedPairId: null
     };
 
@@ -213,6 +223,8 @@ export function extractWebRtcStats(
             found.legacyTrack = raw;
         } else if (type === 'inbound-rtp' && kind === 'audio') {
             found.inboundAudio = raw;
+        } else if (type === 'media-playout') {
+            found.mediaPlayout = raw;
         } else if (type === 'transport') {
             const pairId = readString(raw, 'selectedCandidatePairId');
 
@@ -237,7 +249,13 @@ export function extractWebRtcStats(
         }
     }
 
-    const { activePair, inboundAudio, inboundVideo, legacyTrack } = found;
+    const {
+        activePair,
+        inboundAudio,
+        inboundVideo,
+        legacyTrack,
+        mediaPlayout
+    } = found;
 
     const timestamp = readNumber(inboundVideo, 'timestamp') ?? nowMs;
     const jbDelay = pickNum(inboundVideo, legacyTrack, 'jitterBufferDelay');
@@ -313,17 +331,25 @@ export function extractWebRtcStats(
 
     let audioCursor: WebRtcAudioCursor | null = null;
     let audioJbDelayMs: number | null = null;
+    let audioJbMinDelayMs: number | null = null;
+    let audioPlayoutDelayMs: number | null = null;
 
-    if (inboundAudio !== null) {
+    if (inboundAudio !== null || mediaPlayout !== null) {
         const audioJb = readNumber(inboundAudio, 'jitterBufferDelay');
+        const audioJbMin = readNumber(inboundAudio, 'jitterBufferMinimumDelay');
         const audioEmitted = readNumber(
             inboundAudio,
             'jitterBufferEmittedCount'
         );
+        const playoutDelay = readNumber(mediaPlayout, 'totalPlayoutDelay');
+        const playoutSamples = readNumber(mediaPlayout, 'totalSamplesCount');
 
         audioCursor = Object.freeze({
             jbDelay: audioJb,
-            jbEmitted: audioEmitted
+            jbEmitted: audioEmitted,
+            jbMinDelay: audioJbMin,
+            playoutDelay,
+            playoutSamples
         });
 
         if (prev !== null && prev.audio !== null) {
@@ -334,13 +360,32 @@ export function extractWebRtcStats(
                 prev.audio.jbEmitted,
                 1000
             );
+            audioJbMinDelayMs = computeDeltaPerCount(
+                audioJbMin,
+                prev.audio.jbMinDelay,
+                audioEmitted,
+                prev.audio.jbEmitted,
+                1000
+            );
+            audioPlayoutDelayMs = computeDeltaPerCount(
+                playoutDelay,
+                prev.audio.playoutDelay,
+                playoutSamples,
+                prev.audio.playoutSamples,
+                1000
+            );
         }
     }
 
     const rttSec = readNumber(activePair, 'currentRoundTripTime');
 
     return Object.freeze({
+        audioConcealedSamples: readNumber(inboundAudio, 'concealedSamples'),
         audioJbDelayMs: roundOrNull(audioJbDelayMs, 3),
+        audioJbMinDelayMs: roundOrNull(audioJbMinDelayMs, 3),
+        audioPacketsLost: readNumber(inboundAudio, 'packetsLost'),
+        audioPacketsReceived: readNumber(inboundAudio, 'packetsReceived'),
+        audioPlayoutDelayMs: roundOrNull(audioPlayoutDelayMs, 3),
         codec,
         cursor: Object.freeze({
             audio: audioCursor,

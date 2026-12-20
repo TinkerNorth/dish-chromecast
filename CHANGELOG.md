@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-20
+
+### Fixed
+
+- **WebRTC Media audio receiver latency hints (`src/stream/webrtcMediaSession.ts`, `src/stream/guards.ts`)**: Captured the recvonly audio transceiver and applied `applyReceiverLatencyHint()` (`playoutDelayHint` and `jitterBufferTarget`) to the audio `RTCRtpReceiver` at transceiver creation, in `ontrack`, and after `applyAnswer()` so WebRTC audio NetEq uses the requested low-latency target instead of unhinted defaults.
+
+### Added
+
+- **Expanded WebRTC audio and video latency telemetry (`src/domain/webrtcStats.ts`, `src/domain/protocol.ts`, `src/stream/webrtcMediaSession.ts`, `src/domain/overlay.ts`)**: Extracted `media-playout` (`totalPlayoutDelay / totalSamplesCount * 1000` -> `audioPlayoutDelayMs`), `jitterBufferMinimumDelay` (`audioJbMinDelayMs`), and cumulative `audioPacketsReceived`, `audioPacketsLost` and `audioConcealedSamples`; added `e2eP95Ms`, `e2eMinMs`, `presE2eP50Ms` (compositor presentation E2E via `presentationTime`), `audioPlayoutDelayMs`, `audioJbMinDelayMs`, `audioPacketsReceived`, `audioPacketsLost` and `audioConcealedSamples` to `WebRtcMediaMetrics`; and surfaced `OUT <ms>` alongside `AUD JB <ms>` in the WebRTC HUD overlay.
+
 ## [0.8.0] - 2026-12-20
 
 ### Changed
