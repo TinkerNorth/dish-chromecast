@@ -39,6 +39,7 @@ describe('startWebCodecsDcSession', () => {
         const baseRequest = {
             audio: false,
             audioRender: 'auto' as const,
+            dcAudio: false,
             hintMs: null,
             mode: 'webcodecs-dc' as const,
             onIceCandidate: (): void => undefined,
@@ -47,7 +48,8 @@ describe('startWebCodecsDcSession', () => {
             present: 'immediate' as const,
             render: '2d' as const,
             sessionId: 's-1',
-            unorderedVideo: false
+            unorderedVideo: false,
+            videoSyncDelayMs: 0
         };
 
         await expect(
@@ -89,6 +91,7 @@ describe('startWebCodecsDcSession', () => {
         const started = await startWebCodecsDcSession(env.scope, stage.port, {
             audio: false,
             audioRender: 'auto',
+            dcAudio: false,
             hintMs: null,
             mode: 'webcodecs-dc',
             onIceCandidate: () => undefined,
@@ -99,7 +102,8 @@ describe('startWebCodecsDcSession', () => {
             present: 'immediate',
             render: '2d',
             sessionId: 's-dc-1',
-            unorderedVideo: false
+            unorderedVideo: false,
+            videoSyncDelayMs: 0
         });
         const pc = env.pcs[0];
         const decoder = env.decoders[0];
@@ -366,6 +370,7 @@ describe('startWebCodecsDcSession', () => {
         const started = await startWebCodecsDcSession(env.scope, stage.port, {
             audio: false,
             audioRender: 'auto',
+            dcAudio: false,
             hintMs: null,
             mode: 'webcodecs-dc',
             onIceCandidate: () => undefined,
@@ -374,7 +379,8 @@ describe('startWebCodecsDcSession', () => {
             present: 'raf',
             render: 'webgpu',
             sessionId: 's-raf',
-            unorderedVideo: false
+            unorderedVideo: false,
+            videoSyncDelayMs: 0
         });
         const pc = env.pcs[0];
         const decoder = env.decoders[0];
@@ -528,6 +534,7 @@ describe('startWebCodecsDcSession', () => {
             startWebCodecsDcSession(offerFailEnv.scope, stage.port, {
                 audio: false,
                 audioRender: 'auto',
+                dcAudio: false,
                 hintMs: null,
                 mode: 'webcodecs-dc',
                 onIceCandidate: () => undefined,
@@ -536,7 +543,8 @@ describe('startWebCodecsDcSession', () => {
                 present: 'immediate',
                 render: '2d',
                 sessionId: 's-offer-fail',
-                unorderedVideo: false
+                unorderedVideo: false,
+                videoSyncDelayMs: 0
             })
         ).rejects.toThrow('sdp failed');
         expect(offerFailEnv.decoders[0]?.closedCount()).toBe(1);
@@ -556,6 +564,7 @@ describe('startWebCodecsDcSession', () => {
             {
                 audio: false,
                 audioRender: 'auto',
+                dcAudio: false,
                 hintMs: null,
                 mode: 'webcodecs-dc',
                 onIceCandidate: () => undefined,
@@ -564,7 +573,8 @@ describe('startWebCodecsDcSession', () => {
                 present: 'immediate',
                 render: '2d',
                 sessionId: 's-mid',
-                unorderedVideo: false
+                unorderedVideo: false,
+                videoSyncDelayMs: 0
             }
         );
         const videoDc = stopMidConfigEnv.pcs[0]?.channels.find(
@@ -597,6 +607,7 @@ describe('startWebCodecsDcSession', () => {
             {
                 audio: false,
                 audioRender: 'auto',
+                dcAudio: false,
                 hintMs: null,
                 mode: 'webcodecs-dc',
                 onIceCandidate: () => undefined,
@@ -605,7 +616,8 @@ describe('startWebCodecsDcSession', () => {
                 present: 'immediate',
                 render: '2d',
                 sessionId: 's-unsup',
-                unorderedVideo: false
+                unorderedVideo: false,
+                videoSyncDelayMs: 0
             }
         );
 
@@ -639,6 +651,7 @@ describe('startWebCodecsDcSession', () => {
         const started = await startWebCodecsDcSession(env.scope, stage.port, {
             audio: true,
             audioRender: 'auto',
+            dcAudio: false,
             hintMs: null,
             mode: 'webcodecs-dc',
             onIceCandidate: () => undefined,
@@ -647,7 +660,8 @@ describe('startWebCodecsDcSession', () => {
             present: 'immediate',
             render: '2d',
             sessionId: 's-audio',
-            unorderedVideo: false
+            unorderedVideo: false,
+            videoSyncDelayMs: 0
         });
         const pc = env.pcs[0];
         const audioDc = pc?.channels.find((ch) => ch.label === 'audio');
@@ -724,6 +738,7 @@ describe('startWebCodecsDcSession', () => {
         const started = await startWebCodecsDcSession(env.scope, stage.port, {
             audio: true,
             audioRender: 'auto',
+            dcAudio: false,
             hintMs: null,
             mode: 'webcodecs-dc',
             onIceCandidate: () => undefined,
@@ -732,7 +747,8 @@ describe('startWebCodecsDcSession', () => {
             present: 'immediate',
             render: '2d',
             sessionId: 's-audio-degraded',
-            unorderedVideo: false
+            unorderedVideo: false,
+            videoSyncDelayMs: 0
         });
         const pc = env.pcs[0];
         const videoDc = pc?.channels.find((ch) => ch.label === 'video');
@@ -796,6 +812,7 @@ describe('startWebCodecsDcSession', () => {
         const started = await startWebCodecsDcSession(env.scope, stage.port, {
             audio: false,
             audioRender: 'auto',
+            dcAudio: false,
             hintMs: null,
             mode: 'webcodecs-dc',
             onIceCandidate: () => undefined,
@@ -806,7 +823,8 @@ describe('startWebCodecsDcSession', () => {
             present: 'raf',
             render: 'auto',
             sessionId: 's-unordered',
-            unorderedVideo: true
+            unorderedVideo: true,
+            videoSyncDelayMs: 0
         });
         const pc = env.pcs[0];
         const videoDc = pc?.channels.find((ch) => ch.label === 'video');
@@ -1030,6 +1048,7 @@ describe('startWebCodecsDcSession', () => {
         const started = await startWebCodecsDcSession(env.scope, stage.port, {
             audio: false,
             audioRender: 'auto',
+            dcAudio: false,
             hintMs: null,
             mode: 'webcodecs-dc',
             onIceCandidate: () => undefined,
@@ -1038,7 +1057,8 @@ describe('startWebCodecsDcSession', () => {
             present: 'immediate',
             render: '2d',
             sessionId: 's-gen',
-            unorderedVideo: false
+            unorderedVideo: false,
+            videoSyncDelayMs: 0
         });
         const videoDc = env.pcs[0]?.channels.find((ch) => ch.label === 'video');
 
@@ -1119,6 +1139,7 @@ describe('startWebCodecsDcSession', () => {
         const started = await startWebCodecsDcSession(env.scope, stage.port, {
             audio: false,
             audioRender: 'auto',
+            dcAudio: false,
             hintMs: null,
             mode: 'webcodecs-dc',
             onIceCandidate: () => undefined,
@@ -1129,7 +1150,8 @@ describe('startWebCodecsDcSession', () => {
             present: 'immediate',
             render: 'webgl2',
             sessionId: 's-backlog',
-            unorderedVideo: false
+            unorderedVideo: false,
+            videoSyncDelayMs: 0
         });
         const pc = env.pcs[0];
         const decoder = env.decoders[0];
@@ -1328,6 +1350,7 @@ describe('startWebCodecsDcSession', () => {
         const started = await startWebCodecsDcSession(env.scope, stage.port, {
             audio: false,
             audioRender: 'auto',
+            dcAudio: false,
             hintMs: null,
             mode: 'webcodecs-dc',
             onIceCandidate: () => undefined,
@@ -1336,7 +1359,8 @@ describe('startWebCodecsDcSession', () => {
             present: 'immediate',
             render: '2d',
             sessionId: 's-pacing',
-            unorderedVideo: false
+            unorderedVideo: false,
+            videoSyncDelayMs: 0
         });
         const videoDc = env.pcs[0]?.channels.find((ch) => ch.label === 'video');
         const decoder = env.decoders[0];
@@ -1477,5 +1501,145 @@ describe('startWebCodecsDcSession', () => {
         });
 
         started.session.stop();
+    });
+
+    test('holds decoded frames in bounded delay FIFO when videoSyncDelayMs > 0, drains on rAF and flushes live on setSyncDelay(0)', async () => {
+        const env = createFakeStreamEnv();
+        const stage = createFakeStage();
+        const started = await startWebCodecsDcSession(env.scope, stage.port, {
+            audio: false,
+            audioRender: 'auto',
+            dcAudio: false,
+            hintMs: null,
+            mode: 'webcodecs-dc',
+            onIceCandidate: () => undefined,
+            onKeyframeRequest: () => undefined,
+            onRendering: () => undefined,
+            present: 'immediate',
+            render: '2d',
+            sessionId: 's-delay',
+            unorderedVideo: false,
+            videoSyncDelayMs: 50
+        });
+        const pc = env.pcs[0];
+        const videoDc = pc?.channels.find((ch) => ch.label === 'video');
+        const clockDc = pc?.channels.find((ch) => ch.label === 'clock');
+        const decoder = env.decoders[0];
+
+        videoDc?.emitMessage(
+            encodeDhwcChunk(
+                {
+                    chunkCount: 1,
+                    chunkIdx: 0,
+                    codec: DHWC_CODEC_ID.VP9,
+                    flags: DHWC_FLAG.KEY,
+                    frameId: 1,
+                    hostDrawMs: 5000
+                },
+                new Uint8Array([1])
+            )
+        );
+        await flush();
+
+        // Without clockSync, targetPresentMs = decodeDoneMs (1000) + 50 = 1050.
+        const f1 = createFakeVideoFrame(0, 1920, 1080);
+
+        decoder?.emitOutput(f1);
+        expect(stage.drawnFrames).toHaveLength(0);
+        expect(f1.closedCount()).toBe(0);
+
+        // rAF before targetPresentMs leaves frame queued.
+        env.advanceTime(25);
+        env.fireRaf();
+        expect(stage.drawnFrames).toHaveLength(0);
+
+        // rAF at targetPresentMs draws and closes frame.
+        env.advanceTime(25);
+        env.fireRaf();
+        expect(stage.drawnFrames).toHaveLength(1);
+        expect(f1.closedCount()).toBe(1);
+
+        // Sync clock at now=1050 (clientMid=1049, offset=-4000 -> hostDrawMs 5000 maps to client 1000).
+        clockDc?.emitMessage(
+            encodeClockPacket({
+                clientT0Ms: 1048,
+                hostNowMs: 5049,
+                kind: DHPP_KIND_PONG,
+                seq: 1
+            })
+        );
+
+        // Overdue frame (clientDrawMs 1000 + 50 = 1050 <= decodeDoneMs 1050) bypasses delay FIFO immediately.
+        videoDc?.emitMessage(
+            encodeDhwcChunk(
+                {
+                    chunkCount: 1,
+                    chunkIdx: 0,
+                    codec: DHWC_CODEC_ID.VP9,
+                    flags: 0,
+                    frameId: 2,
+                    hostDrawMs: 5000
+                },
+                new Uint8Array([2])
+            )
+        );
+
+        const fOverdue = createFakeVideoFrame(1, 1920, 1080);
+
+        decoder?.emitOutput(fOverdue);
+        expect(stage.drawnFrames).toHaveLength(2);
+        expect(fOverdue.closedCount()).toBe(1);
+
+        // Queue 34 frames to exercise MAX_DELAYED_VIDEO_FRAMES (32) eviction (+2 drops) and multi-due rAF drain.
+        const queued: ReturnType<typeof createFakeVideoFrame>[] = [];
+
+        for (let idx = 0; idx < 34; idx += 1) {
+            const frame = createFakeVideoFrame(900_000 + idx, 1920, 1080);
+
+            queued.push(frame);
+            decoder?.emitOutput(frame);
+        }
+
+        expect(queued[0]?.closedCount()).toBe(1);
+        expect(queued[1]?.closedCount()).toBe(1);
+        expect(queued[2]?.closedCount()).toBe(0);
+
+        // Advance past targetPresentMs so all 32 queued frames are due: 31 superseded close, latest draws.
+        env.advanceTime(60);
+        env.fireRaf();
+        expect(stage.drawnFrames).toHaveLength(3);
+        expect(queued[2]?.closedCount()).toBe(1);
+        expect(queued[33]?.closedCount()).toBe(1);
+
+        // Queue 2 frames then dial setSyncDelay(0) live -> flushes immediately to latest and closes older.
+        const fFlushOld = createFakeVideoFrame(800_000, 1920, 1080);
+        const fFlushNew = createFakeVideoFrame(800_001, 1920, 1080);
+
+        decoder?.emitOutput(fFlushOld);
+        decoder?.emitOutput(fFlushNew);
+        expect(stage.drawnFrames).toHaveLength(3);
+
+        started.session.setSyncDelay(0);
+        expect(stage.drawnFrames).toHaveLength(4);
+        expect(fFlushOld.closedCount()).toBe(1);
+        expect(fFlushNew.closedCount()).toBe(1);
+
+        // Re-enable delay, queue a frame and verify stop() closes it cleanly.
+        started.session.setSyncDelay(40);
+
+        const fOnStop = createFakeVideoFrame(800_002, 1920, 1080);
+
+        decoder?.emitOutput(fOnStop);
+        expect(fOnStop.closedCount()).toBe(0);
+
+        const metrics = await started.session.getMetrics();
+
+        expect(metrics.metrics).toMatchObject({
+            framesDropped: 34
+        });
+
+        started.session.stop();
+        started.session.setSyncDelay(20);
+        expect(fOnStop.closedCount()).toBe(1);
     });
 });

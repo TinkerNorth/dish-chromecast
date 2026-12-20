@@ -72,6 +72,13 @@ export function createStreamEngine(
 
             return active.getMetrics();
         },
+        setSyncDelay: (videoSyncDelayMs: number): void => {
+            if (active === null) {
+                throw new Error('unknown or inactive stream session');
+            }
+
+            active.setSyncDelay(videoSyncDelayMs);
+        },
         start: async (
             request: StreamStartRequest
         ): Promise<StreamOfferResult> => {

@@ -29,10 +29,14 @@ describe('createStreamEngine', () => {
                 sdpMLineIndex: null
             })
         ).rejects.toThrow('unknown or inactive stream session');
+        expect(() => {
+            engine.setSyncDelay(40);
+        }).toThrow('unknown or inactive stream session');
 
         const offer1 = await engine.start({
             audio: false,
             audioRender: 'auto',
+            dcAudio: false,
             hintMs: null,
             mode: 'webrtc-media',
             onIceCandidate: () => undefined,
@@ -41,10 +45,15 @@ describe('createStreamEngine', () => {
             present: 'immediate',
             render: 'video',
             sessionId: 's-1',
-            unorderedVideo: false
+            unorderedVideo: false,
+            videoSyncDelayMs: 0
         });
 
         expect(offer1.sessionId).toBe('s-1');
+        engine.setSyncDelay(60);
+        expect(env.pcs[0]?.transceivers[0]?.receiver.jitterBufferTarget).toBe(
+            60
+        );
         await engine.applyAnswer('s-1', 'v=0\r\n;answer');
         await engine.addIceCandidate('s-1', {
             candidate: null,
@@ -66,6 +75,7 @@ describe('createStreamEngine', () => {
         const offer2 = await engine.start({
             audio: false,
             audioRender: 'auto',
+            dcAudio: false,
             hintMs: null,
             mode: 'webcodecs-dc',
             onIceCandidate: () => undefined,
@@ -74,10 +84,12 @@ describe('createStreamEngine', () => {
             present: 'immediate',
             render: '2d',
             sessionId: 's-2',
-            unorderedVideo: false
+            unorderedVideo: false,
+            videoSyncDelayMs: 0
         });
 
         expect(offer2.sessionId).toBe('s-2');
+        engine.setSyncDelay(25);
         expect(env.pcs[0]?.closed()).toBe(true);
         expect((await engine.getMetrics()).mode).toBe('webcodecs-dc');
 
@@ -113,6 +125,7 @@ describe('createStreamEngine', () => {
         const startPromise = engine.start({
             audio: false,
             audioRender: 'auto',
+            dcAudio: false,
             hintMs: null,
             mode: 'webcodecs-dc',
             onIceCandidate: () => undefined,
@@ -121,7 +134,8 @@ describe('createStreamEngine', () => {
             present: 'immediate',
             render: 'webgpu',
             sessionId: 's-race',
-            unorderedVideo: false
+            unorderedVideo: false,
+            videoSyncDelayMs: 0
         });
 
         engine.stop();

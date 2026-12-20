@@ -179,13 +179,82 @@ describe('extractWebRtcStats', () => {
         expect(second.audioConcealedSamples).toBe(144);
         expect(second.rttMs).toBe(1.8);
 
-        // Zero-delta and non-monotonic media-playout / audio JB return null cleanly.
-        const stalledMap = new Map<string, unknown>([
+        // Cached zero-delta Chrome getStats() poll preserves all prior non-null rates and counters.
+        const cached = extractWebRtcStats(secondMap, second.cursor, 2500);
+
+        expect(cached.jbDelayMs).toBe(15);
+        expect(cached.decodeMs).toBe(3);
+        expect(cached.processingDelayMs).toBe(7);
+        expect(cached.audioJbDelayMs).toBe(6);
+        expect(cached.audioJbMinDelayMs).toBe(3);
+        expect(cached.audioPlayoutDelayMs).toBe(25);
+        expect(cached.cursor.lastJbDelayMs).toBe(15);
+        expect(cached.cursor.audio?.lastAudioPlayoutDelayMs).toBe(25);
+
+        // Next real advance after cached poll computes exact delta from the preserved baseline.
+        const thirdMap = new Map<string, unknown>([
+            [
+                'v-in',
+                {
+                    framesDecoded: 180,
+                    jitterBufferDelay: 2.1,
+                    jitterBufferEmittedCount: 180,
+                    kind: 'video',
+                    timestamp: 3000,
+                    totalDecodeTime: 0.42,
+                    totalProcessingDelay: 0.96,
+                    type: 'inbound-rtp'
+                }
+            ],
             [
                 'a-in',
                 {
-                    jitterBufferDelay: 0.5,
-                    jitterBufferEmittedCount: 100,
+                    jitterBufferDelay: 0.7,
+                    jitterBufferEmittedCount: 150,
+                    jitterBufferMinimumDelay: 0.35,
+                    kind: 'audio',
+                    type: 'inbound-rtp'
+                }
+            ],
+            [
+                'playout-1',
+                {
+                    kind: 'audio',
+                    totalPlayoutDelay: 3120,
+                    totalSamplesCount: 144_000,
+                    type: 'media-playout'
+                }
+            ]
+        ]);
+        const third = extractWebRtcStats(thirdMap, cached.cursor, 3000);
+
+        expect(third.jbDelayMs).toBe(10);
+        expect(third.decodeMs).toBe(2);
+        expect(third.processingDelayMs).toBe(4);
+        expect(third.audioJbDelayMs).toBe(4);
+        expect(third.audioJbMinDelayMs).toBe(2);
+        expect(third.audioPlayoutDelayMs).toBe(20);
+
+        // Non-monotonic counter rollback resets cursor and returns null cleanly.
+        const resetMap = new Map<string, unknown>([
+            [
+                'v-in',
+                {
+                    framesDecoded: 10,
+                    jitterBufferDelay: 0.1,
+                    jitterBufferEmittedCount: 10,
+                    kind: 'video',
+                    timestamp: 4000,
+                    totalDecodeTime: 0.02,
+                    totalProcessingDelay: 0.04,
+                    type: 'inbound-rtp'
+                }
+            ],
+            [
+                'a-in',
+                {
+                    jitterBufferDelay: 0.7,
+                    jitterBufferEmittedCount: 150,
                     jitterBufferMinimumDelay: 0.2,
                     kind: 'audio',
                     type: 'inbound-rtp'
@@ -196,16 +265,19 @@ describe('extractWebRtcStats', () => {
                 {
                     kind: 'audio',
                     totalPlayoutDelay: 2000,
-                    totalSamplesCount: 120_000,
+                    totalSamplesCount: 160_000,
                     type: 'media-playout'
                 }
             ]
         ]);
-        const stalled = extractWebRtcStats(stalledMap, second.cursor, 3000);
+        const rolledBack = extractWebRtcStats(resetMap, third.cursor, 4000);
 
-        expect(stalled.audioJbDelayMs).toBeNull();
-        expect(stalled.audioJbMinDelayMs).toBeNull();
-        expect(stalled.audioPlayoutDelayMs).toBeNull();
+        expect(rolledBack.jbDelayMs).toBeNull();
+        expect(rolledBack.decodeMs).toBeNull();
+        expect(rolledBack.processingDelayMs).toBeNull();
+        expect(rolledBack.audioJbDelayMs).toBe(4);
+        expect(rolledBack.audioJbMinDelayMs).toBeNull();
+        expect(rolledBack.audioPlayoutDelayMs).toBeNull();
 
         // media-playout present without inbound-rtp audio still extracts playout delay cleanly.
         const playoutOnlyFirst = extractWebRtcStats(

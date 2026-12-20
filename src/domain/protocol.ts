@@ -8,6 +8,7 @@ const MAX_HINT_MS = 4000;
 const MAX_SDP_CHARS = 65_536;
 const MAX_SDP_MID_CHARS = 256;
 const MAX_SDP_MLINE_INDEX = 65_535;
+const MAX_VIDEO_SYNC_DELAY_MS = 500;
 
 export type CommandType =
     | 'PING'
@@ -17,7 +18,8 @@ export type CommandType =
     | 'STREAM_ICE'
     | 'STREAM_START'
     | 'STREAM_STATS'
-    | 'STREAM_STOP';
+    | 'STREAM_STOP'
+    | 'STREAM_SYNC_DELAY';
 
 export type StreamMode = 'webcodecs-dc' | 'webrtc-media';
 
@@ -53,6 +55,7 @@ export interface SimpleCommand {
 export interface StreamStartCommand {
     readonly audio: boolean;
     readonly audioRender: WebCodecsAudioRenderMode;
+    readonly dcAudio: boolean;
     readonly hintMs: number | null;
     readonly mode: StreamMode;
     readonly overlay: StreamOverlayMode;
@@ -61,6 +64,13 @@ export interface StreamStartCommand {
     readonly requestId: string | null;
     readonly type: 'STREAM_START';
     readonly unorderedVideo: boolean;
+    readonly videoSyncDelayMs: number;
+}
+
+export interface StreamSyncDelayCommand {
+    readonly requestId: string | null;
+    readonly type: 'STREAM_SYNC_DELAY';
+    readonly videoSyncDelayMs: number;
 }
 
 export interface StreamAnswerCommand {
@@ -80,7 +90,11 @@ export interface StreamIceCommand {
 }
 
 export type IncomingCommand =
-    SimpleCommand | StreamAnswerCommand | StreamIceCommand | StreamStartCommand;
+    | SimpleCommand
+    | StreamAnswerCommand
+    | StreamIceCommand
+    | StreamStartCommand
+    | StreamSyncDelayCommand;
 
 export type ParsedCommand =
     | { readonly command: IncomingCommand; readonly ok: true }
@@ -103,12 +117,21 @@ export interface WebGpuAdapterInfo {
 }
 
 export interface WebRtcMediaMetrics {
+    readonly audioArrivalE2eP50Ms: number | null;
+    readonly audioChannels: number | null;
+    readonly audioCodec: string | null;
     readonly audioConcealedSamples: number | null;
+    readonly audioDecodeP50Ms: number | null;
+    readonly audioError: string | null;
+    readonly audioFramesDecoded: number;
+    readonly audioFramesDropped: number;
     readonly audioJbDelayMs: number | null;
     readonly audioJbMinDelayMs: number | null;
+    readonly audioOutputLatencyMs: number | null;
     readonly audioPacketsLost: number | null;
     readonly audioPacketsReceived: number | null;
     readonly audioPlayoutDelayMs: number | null;
+    readonly audioRender: ResolvedAudioRenderMode | null;
     readonly codec: string | null;
     readonly decodeMs: number | null;
     readonly e2eMinMs: number | null;
@@ -354,6 +377,20 @@ function isStreamPresentMode(value: unknown): value is StreamPresentMode {
 }
 
 /**
+ * Tell whether a value is a valid video sync delay integer in [0, 500].
+ * @param value - Candidate videoSyncDelayMs field.
+ * @returns True for finite integers between 0 and 500 inclusive.
+ */
+function isValidVideoSyncDelayMs(value: unknown): value is number {
+    return (
+        typeof value === 'number' &&
+        Number.isInteger(value) &&
+        value >= 0 &&
+        value <= MAX_VIDEO_SYNC_DELAY_MS
+    );
+}
+
+/**
  * Parse and validate a STREAM_START command payload.
  * @param data - Plain command record.
  * @param requestId - Validated requestId.
@@ -456,6 +493,17 @@ function parseStreamStart(
         return refuse('unorderedVideo must be a boolean', requestId);
     }
 
+    const dcAudioRaw = readOwn(data, 'dcAudio');
+    let dcAudio: boolean;
+
+    if (dcAudioRaw === undefined || dcAudioRaw === null) {
+        dcAudio = false;
+    } else if (typeof dcAudioRaw === 'boolean') {
+        dcAudio = dcAudioRaw;
+    } else {
+        return refuse('dcAudio must be a boolean', requestId);
+    }
+
     const hintRaw = readOwn(data, 'hintMs');
     let hintMs: number | null;
 
@@ -475,10 +523,25 @@ function parseStreamStart(
         );
     }
 
+    const videoSyncDelayRaw = readOwn(data, 'videoSyncDelayMs');
+    let videoSyncDelayMs: number;
+
+    if (videoSyncDelayRaw === undefined || videoSyncDelayRaw === null) {
+        videoSyncDelayMs = 0;
+    } else if (isValidVideoSyncDelayMs(videoSyncDelayRaw)) {
+        videoSyncDelayMs = videoSyncDelayRaw;
+    } else {
+        return refuse(
+            'videoSyncDelayMs must be an integer between 0 and 500',
+            requestId
+        );
+    }
+
     return Object.freeze({
         command: Object.freeze({
             audio,
             audioRender,
+            dcAudio,
             hintMs,
             mode,
             overlay,
@@ -486,7 +549,37 @@ function parseStreamStart(
             render,
             requestId,
             type: 'STREAM_START',
-            unorderedVideo
+            unorderedVideo,
+            videoSyncDelayMs
+        }),
+        ok: true
+    });
+}
+
+/**
+ * Parse and validate a STREAM_SYNC_DELAY command payload.
+ * @param data - Plain command record.
+ * @param requestId - Validated requestId.
+ * @returns Frozen ParsedCommand.
+ */
+function parseStreamSyncDelay(
+    data: Readonly<Record<string, unknown>>,
+    requestId: string | null
+): ParsedCommand {
+    const videoSyncDelayRaw = readOwn(data, 'videoSyncDelayMs');
+
+    if (!isValidVideoSyncDelayMs(videoSyncDelayRaw)) {
+        return refuse(
+            'videoSyncDelayMs must be an integer between 0 and 500',
+            requestId
+        );
+    }
+
+    return Object.freeze({
+        command: Object.freeze({
+            requestId,
+            type: 'STREAM_SYNC_DELAY',
+            videoSyncDelayMs: videoSyncDelayRaw
         }),
         ok: true
     });
@@ -652,6 +745,10 @@ export function parseCommand(data: unknown): ParsedCommand {
 
     if (type === 'STREAM_ICE') {
         return parseStreamIce(data, requestId);
+    }
+
+    if (type === 'STREAM_SYNC_DELAY') {
+        return parseStreamSyncDelay(data, requestId);
     }
 
     return refuse('unknown message type', requestId);

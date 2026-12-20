@@ -1,10 +1,23 @@
 import type {
+    ResolvedAudioRenderMode,
     StreamMode,
     StreamOverlayMode,
     StreamState,
     WebCodecsDcMetrics,
     WebRtcMediaMetrics
 } from './protocol';
+
+interface DcAudioMetricsFields {
+    readonly audioArrivalE2eP50Ms: number | null;
+    readonly audioChannels: number | null;
+    readonly audioCodec: string | null;
+    readonly audioDecodeP50Ms: number | null;
+    readonly audioError: string | null;
+    readonly audioFramesDecoded: number;
+    readonly audioFramesDropped: number;
+    readonly audioOutputLatencyMs: number | null;
+    readonly audioRender: ResolvedAudioRenderMode | null;
+}
 
 export const OVERLAY_INTRO_HOLD_MS = 8000;
 export const OVERLAY_INTRO_FADE_MS = 1200;
@@ -84,10 +97,10 @@ function formatVideoCodecBadge(codec: string): string {
 
 /**
  * Build a concise audio badge summarizing codec, channel layout and sink.
- * @param metrics - Active WebCodecs DataChannel metrics.
- * @returns Audio summary badge or null when audio is inactive.
+ * @param metrics - Active WebCodecs or hybrid DataChannel audio metrics.
+ * @returns Audio summary badge or null when DataChannel audio is inactive.
  */
-function formatAudioBadge(metrics: WebCodecsDcMetrics): string | null {
+function formatAudioBadge(metrics: DcAudioMetricsFields): string | null {
     if (metrics.audioCodec === null) {
         return null;
     }
@@ -104,6 +117,33 @@ function formatAudioBadge(metrics: WebCodecsDcMetrics): string | null {
     return sink === null
         ? `${codec} ${layout}`
         : `${codec} ${layout} \u00b7 ${sink}`;
+}
+
+/**
+ * Format the WebCodecs DataChannel audio HUD telemetry line when active.
+ * @param metrics - Active WebCodecs or hybrid DataChannel audio metrics.
+ * @returns Formatted audio status line, or null when DataChannel audio is inactive.
+ */
+function formatDcAudioLine(metrics: DcAudioMetricsFields): string | null {
+    if (metrics.audioError !== null) {
+        return `AUD ERR ${metrics.audioError}`;
+    }
+
+    if (
+        metrics.audioCodec === null &&
+        metrics.audioRender === null &&
+        metrics.audioFramesDecoded === 0 &&
+        metrics.audioFramesDropped === 0
+    ) {
+        return null;
+    }
+
+    const outPart =
+        metrics.audioOutputLatencyMs === null
+            ? ''
+            : `  OUT ${formatMs(metrics.audioOutputLatencyMs)}`;
+
+    return `AUD DEC ${formatMs(metrics.audioDecodeP50Ms)}  E2E ${formatMs(metrics.audioArrivalE2eP50Ms)}  DROP ${metrics.audioFramesDropped}${outPart}`;
 }
 
 /**
@@ -254,22 +294,10 @@ export function buildOverlayViewModel(
             `DEC ${formatMs(metrics.decodeP50Ms)}  DRAW ${formatMs(metrics.drawP50Ms)}  DROP ${metrics.framesDropped}  Q ${metrics.qMax}  IDR ${metrics.keyframeRequests}`
         ];
 
-        if (metrics.audioError !== null) {
-            lines.push(`AUD ERR ${metrics.audioError}`);
-        } else if (
-            metrics.audioCodec !== null ||
-            metrics.audioRender !== null ||
-            metrics.audioFramesDecoded > 0 ||
-            metrics.audioFramesDropped > 0
-        ) {
-            const outPart =
-                metrics.audioOutputLatencyMs === null
-                    ? ''
-                    : `  OUT ${formatMs(metrics.audioOutputLatencyMs)}`;
+        const dcAudioLine = formatDcAudioLine(metrics);
 
-            lines.push(
-                `AUD DEC ${formatMs(metrics.audioDecodeP50Ms)}  E2E ${formatMs(metrics.audioArrivalE2eP50Ms)}  DROP ${metrics.audioFramesDropped}${outPart}`
-            );
+        if (dcAudioLine !== null) {
+            lines.push(dcAudioLine);
         }
 
         return Object.freeze({
@@ -295,12 +323,21 @@ export function buildOverlayViewModel(
         badges.push(resolution);
     }
 
+    const audioBadge = formatAudioBadge(metrics);
+
+    if (audioBadge !== null) {
+        badges.push(audioBadge);
+    }
+
     const lines: string[] = [
         `FPS ${formatFps(metrics.fps ?? metrics.rvfcFps)}  E2E ${formatMs(metrics.e2eP50Ms)}  RTT ${formatMs(metrics.rttMs)}`,
         `DEC ${formatMs(metrics.decodeMs)}  JB ${formatMs(metrics.jbDelayMs)}  DROP ${metrics.framesDropped ?? 0}`
     ];
+    const dcAudioLine = formatDcAudioLine(metrics);
 
-    if (
+    if (dcAudioLine !== null) {
+        lines.push(dcAudioLine);
+    } else if (
         metrics.audioJbDelayMs !== null ||
         metrics.audioPlayoutDelayMs !== null
     ) {

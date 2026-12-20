@@ -11,6 +11,9 @@ export interface WebRtcAudioCursor {
     readonly jbDelay: number | null;
     readonly jbEmitted: number | null;
     readonly jbMinDelay: number | null;
+    readonly lastAudioJbDelayMs: number | null;
+    readonly lastAudioJbMinDelayMs: number | null;
+    readonly lastAudioPlayoutDelayMs: number | null;
     readonly playoutDelay: number | null;
     readonly playoutSamples: number | null;
 }
@@ -20,6 +23,9 @@ export interface WebRtcStatsCursor {
     readonly framesDecoded: number | null;
     readonly jbDelay: number | null;
     readonly jbEmitted: number | null;
+    readonly lastDecodeMs: number | null;
+    readonly lastJbDelayMs: number | null;
+    readonly lastProcessingDelayMs: number | null;
     readonly timestamp: number;
     readonly totalDecode: number | null;
     readonly totalProc: number | null;
@@ -176,6 +182,59 @@ export function computeDeltaPerCount(
     return (totalDelta / countDelta) * scale;
 }
 
+interface CumulativeRateStep {
+    readonly count: number | null;
+    readonly rate: number | null;
+    readonly total: number | null;
+}
+
+/**
+ * Advance one cumulative (total, count) stats counter pair while preserving
+ * the previous counter and last computed rate across cached zero-delta polls.
+ * Resets cleanly to null when either counter is missing or moves backwards.
+ * @param currTotal - Current cumulative numerator.
+ * @param prevTotal - Previous cumulative numerator from cursor.
+ * @param currCount - Current cumulative denominator.
+ * @param prevCount - Previous cumulative denominator from cursor.
+ * @param prevRate - Previously computed non-null rate, or null.
+ * @returns Updated counter pair and rounded rate.
+ */
+function stepCumulativeRate(
+    currTotal: number | null,
+    prevTotal: number | null,
+    currCount: number | null,
+    prevCount: number | null,
+    prevRate: number | null
+): CumulativeRateStep {
+    if (
+        currTotal === null ||
+        currCount === null ||
+        prevTotal === null ||
+        prevCount === null
+    ) {
+        return { count: currCount, rate: null, total: currTotal };
+    }
+
+    if (currCount === prevCount && currTotal >= prevTotal) {
+        return { count: prevCount, rate: prevRate, total: prevTotal };
+    }
+
+    return {
+        count: currCount,
+        rate: roundOrNull(
+            computeDeltaPerCount(
+                currTotal,
+                prevTotal,
+                currCount,
+                prevCount,
+                1000
+            ),
+            3
+        ),
+        total: currTotal
+    };
+}
+
 /**
  * Extract inbound video, audio and ICE RTT metrics from an RTCStatsReport,
  * supporting both modern inbound-rtp and Chrome 90 legacy track reports.
@@ -288,36 +347,27 @@ export function extractWebRtcStats(
             ((timestamp - prev.timestamp) / 1000);
     }
 
-    const jbDelayMs =
-        prev === null
-            ? null
-            : computeDeltaPerCount(
-                  jbDelay,
-                  prev.jbDelay,
-                  jbEmitted,
-                  prev.jbEmitted,
-                  1000
-              );
-    const decodeMs =
-        prev === null
-            ? null
-            : computeDeltaPerCount(
-                  totalDecode,
-                  prev.totalDecode,
-                  framesDecoded,
-                  prev.framesDecoded,
-                  1000
-              );
-    const processingDelayMs =
-        prev === null
-            ? null
-            : computeDeltaPerCount(
-                  totalProc,
-                  prev.totalProc,
-                  framesDecoded,
-                  prev.framesDecoded,
-                  1000
-              );
+    const jbStep = stepCumulativeRate(
+        jbDelay,
+        prev?.jbDelay ?? null,
+        jbEmitted,
+        prev?.jbEmitted ?? null,
+        prev?.lastJbDelayMs ?? null
+    );
+    const decodeStep = stepCumulativeRate(
+        totalDecode,
+        prev?.totalDecode ?? null,
+        framesDecoded,
+        prev?.framesDecoded ?? null,
+        prev?.lastDecodeMs ?? null
+    );
+    const procStep = stepCumulativeRate(
+        totalProc,
+        prev?.totalProc ?? null,
+        framesDecoded,
+        prev?.framesDecoded ?? null,
+        prev?.lastProcessingDelayMs ?? null
+    );
     const codecId = readString(inboundVideo, 'codecId');
     let codec: string | null = null;
 
@@ -343,68 +393,75 @@ export function extractWebRtcStats(
         );
         const playoutDelay = readNumber(mediaPlayout, 'totalPlayoutDelay');
         const playoutSamples = readNumber(mediaPlayout, 'totalSamplesCount');
-
-        audioCursor = Object.freeze({
-            jbDelay: audioJb,
-            jbEmitted: audioEmitted,
-            jbMinDelay: audioJbMin,
+        const prevAudio = prev?.audio ?? null;
+        const audioJbStep = stepCumulativeRate(
+            audioJb,
+            prevAudio?.jbDelay ?? null,
+            audioEmitted,
+            prevAudio?.jbEmitted ?? null,
+            prevAudio?.lastAudioJbDelayMs ?? null
+        );
+        const audioJbMinStep = stepCumulativeRate(
+            audioJbMin,
+            prevAudio?.jbMinDelay ?? null,
+            audioEmitted,
+            prevAudio?.jbEmitted ?? null,
+            prevAudio?.lastAudioJbMinDelayMs ?? null
+        );
+        const playoutStep = stepCumulativeRate(
             playoutDelay,
-            playoutSamples
-        });
+            prevAudio?.playoutDelay ?? null,
+            playoutSamples,
+            prevAudio?.playoutSamples ?? null,
+            prevAudio?.lastAudioPlayoutDelayMs ?? null
+        );
 
-        if (prev !== null && prev.audio !== null) {
-            audioJbDelayMs = computeDeltaPerCount(
-                audioJb,
-                prev.audio.jbDelay,
-                audioEmitted,
-                prev.audio.jbEmitted,
-                1000
-            );
-            audioJbMinDelayMs = computeDeltaPerCount(
-                audioJbMin,
-                prev.audio.jbMinDelay,
-                audioEmitted,
-                prev.audio.jbEmitted,
-                1000
-            );
-            audioPlayoutDelayMs = computeDeltaPerCount(
-                playoutDelay,
-                prev.audio.playoutDelay,
-                playoutSamples,
-                prev.audio.playoutSamples,
-                1000
-            );
-        }
+        audioJbDelayMs = audioJbStep.rate;
+        audioJbMinDelayMs = audioJbMinStep.rate;
+        audioPlayoutDelayMs = playoutStep.rate;
+        audioCursor = Object.freeze({
+            jbDelay: audioJbStep.total,
+            jbEmitted: audioJbStep.count,
+            jbMinDelay: audioJbMinStep.total,
+            lastAudioJbDelayMs: audioJbDelayMs,
+            lastAudioJbMinDelayMs: audioJbMinDelayMs,
+            lastAudioPlayoutDelayMs: audioPlayoutDelayMs,
+            playoutDelay: playoutStep.total,
+            playoutSamples: playoutStep.count
+        });
     }
 
     const rttSec = readNumber(activePair, 'currentRoundTripTime');
 
     return Object.freeze({
         audioConcealedSamples: readNumber(inboundAudio, 'concealedSamples'),
-        audioJbDelayMs: roundOrNull(audioJbDelayMs, 3),
-        audioJbMinDelayMs: roundOrNull(audioJbMinDelayMs, 3),
+        audioJbDelayMs,
+        audioJbMinDelayMs,
         audioPacketsLost: readNumber(inboundAudio, 'packetsLost'),
         audioPacketsReceived: readNumber(inboundAudio, 'packetsReceived'),
-        audioPlayoutDelayMs: roundOrNull(audioPlayoutDelayMs, 3),
+        audioPlayoutDelayMs,
         codec,
         cursor: Object.freeze({
             audio: audioCursor,
-            framesDecoded,
-            jbDelay,
-            jbEmitted,
+            framesDecoded: decodeStep.count,
+            jbDelay: jbStep.total,
+            jbEmitted: jbStep.count,
+            lastDecodeMs: decodeStep.rate,
+            lastJbDelayMs: jbStep.rate,
+            lastProcessingDelayMs: procStep.rate,
             timestamp,
-            totalDecode,
-            totalProc
+            totalDecode: decodeStep.total,
+            totalProc: procStep.total
         }),
-        decodeMs: roundOrNull(decodeMs, 3),
+        decodeMs: decodeStep.rate,
         fps: roundOrNull(fps, 2),
         frameHeight: pickNum(inboundVideo, legacyTrack, 'frameHeight'),
         framesDecoded,
         framesDropped,
         framesReceived,
         frameWidth: pickNum(inboundVideo, legacyTrack, 'frameWidth'),
-        jbDelayMs: roundOrNull(jbDelayMs, 3),
-        processingDelayMs: roundOrNull(processingDelayMs, 3),
+        jbDelayMs: jbStep.rate,
+        processingDelayMs: procStep.rate,
         rttMs: rttSec === null ? null : roundOrNull(rttSec * 1000, 3)
     });
 }

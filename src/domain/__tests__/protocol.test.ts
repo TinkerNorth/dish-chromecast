@@ -226,6 +226,7 @@ describe('parseCommand', () => {
             command: {
                 audio: false,
                 audioRender: 'auto',
+                dcAudio: false,
                 hintMs: null,
                 mode: 'webrtc-media',
                 overlay: 'off',
@@ -233,7 +234,8 @@ describe('parseCommand', () => {
                 render: 'video',
                 requestId: 's1',
                 type: 'STREAM_START',
-                unorderedVideo: false
+                unorderedVideo: false,
+                videoSyncDelayMs: 0
             },
             ok: true
         });
@@ -247,18 +249,21 @@ describe('parseCommand', () => {
             parseCommand({
                 audio: true,
                 audioRender: 'webaudio',
+                dcAudio: true,
                 hintMs: 0,
                 mode: 'webrtc-media',
                 overlay: 'intro',
                 present: 'raf',
                 render: 'auto',
                 type: 'STREAM_START',
-                unorderedVideo: true
+                unorderedVideo: true,
+                videoSyncDelayMs: 80
             })
         ).toEqual({
             command: {
                 audio: true,
                 audioRender: 'webaudio',
+                dcAudio: true,
                 hintMs: 0,
                 mode: 'webrtc-media',
                 overlay: 'intro',
@@ -266,7 +271,8 @@ describe('parseCommand', () => {
                 render: 'video',
                 requestId: null,
                 type: 'STREAM_START',
-                unorderedVideo: true
+                unorderedVideo: true,
+                videoSyncDelayMs: 80
             },
             ok: true
         });
@@ -281,6 +287,7 @@ describe('parseCommand', () => {
             command: {
                 audio: false,
                 audioRender: 'auto',
+                dcAudio: false,
                 hintMs: null,
                 mode: 'webrtc-media',
                 overlay: 'off',
@@ -288,7 +295,8 @@ describe('parseCommand', () => {
                 render: 'video',
                 requestId: null,
                 type: 'STREAM_START',
-                unorderedVideo: false
+                unorderedVideo: false,
+                videoSyncDelayMs: 0
             },
             ok: true
         });
@@ -297,18 +305,21 @@ describe('parseCommand', () => {
             parseCommand({
                 audio: null,
                 audioRender: null,
+                dcAudio: null,
                 hintMs: null,
                 mode: 'webcodecs-dc',
                 overlay: null,
                 present: null,
                 render: null,
                 type: 'STREAM_START',
-                unorderedVideo: null
+                unorderedVideo: null,
+                videoSyncDelayMs: null
             })
         ).toEqual({
             command: {
                 audio: false,
                 audioRender: 'auto',
+                dcAudio: false,
                 hintMs: null,
                 mode: 'webcodecs-dc',
                 overlay: 'off',
@@ -316,7 +327,8 @@ describe('parseCommand', () => {
                 render: 'auto',
                 requestId: null,
                 type: 'STREAM_START',
-                unorderedVideo: false
+                unorderedVideo: false,
+                videoSyncDelayMs: 0
             },
             ok: true
         });
@@ -341,6 +353,7 @@ describe('parseCommand', () => {
                 command: {
                     audio: false,
                     audioRender: 'mstg',
+                    dcAudio: false,
                     hintMs: null,
                     mode: 'webcodecs-dc',
                     overlay: 'pinned',
@@ -348,7 +361,8 @@ describe('parseCommand', () => {
                     render,
                     requestId: null,
                     type: 'STREAM_START',
-                    unorderedVideo: true
+                    unorderedVideo: true,
+                    videoSyncDelayMs: 0
                 },
                 ok: true
             });
@@ -456,6 +470,18 @@ describe('parseCommand', () => {
         });
         expect(
             parseCommand({
+                dcAudio: 'yes',
+                mode: 'webrtc-media',
+                requestId: 'dc1',
+                type: 'STREAM_START'
+            })
+        ).toEqual({
+            error: 'dcAudio must be a boolean',
+            ok: false,
+            requestId: 'dc1'
+        });
+        expect(
+            parseCommand({
                 hintMs: 4001,
                 mode: 'webrtc-media',
                 type: 'STREAM_START'
@@ -465,6 +491,72 @@ describe('parseCommand', () => {
             ok: false,
             requestId: null
         });
+        expect(
+            parseCommand({
+                mode: 'webrtc-media',
+                type: 'STREAM_START',
+                videoSyncDelayMs: 501
+            })
+        ).toEqual({
+            error: 'videoSyncDelayMs must be an integer between 0 and 500',
+            ok: false,
+            requestId: null
+        });
+        expect(
+            parseCommand({
+                mode: 'webcodecs-dc',
+                type: 'STREAM_START',
+                videoSyncDelayMs: 12.5
+            })
+        ).toEqual({
+            error: 'videoSyncDelayMs must be an integer between 0 and 500',
+            ok: false,
+            requestId: null
+        });
+    });
+
+    test('parses and validates STREAM_SYNC_DELAY', () => {
+        expect(
+            parseCommand({
+                requestId: 'sync-1',
+                type: 'STREAM_SYNC_DELAY',
+                videoSyncDelayMs: 0
+            })
+        ).toEqual({
+            command: {
+                requestId: 'sync-1',
+                type: 'STREAM_SYNC_DELAY',
+                videoSyncDelayMs: 0
+            },
+            ok: true
+        });
+        expect(
+            parseCommand({
+                type: 'STREAM_SYNC_DELAY',
+                videoSyncDelayMs: 500
+            })
+        ).toEqual({
+            command: {
+                requestId: null,
+                type: 'STREAM_SYNC_DELAY',
+                videoSyncDelayMs: 500
+            },
+            ok: true
+        });
+
+        for (const bad of [undefined, null, -1, 501, 25.5, '50', Number.NaN]) {
+            expect(
+                parseCommand({
+                    requestId: 'bad-sync',
+                    type: 'STREAM_SYNC_DELAY',
+                    videoSyncDelayMs: bad
+                })
+            ).toEqual({
+                error: 'videoSyncDelayMs must be an integer between 0 and 500',
+                ok: false,
+                requestId: 'bad-sync'
+            });
+        }
     });
 
     test('parses and validates STREAM_ANSWER', () => {

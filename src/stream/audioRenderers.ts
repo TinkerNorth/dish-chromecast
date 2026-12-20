@@ -853,3 +853,31 @@ export function createWebCodecsAudioPipeline(
         }
     });
 }
+
+/**
+ * Read WebCodecs audio telemetry from an active pipeline, or return an empty
+ * frozen fallback carrying any pipeline initialization error.
+ * @param pipeline - Active audio pipeline, or null when inactive/failed.
+ * @param initError - Initialization error message, or null.
+ * @returns Frozen WebCodecsAudioMetrics snapshot.
+ */
+export function readWebCodecsAudioMetrics(
+    pipeline: WebCodecsAudioPipeline | null,
+    initError: string | null
+): WebCodecsAudioMetrics {
+    if (pipeline !== null) {
+        return pipeline.getMetrics();
+    }
+
+    return Object.freeze({
+        audioArrivalE2eP50Ms: null,
+        audioChannels: null,
+        audioCodec: null,
+        audioDecodeP50Ms: null,
+        audioError: initError,
+        audioFramesDecoded: 0,
+        audioFramesDropped: 0,
+        audioOutputLatencyMs: null,
+        audioRender: null
+    });
+}

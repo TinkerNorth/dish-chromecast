@@ -25,6 +25,7 @@ import {
 import { describeError, expectDefined } from '../domain/report';
 import {
     createWebCodecsAudioPipeline,
+    readWebCodecsAudioMetrics,
     type WebCodecsAudioPipeline
 } from './audioRenderers';
 import {
@@ -58,6 +59,7 @@ const FRAME_TIMESTAMP_STEP_US = 16_667;
 const KEYFRAME_MIN_INTERVAL_MS = 250;
 const MAX_DECODER_QUEUE_SIZE = 3;
 const MAX_DECODER_RECOVERIES = 5;
+const MAX_DELAYED_VIDEO_FRAMES = 32;
 const MAX_IN_FLIGHT_DECODE = 120;
 const MAX_PENDING_DURING_CONFIG = 4;
 const METRIC_WINDOW_SIZE = 256;
@@ -83,6 +85,12 @@ interface PendingConfigFrame {
     readonly hostDrawMs: number;
     readonly isKey: boolean;
     readonly payload: Uint8Array;
+}
+
+interface DelayedVideoFrame {
+    readonly frame: StreamVideoFrameLike;
+    readonly meta: InFlightDecodeMeta | undefined;
+    readonly targetPresentMs: number;
 }
 
 interface PendingRafFrame {
@@ -136,6 +144,7 @@ export async function startWebCodecsDcSession(
     const clockSync = createClockSync(16);
     const decodeFpsWindow = createFpsWindow();
     const decodeWindow = createSampleWindow(METRIC_WINDOW_SIZE);
+    const delayedFrames: DelayedVideoFrame[] = [];
     const drawWindow = createSampleWindow(METRIC_WINDOW_SIZE);
     const inFlightDecode = new Map<number, InFlightDecodeMeta>();
     const intervals: number[] = [];
@@ -181,6 +190,7 @@ export async function startWebCodecsDcSession(
     let qMax = 0;
     let rendered = false;
     let stopped = false;
+    let videoSyncDelayMs = request.videoSyncDelayMs;
     let waitingForKey = false;
 
     const notifyRendering = (): void => {
@@ -265,6 +275,59 @@ export async function startWebCodecsDcSession(
             }
         }
     };
+    const clearDelayedFrames = (): void => {
+        for (const entry of delayedFrames.splice(0)) {
+            entry.frame.close();
+        }
+    };
+    const presentFrame = (
+        frame: StreamVideoFrameLike,
+        meta: InFlightDecodeMeta | undefined
+    ): void => {
+        if (request.present === 'immediate') {
+            renderAndClose(frame, meta);
+        } else {
+            if (pendingRafEntry !== null) {
+                pendingRafEntry.frame.close();
+                framesDropped += 1;
+            }
+
+            pendingRafEntry = { frame, meta };
+        }
+    };
+    const drainDelayedFrames = (nowMs: number): void => {
+        let dueCount = 0;
+
+        while (dueCount < delayedFrames.length) {
+            const entry = expectDefined(
+                delayedFrames[dueCount],
+                'delayed video frame'
+            );
+
+            if (entry.targetPresentMs > nowMs) {
+                break;
+            }
+
+            dueCount += 1;
+        }
+
+        if (dueCount === 0) {
+            return;
+        }
+
+        const ready = delayedFrames.splice(0, dueCount);
+        const latest = expectDefined(
+            ready[ready.length - 1],
+            'ready video frame'
+        );
+
+        for (let idx = 0; idx < ready.length - 1; idx += 1) {
+            expectDefined(ready[idx], 'superseded delayed frame').frame.close();
+            framesDropped += 1;
+        }
+
+        presentFrame(latest.frame, latest.meta);
+    };
 
     let decoder: StreamVideoDecoderLike;
 
@@ -312,16 +375,30 @@ export async function startWebCodecsDcSession(
                     }
                 }
 
-                if (request.present === 'immediate') {
-                    renderAndClose(frame, meta);
-                } else {
-                    if (pendingRafEntry !== null) {
-                        pendingRafEntry.frame.close();
-                        framesDropped += 1;
-                    }
+                if (videoSyncDelayMs > 0) {
+                    const clientDrawMs =
+                        meta === undefined
+                            ? null
+                            : clockSync.hostToClientMs(meta.hostDrawMs);
+                    const targetPresentMs =
+                        (clientDrawMs ?? decodeDoneMs) + videoSyncDelayMs;
 
-                    pendingRafEntry = { frame, meta };
+                    if (targetPresentMs > decodeDoneMs) {
+                        if (delayedFrames.length >= MAX_DELAYED_VIDEO_FRAMES) {
+                            expectDefined(
+                                delayedFrames.shift(),
+                                'oldest delayed frame'
+                            ).frame.close();
+                            framesDropped += 1;
+                        }
+
+                        delayedFrames.push({ frame, meta, targetPresentMs });
+
+                        return;
+                    }
                 }
+
+                presentFrame(frame, meta);
             }
         });
 
@@ -335,6 +412,7 @@ export async function startWebCodecsDcSession(
         decoderConfiguredCodec = 0;
         videoTimestampAnchor.reset();
         waitingForKey = false;
+        clearDelayedFrames();
 
         if (pendingRafEntry !== null) {
             pendingRafEntry.frame.close();
@@ -369,6 +447,8 @@ export async function startWebCodecsDcSession(
         for (const id of intervals.splice(0)) {
             scope.clearInterval(id);
         }
+
+        clearDelayedFrames();
 
         if (pendingRafEntry !== null) {
             pendingRafEntry.frame.close();
@@ -574,6 +654,7 @@ export async function startWebCodecsDcSession(
             inFlightDecode.clear();
             videoTimestampAnchor.reset();
             waitingForKey = false;
+            clearDelayedFrames();
 
             if (pendingRafEntry !== null) {
                 pendingRafEntry.frame.close();
@@ -838,6 +919,10 @@ export async function startWebCodecsDcSession(
     );
 
     rafTracker.start(() => {
+        if (delayedFrames.length > 0) {
+            drainDelayedFrames(scope.performance.now());
+        }
+
         if (request.present === 'raf' && pendingRafEntry !== null) {
             const entry = pendingRafEntry;
 
@@ -886,17 +971,10 @@ export async function startWebCodecsDcSession(
             const decodeStats = decodeWindow.percentiles();
             const drawStats = drawWindow.percentiles();
             const presentStats = presentE2eWindow.percentiles();
-            const audioMetrics = audioPipeline?.getMetrics() ?? {
-                audioArrivalE2eP50Ms: null,
-                audioChannels: null,
-                audioCodec: null,
-                audioDecodeP50Ms: null,
-                audioError: audioInitError,
-                audioFramesDecoded: 0,
-                audioFramesDropped: 0,
-                audioOutputLatencyMs: null,
-                audioRender: null
-            };
+            const audioMetrics = readWebCodecsAudioMetrics(
+                audioPipeline,
+                audioInitError
+            );
             const metrics: WebCodecsDcMetrics = {
                 arrivalE2eP50Ms: arrivalE2eWindow.percentiles().p50,
                 audioArrivalE2eP50Ms: audioMetrics.audioArrivalE2eP50Ms,
@@ -945,6 +1023,27 @@ export async function startWebCodecsDcSession(
             );
         },
         sessionId: request.sessionId,
+        setSyncDelay: (nextDelayMs: number): void => {
+            if (stopped) {
+                return;
+            }
+
+            videoSyncDelayMs = nextDelayMs;
+
+            if (nextDelayMs === 0 && delayedFrames.length > 0) {
+                const latest = expectDefined(
+                    delayedFrames.pop(),
+                    'latest delayed frame'
+                );
+
+                for (const stale of delayedFrames.splice(0)) {
+                    stale.frame.close();
+                    framesDropped += 1;
+                }
+
+                presentFrame(latest.frame, latest.meta);
+            }
+        },
         stop
     });
 

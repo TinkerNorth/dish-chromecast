@@ -999,12 +999,21 @@ describe('createReceiver', () => {
                     Promise.resolve(
                         Object.freeze({
                             metrics: {
+                                audioArrivalE2eP50Ms: null,
+                                audioChannels: null,
+                                audioCodec: null,
                                 audioConcealedSamples: null,
+                                audioDecodeP50Ms: null,
+                                audioError: null,
+                                audioFramesDecoded: 0,
+                                audioFramesDropped: 0,
                                 audioJbDelayMs: null,
                                 audioJbMinDelayMs: null,
+                                audioOutputLatencyMs: null,
                                 audioPacketsLost: null,
                                 audioPacketsReceived: null,
                                 audioPlayoutDelayMs: null,
+                                audioRender: null,
                                 codec: 'video/H264',
                                 decodeMs: 1.5,
                                 e2eMinMs: 10.1,
@@ -1860,5 +1869,98 @@ describe('createReceiver', () => {
         expect(lateCase.overlay.rendered).toEqual([]);
         expect(lateCase.timers.pending()).toBe(0);
         expect(receiver).toBeDefined();
+    });
+
+    test('forwards dcAudio and videoSyncDelayMs on STREAM_START and handles STREAM_SYNC_DELAY with ownership and error guards', async () => {
+        let shouldThrow = false;
+        const { cast, stream } = setup({
+            streamOptions: {
+                onSetSyncDelay: (): void => {
+                    if (shouldThrow) {
+                        throw new Error('sync update failed');
+                    }
+                }
+            }
+        });
+
+        cast.emitReady(1);
+
+        // Idle STREAM_SYNC_DELAY returns inactive session error.
+        cast.deliver({
+            data: {
+                requestId: 'sync-idle',
+                type: 'STREAM_SYNC_DELAY',
+                videoSyncDelayMs: 40
+            },
+            senderId: 's1'
+        });
+        expect(cast.sent.slice(-1)[0]?.message).toEqual({
+            message: 'unknown or inactive stream session',
+            requestId: 'sync-idle',
+            type: 'ERROR'
+        });
+
+        cast.deliver({
+            data: {
+                audio: true,
+                dcAudio: true,
+                mode: 'webrtc-media',
+                requestId: 'start-hybrid',
+                type: 'STREAM_START',
+                videoSyncDelayMs: 50
+            },
+            senderId: 's1'
+        });
+        await flush();
+
+        expect(stream.starts[0]?.dcAudio).toBe(true);
+        expect(stream.starts[0]?.videoSyncDelayMs).toBe(50);
+
+        // Non-owner sender is refused.
+        cast.deliver({
+            data: {
+                requestId: 'sync-hijack',
+                type: 'STREAM_SYNC_DELAY',
+                videoSyncDelayMs: 80
+            },
+            senderId: 's2'
+        });
+        expect(cast.sent.slice(-1)[0]?.message).toEqual({
+            message: 'stream is owned by another sender',
+            requestId: 'sync-hijack',
+            type: 'ERROR'
+        });
+
+        // Owner updates live sync delay and receives STREAM_ACK.
+        cast.deliver({
+            data: {
+                requestId: 'sync-ok',
+                type: 'STREAM_SYNC_DELAY',
+                videoSyncDelayMs: 90
+            },
+            senderId: 's1'
+        });
+        expect(stream.syncDelays).toEqual([90]);
+        expect(cast.sent.slice(-1)[0]?.message).toEqual({
+            requestId: 'sync-ok',
+            sessionId: 's-1',
+            type: 'STREAM_ACK'
+        });
+
+        // Engine error replies with ERROR cleanly.
+        shouldThrow = true;
+        cast.deliver({
+            data: {
+                requestId: 'sync-err',
+                type: 'STREAM_SYNC_DELAY',
+                videoSyncDelayMs: 0
+            },
+            senderId: 's1'
+        });
+        expect(cast.sent.slice(-1)[0]?.message).toEqual({
+            message: 'sync update failed',
+            requestId: 'sync-err',
+            type: 'ERROR'
+        });
     });
 });

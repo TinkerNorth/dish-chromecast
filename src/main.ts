@@ -200,6 +200,13 @@ function createLazyStreamEngine(stage: StreamStagePort): StreamEnginePort {
 
             return loadedEngine.getMetrics();
         },
+        setSyncDelay: (videoSyncDelayMs: number): void => {
+            if (loadedEngine === null) {
+                throw new Error('unknown or inactive stream session');
+            }
+
+            loadedEngine.setSyncDelay(videoSyncDelayMs);
+        },
         start: (request: StreamStartRequest): Promise<StreamOfferResult> => {
             startToken += 1;
 
