@@ -71,6 +71,20 @@ describe('toBase64Url', () => {
         expect(encoded).toMatch(/^[A-Za-z0-9_-]+$/u);
         expect(fromBase64Url(encoded).toString('utf8')).toBe(text);
     });
+
+    test('encodes multi-chunk payloads across chunk and mod-3 boundaries identically to Node base64url', () => {
+        for (const length of [3071, 3072, 3073, 4095, 4096, 4097, 6144, 8192]) {
+            const bytes = new Uint8Array(length);
+
+            for (let index = 0; index < length; index += 1) {
+                bytes[index] = (index * 31 + 17) & 0xff;
+            }
+
+            expect(toBase64Url(bytes)).toBe(
+                Buffer.from(bytes).toString('base64url')
+            );
+        }
+    });
 });
 
 describe('encodeReport', () => {

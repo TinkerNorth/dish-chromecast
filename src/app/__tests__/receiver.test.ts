@@ -268,7 +268,7 @@ describe('createReceiver', () => {
         );
     });
 
-    test('shares one probe across overlapping requests, clears rows on rerun and restores phase accurately', async () => {
+    test('shares one probe across overlapping requests, caches the completed report for the session and restores phase accurately', async () => {
         let calls = 0;
         const { cast, screen } = setup({
             runProbe: (onSection) => {
@@ -308,16 +308,90 @@ describe('createReceiver', () => {
         ]);
 
         cast.emitReady(1);
-        cast.deliver({ data: { type: 'PROBE' }, senderId: 's1' });
+        cast.deliver({
+            data: { requestId: 'cached', type: 'PROBE' },
+            senderId: 's3'
+        });
+
+        expect(calls).toBe(1);
+        expect(screen.clearCalls()).toBe(1);
+        expect(screen.rows).toEqual([['screen', 'error: run-1']]);
+        expect(screen.statuses).toEqual([
+            'Starting',
+            'Probing this device',
+            'Starting',
+            'Ready'
+        ]);
+        expect(cast.sent.slice(-1)[0]).toEqual({
+            message: {
+                report: REPORT,
+                requestId: 'cached',
+                type: 'CAPABILITIES'
+            },
+            namespace: DISH_NAMESPACE,
+            senderId: 's3'
+        });
+        expect(Object.isFrozen(cast.sent.slice(-1)[0]?.message)).toBe(true);
+    });
+
+    test('delivers a report with failed sections to current waiters without caching it for subsequent PROBE requests', async () => {
+        const partialReport: CapabilityReport = {
+            ...REPORT,
+            sections: {
+                ...REPORT.sections,
+                webCodecs: { error: 'no answer within 10000 ms', ok: false }
+            }
+        };
+        let calls = 0;
+        const { cast } = setup({
+            runProbe: () => {
+                calls += 1;
+
+                return Promise.resolve(calls === 1 ? partialReport : REPORT);
+            }
+        });
+
+        cast.emitReady(1);
+        cast.deliver({
+            data: { requestId: 'p1', type: 'PROBE' },
+            senderId: 's1'
+        });
+        cast.deliver({
+            data: { requestId: 'p2', type: 'PROBE' },
+            senderId: 's2'
+        });
+        await flush();
+
+        expect(calls).toBe(1);
+        expect(cast.sent.map((entry) => entry.message)).toEqual([
+            { report: partialReport, requestId: 'p1', type: 'CAPABILITIES' },
+            { report: partialReport, requestId: 'p2', type: 'CAPABILITIES' }
+        ]);
+
+        cast.deliver({
+            data: { requestId: 'p3', type: 'PROBE' },
+            senderId: 's1'
+        });
         await flush();
 
         expect(calls).toBe(2);
-        expect(screen.clearCalls()).toBe(2);
-        expect(screen.rows).toEqual([['screen', 'error: run-2']]);
-        expect(screen.statuses.slice(-2)).toEqual([
-            'Probing this device',
-            'Ready'
-        ]);
+        expect(cast.sent[2]?.message).toEqual({
+            report: REPORT,
+            requestId: 'p3',
+            type: 'CAPABILITIES'
+        });
+
+        cast.deliver({
+            data: { requestId: 'p4', type: 'PROBE' },
+            senderId: 's2'
+        });
+
+        expect(calls).toBe(2);
+        expect(cast.sent[3]?.message).toEqual({
+            report: REPORT,
+            requestId: 'p4',
+            type: 'CAPABILITIES'
+        });
     });
 
     test('keeps phase probing synchronously after PROBE and when READY arrives mid-probe, restoring ready once done', async () => {
@@ -474,20 +548,28 @@ describe('createReceiver', () => {
             },
             { report: REPORT, requestId: 'r3', type: 'CAPABILITIES' }
         ]);
+        expect(screen.clearCalls()).toBe(3);
         expect(screen.statuses.slice(-2)).toEqual([
             'Probing this device',
             'Ready'
         ]);
+
+        cast.deliver({
+            data: { requestId: 'r4', type: 'PROBE' },
+            senderId: 's2'
+        });
+        expect(attempt).toBe(3);
+        expect(cast.sent.slice(-1)[0]?.message).toEqual({
+            report: REPORT,
+            requestId: 'r4',
+            type: 'CAPABILITIES'
+        });
     });
 
-    test('caps concurrent PROBE waiters at 16 and releases all waiter slots after resolved and rejected batches', async () => {
+    test('caps concurrent PROBE waiters at 16, releases all waiter slots across rejected and resolved batches and serves cached replies afterwards', async () => {
         expect(MAX_PROBE_WAITERS).toBe(16);
 
-        const batches = [
-            createDeferredProbe(),
-            createDeferredProbe(),
-            createDeferredProbe()
-        ];
+        const batches = [createDeferredProbe(), createDeferredProbe()];
         let batchIndex = 0;
         const { cast } = setup({
             runProbe: (onSection, signal) => {
@@ -505,7 +587,7 @@ describe('createReceiver', () => {
 
         for (let index = 1; index <= MAX_PROBE_WAITERS; index += 1) {
             cast.deliver({
-                data: { requestId: `r${String(index)}`, type: 'PROBE' },
+                data: { requestId: `f${String(index)}`, type: 'PROBE' },
                 senderId: 's1'
             });
         }
@@ -528,21 +610,25 @@ describe('createReceiver', () => {
         ]);
 
         await flush();
-        batches[0]?.resolve(REPORT);
+        batches[0]?.reject(new Error('batch failed'));
         await flush();
 
         expect(cast.sent).toHaveLength(MAX_PROBE_WAITERS + 1);
         expect(
             cast.sent
                 .slice(1)
-                .every((entry) => entry.message.type === 'CAPABILITIES')
+                .every(
+                    (entry) =>
+                        entry.message.type === 'ERROR' &&
+                        entry.message.message === 'batch failed'
+                )
         ).toBe(true);
 
         const afterFirstBatch = cast.sent.length;
 
         for (let index = 1; index <= MAX_PROBE_WAITERS; index += 1) {
             cast.deliver({
-                data: { requestId: `f${String(index)}`, type: 'PROBE' },
+                data: { requestId: `r${String(index)}`, type: 'PROBE' },
                 senderId: 's1'
             });
         }
@@ -559,28 +645,22 @@ describe('createReceiver', () => {
         });
 
         await flush();
-        batches[1]?.reject(new Error('batch failed'));
+        batches[1]?.resolve(REPORT);
         await flush();
 
         expect(cast.sent).toHaveLength(afterFirstBatch + MAX_PROBE_WAITERS + 1);
         expect(
             cast.sent
                 .slice(afterFirstBatch + 1)
-                .every(
-                    (entry) =>
-                        entry.message.type === 'ERROR' &&
-                        entry.message.message === 'batch failed'
-                )
+                .every((entry) => entry.message.type === 'CAPABILITIES')
         ).toBe(true);
 
         cast.deliver({
             data: { requestId: 'after-batches', type: 'PROBE' },
             senderId: 's1'
         });
-        await flush();
-        batches[2]?.resolve(REPORT);
-        await flush();
 
+        expect(batchIndex).toBe(2);
         expect(cast.sent.slice(-1)[0]?.message).toEqual({
             report: REPORT,
             requestId: 'after-batches',

@@ -4,7 +4,6 @@ import {
     roundOrNull
 } from '../domain/dhwc';
 import type { WebRtcMediaMetrics } from '../domain/protocol';
-import { deepFreeze } from '../domain/report';
 import {
     createMetaFrameTable,
     extractWebRtcStats,
@@ -371,8 +370,8 @@ export async function startWebRtcMediaSession(
                 rxInternalMs: rxInternalWindow.percentiles().p50
             };
 
-            return deepFreeze({
-                metrics,
+            return Object.freeze({
+                metrics: Object.freeze(metrics),
                 mode: 'webrtc-media',
                 sessionId: request.sessionId,
                 state: mapPeerState(pc)

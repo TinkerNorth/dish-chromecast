@@ -226,6 +226,89 @@ describe('collectWebCodecs', () => {
         });
     });
 
+    test('runs all 12 video and 4 audio decoder queries concurrently while preserving canonical key order', async () => {
+        const videoResolvers: ((supported: boolean) => void)[] = [];
+        const audioResolvers: ((supported: boolean) => void)[] = [];
+        const scope = createFakeScope({
+            AudioDecoder: {
+                isConfigSupported: () =>
+                    new Promise((resolve) => {
+                        audioResolvers.push((supported) => {
+                            resolve({ supported });
+                        });
+                    })
+            },
+            VideoDecoder: {
+                isConfigSupported: () =>
+                    new Promise((resolve) => {
+                        videoResolvers.push((supported) => {
+                            resolve({ supported });
+                        });
+                    })
+            }
+        });
+        const pending = collectWebCodecs(scope);
+
+        expect(videoResolvers).toHaveLength(12);
+        expect(audioResolvers).toHaveLength(4);
+
+        for (let index = videoResolvers.length - 1; index >= 0; index -= 1) {
+            videoResolvers[index]?.(index % 2 === 0);
+        }
+
+        for (let index = audioResolvers.length - 1; index >= 0; index -= 1) {
+            audioResolvers[index]?.(index >= 2);
+        }
+
+        const result = await pending;
+
+        expect(result).toEqual({
+            audio: {
+                aacStereo: false,
+                aacSurround: false,
+                opusStereo: true,
+                opusSurround: true
+            },
+            available: true,
+            video: {
+                av1: { any: true, hardware: false },
+                h264High: { any: true, hardware: false },
+                h264Main: { any: true, hardware: false },
+                hevcMain: { any: true, hardware: false },
+                vp8: { any: true, hardware: false },
+                vp9: { any: true, hardware: false }
+            }
+        });
+
+        if (typeof result === 'object' && result !== null) {
+            const video: unknown = Reflect.get(result, 'video');
+            const audio: unknown = Reflect.get(result, 'audio');
+
+            expect(
+                typeof video === 'object' && video !== null
+                    ? Object.keys(video)
+                    : []
+            ).toEqual([
+                'h264High',
+                'h264Main',
+                'hevcMain',
+                'vp8',
+                'vp9',
+                'av1'
+            ]);
+            expect(
+                typeof audio === 'object' && audio !== null
+                    ? Object.keys(audio)
+                    : []
+            ).toEqual([
+                'aacStereo',
+                'aacSurround',
+                'opusStereo',
+                'opusSurround'
+            ]);
+        }
+    });
+
     test('explains why WebCodecs is missing', async () => {
         await expect(
             collectWebCodecs(
@@ -680,7 +763,89 @@ describe('collectDecodingInfo', () => {
         expect(calls).toBe(12);
     });
 
-    test('stops early when cancelled', async () => {
+    test('runs 7 MSE + 1st WebRTC probes concurrently, then remaining 4 WebRTC probes concurrently in canonical order', async () => {
+        const pendingCalls: {
+            readonly config: MediaDecodingConfiguration;
+            readonly resolve: () => void;
+        }[] = [];
+        const scope = createFakeScope({
+            navigator: {
+                hardwareConcurrency: 4,
+                mediaCapabilities: {
+                    decodingInfo: (config) =>
+                        new Promise((resolve) => {
+                            pendingCalls.push({
+                                config,
+                                resolve: (): void => {
+                                    resolve({
+                                        powerEfficient:
+                                            config.type === 'media-source',
+                                        smooth: true,
+                                        supported: true
+                                    });
+                                }
+                            });
+                        })
+                },
+                userAgent: 'x'
+            }
+        });
+        const pending = collectDecodingInfo(scope);
+
+        expect(pendingCalls).toHaveLength(8);
+        expect(
+            pendingCalls.filter((item) => item.config.type === 'media-source')
+        ).toHaveLength(7);
+        expect(
+            pendingCalls.filter((item) => item.config.type === 'webrtc')
+        ).toHaveLength(1);
+
+        for (let index = pendingCalls.length - 1; index >= 0; index -= 1) {
+            pendingCalls[index]?.resolve();
+        }
+
+        await new Promise((resolve) => {
+            setTimeout(resolve, 0);
+        });
+
+        expect(pendingCalls).toHaveLength(12);
+
+        for (let index = pendingCalls.length - 1; index >= 8; index -= 1) {
+            pendingCalls[index]?.resolve();
+        }
+
+        const result = await pending;
+
+        expect(result).toMatchObject({
+            available: true,
+            webrtcSupported: true
+        });
+
+        if (typeof result === 'object' && result !== null) {
+            const results: unknown = Reflect.get(result, 'results');
+
+            expect(
+                typeof results === 'object' && results !== null
+                    ? Object.keys(results)
+                    : []
+            ).toEqual([
+                'mseH264_1080p60',
+                'mseHevc_1080p60',
+                'mseVp9_1080p60',
+                'mseAv1_1080p60',
+                'mseHevc_2160p60',
+                'mseVp9_2160p60',
+                'mseAv1_2160p60',
+                'webrtcH264_1080p60',
+                'webrtcH265_1080p60',
+                'webrtcVp8_1080p60',
+                'webrtcVp9_1080p60',
+                'webrtcAv1_1080p60'
+            ]);
+        }
+    });
+
+    test('stops early when cancelled in wave 1 or wave 2', async () => {
         const controller = createProbeCancelController();
         let calls = 0;
         const scope = createFakeScope({
@@ -708,6 +873,55 @@ describe('collectDecodingInfo', () => {
             available: true,
             results: {
                 mseH264_1080p60: {
+                    powerEfficient: true,
+                    smooth: true,
+                    supported: true
+                }
+            },
+            webrtcSupported: true
+        });
+
+        const wave2Controller = createProbeCancelController();
+        let wave2Calls = 0;
+        const wave2Scope = createFakeScope({
+            navigator: {
+                hardwareConcurrency: 4,
+                mediaCapabilities: {
+                    decodingInfo: (configuration) => {
+                        wave2Calls += 1;
+
+                        if (
+                            configuration.type === 'webrtc' &&
+                            configuration.video?.contentType === 'video/h265'
+                        ) {
+                            wave2Controller.cancel();
+                        }
+
+                        return Promise.resolve({
+                            powerEfficient: true,
+                            smooth: true,
+                            supported: true
+                        });
+                    }
+                },
+                userAgent: 'x'
+            }
+        });
+        const wave2Result = await collectDecodingInfo(
+            wave2Scope,
+            wave2Controller.signal
+        );
+
+        expect(wave2Calls).toBe(9);
+        expect(wave2Result).toMatchObject({
+            available: true,
+            results: {
+                webrtcH264_1080p60: {
+                    powerEfficient: true,
+                    smooth: true,
+                    supported: true
+                },
+                webrtcH265_1080p60: {
                     powerEfficient: true,
                     smooth: true,
                     supported: true

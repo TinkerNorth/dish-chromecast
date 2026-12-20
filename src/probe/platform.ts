@@ -24,6 +24,11 @@ const USER_AGENT_HINTS = Object.freeze([
 
 const UNMASKED_VENDOR_WEBGL = 0x9245;
 const UNMASKED_RENDERER_WEBGL = 0x9246;
+const WEBGL_CONTEXT_OPTIONS = Object.freeze({
+    antialias: false,
+    depth: false,
+    stencil: false
+});
 
 interface LoseContextExtension {
     readonly loseContext: () => void;
@@ -170,29 +175,30 @@ export function summarizeFrameStamps(stamps: readonly number[]): JsonValue {
         return { frames: stamps.length };
     }
 
-    const sorted = [...gaps].sort((left, right) => left - right);
+    gaps.sort((left, right) => left - right);
+
     const first = expectDefined(stamps[0], 'first frame stamp');
     const last = expectDefined(stamps[stamps.length - 1], 'last frame stamp');
     const spanMs = last - first;
-    const middle = Math.floor(sorted.length / 2);
-    const upperMedian = expectDefined(sorted[middle], 'median frame gap');
+    const middle = Math.floor(gaps.length / 2);
+    const upperMedian = expectDefined(gaps[middle], 'median frame gap');
     const median =
-        sorted.length % 2 === 1
+        gaps.length % 2 === 1
             ? upperMedian
-            : (expectDefined(sorted[middle - 1], 'lower median frame gap') +
+            : (expectDefined(gaps[middle - 1], 'lower median frame gap') +
                   upperMedian) /
               2;
-    const p95Index = Math.max(0, Math.ceil(0.95 * sorted.length) - 1);
+    const p95Index = Math.max(0, Math.ceil(0.95 * gaps.length) - 1);
 
     return {
         fps: spanMs > 0 ? roundTo((gaps.length * 1000) / spanMs, 1) : null,
         frames: stamps.length,
         gapMaxMs: roundTo(
-            expectDefined(sorted[sorted.length - 1], 'maximum frame gap'),
+            expectDefined(gaps[gaps.length - 1], 'maximum frame gap'),
             2
         ),
         gapP50Ms: roundTo(median, 2),
-        gapP95Ms: roundTo(expectDefined(sorted[p95Index], 'p95 frame gap'), 2)
+        gapP95Ms: roundTo(expectDefined(gaps[p95Index], 'p95 frame gap'), 2)
     };
 }
 
@@ -264,7 +270,8 @@ function releaseGlContext(context: GlContextLike): void {
 
 /**
  * Collect the WebGL renderer and the compressed texture formats it offers,
- * explicitly releasing the context afterwards.
+ * sizing the temporary canvas to 1x1 and explicitly releasing both the context
+ * and the backing store afterwards.
  * @param scope - Browser scope.
  * @returns WebGL version, GPU names, limits and compressed texture flags, or available false.
  */
@@ -275,14 +282,23 @@ export function collectWebGl(scope: ProbeScope): JsonValue {
         return { available: false };
     }
 
-    const webgl2 = canvas.getContext('webgl2');
-    const context = isGlContext(webgl2) ? webgl2 : canvas.getContext('webgl');
+    canvas.width = 1;
+    canvas.height = 1;
 
-    if (!isGlContext(context)) {
-        return { available: false };
-    }
+    let context: GlContextLike | null = null;
 
     try {
+        const webgl2 = canvas.getContext('webgl2', WEBGL_CONTEXT_OPTIONS);
+        const candidate = isGlContext(webgl2)
+            ? webgl2
+            : canvas.getContext('webgl', WEBGL_CONTEXT_OPTIONS);
+
+        if (!isGlContext(candidate)) {
+            return { available: false };
+        }
+
+        context = candidate;
+
         const debug =
             context.getExtension('WEBGL_debug_renderer_info') !== null;
 
@@ -309,7 +325,12 @@ export function collectWebGl(scope: ProbeScope): JsonValue {
             webgl2: context === webgl2
         };
     } finally {
-        releaseGlContext(context);
+        if (context !== null) {
+            releaseGlContext(context);
+        }
+
+        canvas.width = 0;
+        canvas.height = 0;
     }
 }
 
@@ -466,7 +487,8 @@ export async function collectAudio(
 
 /**
  * Tell whether a 2D canvas can draw without waiting for the compositor,
- * returning false if canvas creation or context inspection throws.
+ * sizing the temporary canvas to 1x1, zeroing it in finally and returning
+ * false if canvas creation or context inspection throws.
  * @param scope - Browser scope.
  * @returns True when a desynchronized context was granted.
  */
@@ -478,12 +500,20 @@ function lowLatencyCanvas(scope: ProbeScope): boolean {
             return false;
         }
 
-        const context = canvas.getContext('2d', { desynchronized: true });
+        canvas.width = 1;
+        canvas.height = 1;
 
-        return (
-            isCanvas2d(context) &&
-            context.getContextAttributes()?.desynchronized === true
-        );
+        try {
+            const context = canvas.getContext('2d', { desynchronized: true });
+
+            return (
+                isCanvas2d(context) &&
+                context.getContextAttributes()?.desynchronized === true
+            );
+        } finally {
+            canvas.width = 0;
+            canvas.height = 0;
+        }
     } catch {
         return false;
     }

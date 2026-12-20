@@ -20,6 +20,11 @@ export function summarizeOutcome(
     const text = outcome.ok
         ? JSON.stringify(outcome.value).replace(/"/gu, '')
         : `error: ${outcome.error}`;
+
+    if (text.length <= maxLength) {
+        return text;
+    }
+
     const characters = Array.from(text);
 
     if (characters.length <= maxLength) {

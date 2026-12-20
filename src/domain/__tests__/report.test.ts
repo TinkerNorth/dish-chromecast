@@ -67,6 +67,18 @@ describe('deepFreeze', () => {
         expect(Object.isFrozen(container)).toBe(true);
         expect(container.bytes).toEqual(new Uint8Array([3, 4]));
     });
+
+    test('still freezes mutable descendants reachable through a shallowly frozen parent', () => {
+        const child = { count: 1 };
+        const shallowParent = Object.freeze({ child });
+
+        expect(Object.isFrozen(shallowParent)).toBe(true);
+        expect(Object.isFrozen(child)).toBe(false);
+
+        deepFreeze(shallowParent);
+
+        expect(Object.isFrozen(child)).toBe(true);
+    });
 });
 
 describe('describeError', () => {

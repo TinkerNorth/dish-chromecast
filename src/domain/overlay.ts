@@ -5,11 +5,17 @@ import type {
     WebCodecsDcMetrics,
     WebRtcMediaMetrics
 } from './protocol';
-import { deepFreeze } from './report';
 
 export const OVERLAY_INTRO_HOLD_MS = 8000;
 export const OVERLAY_INTRO_FADE_MS = 1200;
 export const OVERLAY_REFRESH_MS = 500;
+
+const HIDDEN_OVERLAY_MODEL: OverlayViewModel = Object.freeze({
+    badges: Object.freeze([]),
+    lines: Object.freeze([]),
+    phase: 'hidden',
+    title: 'Dish'
+});
 
 export type OverlayPhase = 'fading' | 'hidden' | 'visible';
 
@@ -196,12 +202,7 @@ export function buildOverlayViewModel(
     const title = 'Dish';
 
     if (phase === 'hidden') {
-        return deepFreeze({
-            badges: [],
-            lines: [],
-            phase,
-            title
-        });
+        return HIDDEN_OVERLAY_MODEL;
     }
 
     const { metrics } = snapshot;
@@ -215,9 +216,9 @@ export function buildOverlayViewModel(
             badges.push('WEBRTC');
         }
 
-        return deepFreeze({
-            badges,
-            lines: [`STATE ${snapshot.state.toUpperCase()}`],
+        return Object.freeze({
+            badges: Object.freeze(badges),
+            lines: Object.freeze([`STATE ${snapshot.state.toUpperCase()}`]),
             phase,
             title
         });
@@ -271,9 +272,9 @@ export function buildOverlayViewModel(
             );
         }
 
-        return deepFreeze({
-            badges,
-            lines,
+        return Object.freeze({
+            badges: Object.freeze(badges),
+            lines: Object.freeze(lines),
             phase,
             title
         });
@@ -303,9 +304,9 @@ export function buildOverlayViewModel(
         lines.push(`AUD JB ${formatMs(metrics.audioJbDelayMs)}`);
     }
 
-    return deepFreeze({
-        badges,
-        lines,
+    return Object.freeze({
+        badges: Object.freeze(badges),
+        lines: Object.freeze(lines),
         phase,
         title
     });

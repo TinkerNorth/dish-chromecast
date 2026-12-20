@@ -69,6 +69,7 @@ fn fsMain(in: VsOut) -> @location(0) vec4<f32> {
 }
 `;
 
+const MAX_MSTG_VIDEO_IN_FLIGHT_WRITES = 4;
 const WEBGPU_CLEAR_COLOR = Object.freeze({ a: 1, b: 0, g: 0, r: 0 });
 
 /**
@@ -170,8 +171,12 @@ function create2dRenderer(
         throw new Error('2D canvas context unavailable');
     }
 
+    let lastHeight = 0;
+    let lastWidth = 0;
+
     return Object.freeze({
         destroy: (): void => {
+            canvas.resize(0, 0);
             stage.clear();
         },
         kind: '2d',
@@ -181,10 +186,12 @@ function create2dRenderer(
             }
 
             if (
-                canvas.getWidth() !== frame.displayWidth ||
-                canvas.getHeight() !== frame.displayHeight
+                lastWidth !== frame.displayWidth ||
+                lastHeight !== frame.displayHeight
             ) {
-                canvas.resize(frame.displayWidth, frame.displayHeight);
+                lastWidth = frame.displayWidth;
+                lastHeight = frame.displayHeight;
+                canvas.resize(lastWidth, lastHeight);
             }
 
             rawContext.drawImage(
@@ -238,8 +245,10 @@ function createWebGl2Renderer(
     }
 
     const vao = rawGl.createVertexArray();
+    let lastHeight = 0;
     let lastTexHeight = 0;
     let lastTexWidth = 0;
+    let lastWidth = 0;
     let texture = rawGl.createTexture();
 
     rawGl.useProgram(program);
@@ -253,6 +262,7 @@ function createWebGl2Renderer(
             rawGl.deleteVertexArray(vao);
             rawGl.deleteProgram(program);
             releaseWebGl2Context(rawGl);
+            canvas.resize(0, 0);
             stage.clear();
         },
         kind: 'webgl2',
@@ -262,11 +272,13 @@ function createWebGl2Renderer(
             }
 
             if (
-                canvas.getWidth() !== frame.displayWidth ||
-                canvas.getHeight() !== frame.displayHeight
+                lastWidth !== frame.displayWidth ||
+                lastHeight !== frame.displayHeight
             ) {
-                canvas.resize(frame.displayWidth, frame.displayHeight);
-                rawGl.viewport(0, 0, frame.displayWidth, frame.displayHeight);
+                lastWidth = frame.displayWidth;
+                lastHeight = frame.displayHeight;
+                canvas.resize(lastWidth, lastHeight);
+                rawGl.viewport(0, 0, lastWidth, lastHeight);
             }
 
             const texWidth = frame.codedWidth ?? frame.displayWidth;
@@ -357,11 +369,14 @@ async function createWebGpuRenderer(
         minFilter: 'linear'
     });
     const adapterInfo = readWebGpuAdapterInfo(adapter);
+    let lastHeight = 0;
+    let lastWidth = 0;
 
     return Object.freeze({
         destroy: (): void => {
             rawContext.unconfigure?.();
             device.destroy();
+            canvas.resize(0, 0);
             stage.clear();
         },
         kind: 'webgpu',
@@ -371,10 +386,12 @@ async function createWebGpuRenderer(
             }
 
             if (
-                canvas.getWidth() !== frame.displayWidth ||
-                canvas.getHeight() !== frame.displayHeight
+                lastWidth !== frame.displayWidth ||
+                lastHeight !== frame.displayHeight
             ) {
-                canvas.resize(frame.displayWidth, frame.displayHeight);
+                lastWidth = frame.displayWidth;
+                lastHeight = frame.displayHeight;
+                canvas.resize(lastWidth, lastHeight);
                 rawContext.configure(canvasConfig);
             }
 
@@ -409,22 +426,6 @@ async function createWebGpuRenderer(
 }
 
 /**
- * Write a cloned VideoFrame to an MSTG writer and close the clone if write fails.
- * @param writer - MediaStreamTrackGenerator writable stream writer.
- * @param clone - Cloned VideoFrame owned by this write call.
- */
-async function writeMstgFrame(
-    writer: StreamMstgWriterLike,
-    clone: StreamVideoFrameLike
-): Promise<void> {
-    try {
-        await writer.write(clone);
-    } catch {
-        clone.close();
-    }
-}
-
-/**
  * Close an MSTG writer cleanly, swallowing close races during teardown.
  * @param writer - MediaStreamTrackGenerator writable stream writer.
  */
@@ -437,7 +438,9 @@ async function closeMstgWriter(writer: StreamMstgWriterLike): Promise<void> {
 }
 
 /**
- * Create a MediaStreamTrackGenerator renderer feeding a fullscreen video element.
+ * Create a MediaStreamTrackGenerator renderer feeding a fullscreen video
+ * element with bounded in-flight write backpressure so slow video sinks never
+ * exhaust hardware VideoFrame surface pools.
  * @param scope - Injected browser scope.
  * @param stage - Stage container port.
  * @param webgpuAdapter - Probed WebGPU adapter metadata.
@@ -463,8 +466,28 @@ function createMstgRenderer(
     video.setSrcObject(stream);
     void video.play();
 
+    let destroyed = false;
+    let inFlightWrites = 0;
+
+    const writeMstgFrame = async (
+        clone: StreamVideoFrameLike
+    ): Promise<void> => {
+        try {
+            await writer.write(clone);
+        } catch {
+            clone.close();
+        } finally {
+            inFlightWrites -= 1;
+        }
+    };
+
     return Object.freeze({
         destroy: (): void => {
+            if (destroyed) {
+                return;
+            }
+
+            destroyed = true;
             void closeMstgWriter(writer);
             generator.stop();
             video.pause();
@@ -473,9 +496,17 @@ function createMstgRenderer(
         },
         kind: 'mstg',
         render: (frame: StreamVideoFrameLike): void => {
+            if (
+                destroyed ||
+                inFlightWrites >= MAX_MSTG_VIDEO_IN_FLIGHT_WRITES
+            ) {
+                return;
+            }
+
             const clone = frame.clone();
 
-            void writeMstgFrame(writer, clone);
+            inFlightWrites += 1;
+            void writeMstgFrame(clone);
         },
         webgpuAdapter
     });

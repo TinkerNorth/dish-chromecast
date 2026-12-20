@@ -40,9 +40,25 @@ export interface FakeGlContext {
     readonly VERSION: number;
 }
 
+export interface FakeCanvasCall {
+    readonly contextId: string;
+    readonly height: number;
+    readonly options: object | undefined;
+    readonly width: number;
+}
+
+export interface FakeCanvas {
+    readonly calls: FakeCanvasCall[];
+    readonly getContext: (contextId: string, options?: object) => unknown;
+    height: number;
+    width: number;
+}
+
 export interface FakeCanvasOptions {
     readonly context2d?: unknown;
     readonly desynchronized2d?: boolean | undefined;
+    readonly onGetContext?:
+        ((contextId: string, options?: object) => unknown) | undefined;
     readonly webgl?: unknown;
     readonly webgl2?: unknown;
 }
@@ -149,13 +165,27 @@ export function createFakeGl(options: FakeGlOptions): FakeGlContext {
 }
 
 /**
- * Create a fake canvas element whose 2D context respects the desynchronized option.
+ * Create a fake canvas element starting at HTML's 300x150 default, recording
+ * dimensions and options on every getContext call.
  * @param options - The contexts getContext hands out.
- * @returns An object shaped like a canvas.
+ * @returns An object shaped like a canvas with recorded calls and mutable dimensions.
  */
-export function createFakeCanvas(options: FakeCanvasOptions): object {
-    return {
+export function createFakeCanvas(options: FakeCanvasOptions): FakeCanvas {
+    const calls: FakeCanvasCall[] = [];
+    const canvas: FakeCanvas = {
+        calls,
         getContext: (contextId: string, contextOptions?: object): unknown => {
+            calls.push({
+                contextId,
+                height: canvas.height,
+                options: contextOptions,
+                width: canvas.width
+            });
+
+            if (options.onGetContext !== undefined) {
+                return options.onGetContext(contextId, contextOptions);
+            }
+
             if (contextId === '2d') {
                 if (options.context2d !== undefined) {
                     return options.context2d;
@@ -189,8 +219,12 @@ export function createFakeCanvas(options: FakeCanvasOptions): object {
             }
 
             return null;
-        }
+        },
+        height: 150,
+        width: 300
     };
+
+    return canvas;
 }
 
 /**

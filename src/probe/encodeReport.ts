@@ -8,6 +8,7 @@ export interface EncodeReportRuntime {
 
 const BASE64URL_ALPHABET =
     'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+const BASE64URL_CHUNK_SIZE = 4096;
 
 /**
  * Encode bytes as unpadded base64url (RFC 4648 section 5) in pure ES2021 so
@@ -16,25 +17,52 @@ const BASE64URL_ALPHABET =
  * @returns Text safe in a URL query.
  */
 export function toBase64Url(bytes: Uint8Array): string {
-    const output: string[] = [];
+    const codes = new Uint8Array(Math.ceil((bytes.length * 4) / 3));
     let buffer = 0;
-    let bits = 0;
+    let count = 0;
+    let write = 0;
 
     for (const byte of bytes) {
-        buffer = ((buffer & 0x0f) << 8) | byte;
-        bits += 8;
+        buffer = (buffer << 8) | byte;
+        count += 1;
 
-        while (bits >= 6) {
-            bits -= 6;
-            output.push(BASE64URL_ALPHABET.charAt((buffer >> bits) & 0x3f));
+        if (count === 3) {
+            codes[write] = BASE64URL_ALPHABET.charCodeAt((buffer >> 18) & 0x3f);
+            codes[write + 1] = BASE64URL_ALPHABET.charCodeAt(
+                (buffer >> 12) & 0x3f
+            );
+            codes[write + 2] = BASE64URL_ALPHABET.charCodeAt(
+                (buffer >> 6) & 0x3f
+            );
+            codes[write + 3] = BASE64URL_ALPHABET.charCodeAt(buffer & 0x3f);
+            write += 4;
+            buffer = 0;
+            count = 0;
         }
     }
 
-    if (bits > 0) {
-        output.push(BASE64URL_ALPHABET.charAt((buffer << (6 - bits)) & 0x3f));
+    if (count === 1) {
+        codes[write] = BASE64URL_ALPHABET.charCodeAt((buffer >> 2) & 0x3f);
+        codes[write + 1] = BASE64URL_ALPHABET.charCodeAt((buffer << 4) & 0x3f);
+    } else if (count === 2) {
+        codes[write] = BASE64URL_ALPHABET.charCodeAt((buffer >> 10) & 0x3f);
+        codes[write + 1] = BASE64URL_ALPHABET.charCodeAt((buffer >> 4) & 0x3f);
+        codes[write + 2] = BASE64URL_ALPHABET.charCodeAt((buffer << 2) & 0x3f);
     }
 
-    return output.join('');
+    let output = '';
+
+    for (
+        let offset = 0;
+        offset < codes.length;
+        offset += BASE64URL_CHUNK_SIZE
+    ) {
+        output += String.fromCharCode(
+            ...codes.subarray(offset, offset + BASE64URL_CHUNK_SIZE)
+        );
+    }
+
+    return output;
 }
 
 /**

@@ -65,7 +65,22 @@ const MSE_TYPES = Object.freeze([
 const HD = Object.freeze({ bitrate: 20_000_000, height: 1080, width: 1920 });
 const UHD = Object.freeze({ bitrate: 40_000_000, height: 2160, width: 3840 });
 
-const DECODING_CASES = Object.freeze([
+interface DecodingSize {
+    readonly bitrate: number;
+    readonly height: number;
+    readonly width: number;
+}
+
+type DecodingCase = readonly [
+    string,
+    'media-source' | 'webrtc',
+    string,
+    DecodingSize
+];
+
+const FIRST_WEBRTC_NAME = 'webrtcH264_1080p60';
+
+const INITIAL_DECODING_CASES: readonly DecodingCase[] = Object.freeze([
     ['mseH264_1080p60', 'media-source', 'video/mp4; codecs="avc1.64002a"', HD],
     [
         'mseHevc_1080p60',
@@ -98,12 +113,15 @@ const DECODING_CASES = Object.freeze([
         'video/mp4; codecs="av01.0.13M.08"',
         UHD
     ],
-    ['webrtcH264_1080p60', 'webrtc', 'video/h264', HD],
+    [FIRST_WEBRTC_NAME, 'webrtc', 'video/h264', HD]
+]);
+
+const EXTRA_WEBRTC_DECODING_CASES: readonly DecodingCase[] = Object.freeze([
     ['webrtcH265_1080p60', 'webrtc', 'video/h265', HD],
     ['webrtcVp8_1080p60', 'webrtc', 'video/vp8', HD],
     ['webrtcVp9_1080p60', 'webrtc', 'video/vp9', HD],
     ['webrtcAv1_1080p60', 'webrtc', 'video/av1', HD]
-] as const);
+]);
 
 const PLAY_TYPES = Object.freeze([
     ['h264Mp4', 'video/mp4; codecs="avc1.64002a"'],
@@ -179,9 +197,40 @@ async function audioSupport(
 }
 
 /**
- * Collect which video and audio codecs WebCodecs decodes, querying both
- * `'no-preference'` and `'prefer-hardware'` for video and stopping early if
- * cancelled so timed-out probes do not keep queueing decoder checks.
+ * Pair a video codec name with its resolved `'no-preference'` and
+ * `'prefer-hardware'` decoder answers.
+ * @param name - Report key for this video codec.
+ * @param anyPromise - Pending `'no-preference'` check.
+ * @param hardwarePromise - Pending `'prefer-hardware'` check.
+ * @returns Key-value entry preserving report key order.
+ */
+async function videoCodecEntry(
+    name: string,
+    anyPromise: Promise<JsonValue>,
+    hardwarePromise: Promise<JsonValue>
+): Promise<readonly [string, JsonValue]> {
+    const [any, hardware] = await Promise.all([anyPromise, hardwarePromise]);
+
+    return [name, { any, hardware }];
+}
+
+/**
+ * Pair an audio codec name with its resolved decoder answer.
+ * @param name - Report key for this audio codec.
+ * @param supportPromise - Pending audio support check.
+ * @returns Key-value entry preserving report key order.
+ */
+async function audioCodecEntry(
+    name: string,
+    supportPromise: Promise<JsonValue>
+): Promise<readonly [string, JsonValue]> {
+    return [name, await supportPromise];
+}
+
+/**
+ * Collect which video and audio codecs WebCodecs decodes, running all 12
+ * video and 4 audio decoder queries concurrently while preserving canonical
+ * output ordering and stopping dispatch early if cancelled.
  * @param scope - Browser scope.
  * @param signal - Optional cancellation signal.
  * @returns Per-codec video and audio answers, or why WebCodecs is missing.
@@ -201,29 +250,29 @@ export async function collectWebCodecs(
         };
     }
 
-    const video: Record<string, JsonValue> = {};
+    const videoTasks: Promise<readonly [string, JsonValue]>[] = [];
 
     for (const [name, codec] of VIDEO_CODECS) {
         if (isCancelled(signal)) {
             break;
         }
 
-        const any = await videoSupport(VideoDecoder, codec, 'no-preference');
+        const anyPromise = videoSupport(VideoDecoder, codec, 'no-preference');
 
         if (isCancelled(signal)) {
             break;
         }
 
-        const hardware = await videoSupport(
+        const hardwarePromise = videoSupport(
             VideoDecoder,
             codec,
             'prefer-hardware'
         );
 
-        video[name] = { any, hardware };
+        videoTasks.push(videoCodecEntry(name, anyPromise, hardwarePromise));
     }
 
-    const audio: Record<string, JsonValue> = {};
+    const audioTasks: Promise<readonly [string, JsonValue]>[] = [];
 
     if (AudioDecoder !== undefined) {
         for (const audioCase of AUDIO_CODECS) {
@@ -231,12 +280,26 @@ export async function collectWebCodecs(
                 break;
             }
 
-            audio[audioCase.name] = await audioSupport(AudioDecoder, audioCase);
+            audioTasks.push(
+                audioCodecEntry(
+                    audioCase.name,
+                    audioSupport(AudioDecoder, audioCase)
+                )
+            );
         }
     }
 
+    const [videoEntries, audioEntries] = await Promise.all([
+        Promise.all(videoTasks),
+        Promise.all(audioTasks)
+    ]);
+    const video: Record<string, JsonValue> = Object.fromEntries(videoEntries);
+
     return {
-        audio: AudioDecoder === undefined ? null : audio,
+        audio:
+            AudioDecoder === undefined
+                ? null
+                : Object.fromEntries(audioEntries),
         available: true,
         video
     };
@@ -292,7 +355,60 @@ async function decodingCase(
 }
 
 /**
+ * Query one decodingInfo case and pair the report key with its result.
+ * @param capabilities - navigator.mediaCapabilities.
+ * @param entry - Case tuple describing the stream.
+ * @returns Key-value entry preserving canonical ordering.
+ */
+async function decodingEntry(
+    capabilities: MediaCapabilitiesLike,
+    entry: DecodingCase
+): Promise<readonly [string, JsonValue]> {
+    const [name, type, contentType, size] = entry;
+    const answer = await decodingCase(capabilities, {
+        type,
+        video: {
+            bitrate: size.bitrate,
+            contentType,
+            framerate: 60,
+            height: size.height,
+            width: size.width
+        }
+    });
+
+    return [name, answer];
+}
+
+/**
+ * Dispatch a batch of decodingInfo queries concurrently, stopping dispatch
+ * early if cancelled, and resolve them in canonical input order.
+ * @param capabilities - navigator.mediaCapabilities.
+ * @param cases - Decoding cases to query concurrently.
+ * @param signal - Optional cancellation signal.
+ * @returns Resolved key-value entries in input order.
+ */
+function runDecodingBatch(
+    capabilities: MediaCapabilitiesLike,
+    cases: readonly DecodingCase[],
+    signal?: ProbeCancelSignal
+): Promise<(readonly [string, JsonValue])[]> {
+    const tasks: Promise<readonly [string, JsonValue]>[] = [];
+
+    for (const entry of cases) {
+        if (isCancelled(signal)) {
+            break;
+        }
+
+        tasks.push(decodingEntry(capabilities, entry));
+    }
+
+    return Promise.all(tasks);
+}
+
+/**
  * Collect whether 60 fps streams decode smoothly through MSE and WebRTC.
+ * Runs all 7 MSE cases and the first WebRTC case concurrently; if WebRTC
+ * decodingInfo is supported, runs the remaining 4 WebRTC cases concurrently.
  * Stops querying further WebRTC entries when the browser rejects the `'webrtc'`
  * decoding type (such as Chrome 90) so reports stay compact, and stops early
  * when cancelled.
@@ -310,42 +426,41 @@ export async function collectDecodingInfo(
         return { available: false };
     }
 
+    const initialEntries = await runDecodingBatch(
+        capabilities,
+        INITIAL_DECODING_CASES,
+        signal
+    );
     const results: Record<string, JsonValue> = {};
-    let checkedWebrtc = false;
+    let sawFirstWebrtc = false;
     let webrtcSupported = true;
 
-    for (const [name, type, contentType, size] of DECODING_CASES) {
-        if (isCancelled(signal)) {
-            break;
-        }
-
-        const answer = await decodingCase(capabilities, {
-            type,
-            video: {
-                bitrate: size.bitrate,
-                contentType,
-                framerate: 60,
-                height: size.height,
-                width: size.width
-            }
-        });
-
-        if (type === 'webrtc') {
-            const isFirstWebrtc = !checkedWebrtc;
-
-            checkedWebrtc = true;
+    for (const [name, answer] of initialEntries) {
+        if (name === FIRST_WEBRTC_NAME) {
+            sawFirstWebrtc = true;
 
             if (
-                isFirstWebrtc &&
                 typeof answer === 'string' &&
                 answer.toLowerCase().includes('webrtc')
             ) {
                 webrtcSupported = false;
-                break;
+                continue;
             }
         }
 
         results[name] = answer;
+    }
+
+    if (sawFirstWebrtc && webrtcSupported) {
+        const extraEntries = await runDecodingBatch(
+            capabilities,
+            EXTRA_WEBRTC_DECODING_CASES,
+            signal
+        );
+
+        for (const [name, answer] of extraEntries) {
+            results[name] = answer;
+        }
     }
 
     return { available: true, results, webrtcSupported };

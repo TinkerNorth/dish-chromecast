@@ -306,6 +306,45 @@ describe('createWebCodecsRenderer', () => {
             setTimeout(resolve, 0);
         });
         expect(failStage.clearCalls()).toBe(1);
+
+        const capEnv = createFakeStreamEnv({ mstgDeferWrites: true });
+        const capStage = createFakeStage();
+        const capRenderer = await createWebCodecsRenderer(
+            'mstg',
+            capEnv.scope,
+            capStage.port,
+            null
+        );
+        const queuedFrames = Array.from({ length: 6 }, (_, index) =>
+            createFakeVideoFrame(index + 1)
+        );
+
+        for (const item of queuedFrames) {
+            capRenderer.render(item);
+        }
+
+        expect(capEnv.mstgGenerators[0]?.written).toHaveLength(4);
+        expect(queuedFrames[4]?.clones).toHaveLength(0);
+        expect(queuedFrames[5]?.clones).toHaveLength(0);
+
+        capEnv.mstgGenerators[0]?.resolveWrites();
+        await new Promise((resolve) => {
+            setTimeout(resolve, 0);
+        });
+
+        const afterDrain = createFakeVideoFrame(7);
+
+        capRenderer.render(afterDrain);
+        expect(capEnv.mstgGenerators[0]?.written).toHaveLength(5);
+
+        capRenderer.destroy();
+        capRenderer.destroy();
+
+        const afterDestroy = createFakeVideoFrame(8);
+
+        capRenderer.render(afterDestroy);
+        expect(afterDestroy.clones).toHaveLength(0);
+        expect(capEnv.mstgGenerators[0]?.written).toHaveLength(5);
     });
 
     test('resolves auto renderer in order mstg -> webgl2 -> 2d when earlier backends are unavailable or throw', async () => {
