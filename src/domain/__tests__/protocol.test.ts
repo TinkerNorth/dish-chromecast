@@ -1,20 +1,18 @@
 import { describe, expect, test } from 'vitest';
 import {
+    DISH_NAMESPACE,
     isStreamOverlayMode,
     isWebCodecsAudioRenderMode,
     isWebCodecsRenderMode,
     isWebCodecsRenderRequest,
-    NORTHERN_LIGHT_NAMESPACE,
     parseCommand,
     type KeyframeReason,
     type StreamKeyframeOutgoing
 } from '../protocol';
 
-describe('NORTHERN_LIGHT_NAMESPACE', () => {
+describe('DISH_NAMESPACE', () => {
     test('is a Cast custom namespace', () => {
-        expect(NORTHERN_LIGHT_NAMESPACE).toBe(
-            'urn:x-cast:com.tinkernorth.northernlight'
-        );
+        expect(DISH_NAMESPACE).toBe('urn:x-cast:com.tinkernorth.dish');
     });
 });
 

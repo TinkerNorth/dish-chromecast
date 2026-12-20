@@ -5,7 +5,7 @@ import {
     OVERLAY_REFRESH_MS
 } from '../domain/overlay';
 import {
-    NORTHERN_LIGHT_NAMESPACE,
+    DISH_NAMESPACE,
     parseCommand,
     type OutgoingMessage,
     type ReceiverPhase,
@@ -60,7 +60,7 @@ export interface Receiver {
 }
 
 /**
- * Create the Cast receiver: it answers the Northern Light namespace, shares one
+ * Create the Cast receiver: it answers the Dish Cast namespace, shares one
  * cancellable probe run across overlapping requests, bounds pending probe
  * waiters, coordinates single-owner WebRTC/WebCodecs streaming sessions and
  * closes once its senders are gone.
@@ -98,7 +98,7 @@ export function createReceiver(deps: ReceiverDependencies): Receiver {
     const reply = (senderId: string, message: OutgoingMessage): void => {
         try {
             deps.castRuntime.sendCustomMessage(
-                NORTHERN_LIGHT_NAMESPACE,
+                DISH_NAMESPACE,
                 senderId,
                 deepFreeze(message)
             );
@@ -611,9 +611,7 @@ export function createReceiver(deps: ReceiverDependencies): Receiver {
             }
 
             started = true;
-            deps.renderer.setVersion(
-                `Northern Light Cast receiver ${deps.version}`
-            );
+            deps.renderer.setVersion(`Dish Cast receiver ${deps.version}`);
             showPhase('starting', 'Starting');
 
             try {
@@ -664,11 +662,11 @@ export function createReceiver(deps: ReceiverDependencies): Receiver {
                 );
                 cleanups.push(
                     deps.castRuntime.addCustomMessageListener(
-                        NORTHERN_LIGHT_NAMESPACE,
+                        DISH_NAMESPACE,
                         onMessage
                     )
                 );
-                deps.castRuntime.start(NORTHERN_LIGHT_NAMESPACE);
+                deps.castRuntime.start(DISH_NAMESPACE);
             } catch (error) {
                 shutdown();
                 throw error;

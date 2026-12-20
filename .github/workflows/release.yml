@@ -200,8 +200,8 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p release-assets
-          archive="northernlight-chromecast-${RELEASE_VERSION}.zip"
-          sbom="northernlight-chromecast-${RELEASE_VERSION}.cdx.json"
+          archive="dish-chromecast-${RELEASE_VERSION}.zip"
+          sbom="dish-chromecast-${RELEASE_VERSION}.cdx.json"
 
           (cd dist && zip -qrX "../release-assets/${archive}" .)
           npm sbom --sbom-format=cyclonedx > "release-assets/${sbom}"
@@ -358,8 +358,8 @@ jobs:
             exit 1
           fi
 
-          archive="release-assets/northernlight-chromecast-${RELEASE_VERSION}.zip"
-          sbom="release-assets/northernlight-chromecast-${RELEASE_VERSION}.cdx.json"
+          archive="release-assets/dish-chromecast-${RELEASE_VERSION}.zip"
+          sbom="release-assets/dish-chromecast-${RELEASE_VERSION}.cdx.json"
           checksums="release-assets/SHA256SUMS.txt"
           notes="release-assets/RELEASE_NOTES.md"
 

@@ -1,4 +1,4 @@
-import { roundOrNull } from '../domain/nlwc';
+import { roundOrNull } from '../domain/dhwc';
 import type { StreamIceOutgoing } from '../domain/protocol';
 import type {
     StreamIceInput,

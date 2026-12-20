@@ -1,11 +1,11 @@
 import { describe, expect, test } from 'vitest';
 import {
     createClockSync,
-    NLWA_CODEC_ID,
-    NLWA_FLAG,
-    type NlwaChannels,
-    type NlwaPacket
-} from '../../domain/nlwc';
+    DHWA_CODEC_ID,
+    DHWA_FLAG,
+    type DhwaChannels,
+    type DhwaPacket
+} from '../../domain/dhwc';
 import {
     createFakeAudioData,
     createFakeStage,
@@ -29,13 +29,13 @@ async function flush(): Promise<void> {
 }
 
 /**
- * Build a minimal frozen NlwaPacket for pipeline tests.
+ * Build a minimal frozen DhwaPacket for pipeline tests.
  * @param overrides - Partial field overrides.
- * @returns Frozen NlwaPacket.
+ * @returns Frozen DhwaPacket.
  */
 function makePacket(
     overrides: Partial<{
-        readonly channels: NlwaChannels;
+        readonly channels: DhwaChannels;
         readonly codec: number;
         readonly flags: number;
         readonly frameId: number;
@@ -43,12 +43,12 @@ function makePacket(
         readonly payload: Uint8Array;
         readonly sampleRate: number;
     }> = {}
-): NlwaPacket {
+): DhwaPacket {
     const payload = overrides.payload ?? new Uint8Array([0x01, 0x02, 0x03]);
 
     return Object.freeze({
         channels: overrides.channels ?? 2,
-        codec: overrides.codec ?? NLWA_CODEC_ID.OPUS,
+        codec: overrides.codec ?? DHWA_CODEC_ID.OPUS,
         flags: overrides.flags ?? 0,
         frameId: overrides.frameId ?? 0,
         hostCaptureMs: overrides.hostCaptureMs ?? 5000,
@@ -379,7 +379,7 @@ describe('createWebCodecsAudioPipeline', () => {
         pipeline.pushPacket(
             makePacket({
                 channels: 6,
-                codec: NLWA_CODEC_ID.OPUS,
+                codec: DHWA_CODEC_ID.OPUS,
                 flags: 0,
                 frameId: 10,
                 hostCaptureMs: 5001,
@@ -399,7 +399,7 @@ describe('createWebCodecsAudioPipeline', () => {
         pipeline.pushPacket(
             makePacket({
                 channels: 6,
-                codec: NLWA_CODEC_ID.OPUS,
+                codec: DHWA_CODEC_ID.OPUS,
                 flags: 0,
                 frameId: 10,
                 hostCaptureMs: 5001
@@ -409,7 +409,7 @@ describe('createWebCodecsAudioPipeline', () => {
         pipeline.pushPacket(
             makePacket({
                 channels: 6,
-                codec: NLWA_CODEC_ID.OPUS,
+                codec: DHWA_CODEC_ID.OPUS,
                 flags: 0,
                 frameId: 11,
                 hostCaptureMs: 5021
@@ -419,8 +419,8 @@ describe('createWebCodecsAudioPipeline', () => {
         pipeline.pushPacket(
             makePacket({
                 channels: 6,
-                codec: NLWA_CODEC_ID.OPUS,
-                flags: NLWA_FLAG.KEY,
+                codec: DHWA_CODEC_ID.OPUS,
+                flags: DHWA_FLAG.KEY,
                 frameId: 13,
                 hostCaptureMs: 5061
             }),
@@ -480,7 +480,7 @@ describe('createWebCodecsAudioPipeline', () => {
         pipeline.pushPacket(
             makePacket({
                 channels: 6,
-                codec: NLWA_CODEC_ID.OPUS,
+                codec: DHWA_CODEC_ID.OPUS,
                 flags: 0,
                 frameId: 14,
                 hostCaptureMs: 5066
@@ -492,7 +492,7 @@ describe('createWebCodecsAudioPipeline', () => {
         pipeline.pushPacket(
             makePacket({
                 channels: 2,
-                codec: NLWA_CODEC_ID.OPUS,
+                codec: DHWA_CODEC_ID.OPUS,
                 flags: 0,
                 frameId: 15
             }),
@@ -512,8 +512,8 @@ describe('createWebCodecsAudioPipeline', () => {
         pipeline.pushPacket(
             makePacket({
                 channels: 2,
-                codec: NLWA_CODEC_ID.AAC,
-                flags: NLWA_FLAG.DESC,
+                codec: DHWA_CODEC_ID.AAC,
+                flags: DHWA_FLAG.DESC,
                 frameId: 0,
                 payload: descA
             }),
@@ -522,8 +522,8 @@ describe('createWebCodecsAudioPipeline', () => {
         pipeline.pushPacket(
             makePacket({
                 channels: 2,
-                codec: NLWA_CODEC_ID.AAC,
-                flags: NLWA_FLAG.KEY,
+                codec: DHWA_CODEC_ID.AAC,
+                flags: DHWA_FLAG.KEY,
                 frameId: 16,
                 payload: new Uint8Array([0x21, 0x00])
             }),
@@ -541,8 +541,8 @@ describe('createWebCodecsAudioPipeline', () => {
         pipeline.pushPacket(
             makePacket({
                 channels: 2,
-                codec: NLWA_CODEC_ID.AAC,
-                flags: NLWA_FLAG.DESC,
+                codec: DHWA_CODEC_ID.AAC,
+                flags: DHWA_FLAG.DESC,
                 frameId: 0,
                 payload: new Uint8Array([0x11, 0x90])
             }),
@@ -551,8 +551,8 @@ describe('createWebCodecsAudioPipeline', () => {
         pipeline.pushPacket(
             makePacket({
                 channels: 2,
-                codec: NLWA_CODEC_ID.AAC,
-                flags: NLWA_FLAG.KEY,
+                codec: DHWA_CODEC_ID.AAC,
+                flags: DHWA_FLAG.KEY,
                 frameId: 17,
                 payload: new Uint8Array([0x21, 0x01])
             }),
@@ -564,8 +564,8 @@ describe('createWebCodecsAudioPipeline', () => {
         pipeline.pushPacket(
             makePacket({
                 channels: 2,
-                codec: NLWA_CODEC_ID.AAC,
-                flags: NLWA_FLAG.DESC,
+                codec: DHWA_CODEC_ID.AAC,
+                flags: DHWA_FLAG.DESC,
                 frameId: 0,
                 payload: descB
             }),
@@ -574,8 +574,8 @@ describe('createWebCodecsAudioPipeline', () => {
         pipeline.pushPacket(
             makePacket({
                 channels: 2,
-                codec: NLWA_CODEC_ID.AAC,
-                flags: NLWA_FLAG.KEY,
+                codec: DHWA_CODEC_ID.AAC,
+                flags: DHWA_FLAG.KEY,
                 frameId: 18,
                 payload: new Uint8Array([0x21, 0x02])
             }),
@@ -587,8 +587,8 @@ describe('createWebCodecsAudioPipeline', () => {
         pipeline.pushPacket(
             makePacket({
                 channels: 2,
-                codec: NLWA_CODEC_ID.AAC,
-                flags: NLWA_FLAG.DESC,
+                codec: DHWA_CODEC_ID.AAC,
+                flags: DHWA_FLAG.DESC,
                 frameId: 0,
                 payload: descLong
             }),
@@ -597,8 +597,8 @@ describe('createWebCodecsAudioPipeline', () => {
         pipeline.pushPacket(
             makePacket({
                 channels: 2,
-                codec: NLWA_CODEC_ID.AAC,
-                flags: NLWA_FLAG.KEY,
+                codec: DHWA_CODEC_ID.AAC,
+                flags: DHWA_FLAG.KEY,
                 frameId: 19,
                 payload: new Uint8Array([0x21, 0x03])
             }),
@@ -610,8 +610,8 @@ describe('createWebCodecsAudioPipeline', () => {
         pipeline.pushPacket(
             makePacket({
                 channels: 2,
-                codec: NLWA_CODEC_ID.AAC,
-                flags: NLWA_FLAG.KEY,
+                codec: DHWA_CODEC_ID.AAC,
+                flags: DHWA_FLAG.KEY,
                 frameId: 20,
                 payload: new Uint8Array([0xff, 0xf1, 0x50, 0x80, 0x00, 0x1f]),
                 sampleRate: 44_100
@@ -625,8 +625,8 @@ describe('createWebCodecsAudioPipeline', () => {
         pipeline.pushPacket(
             makePacket({
                 channels: 2,
-                codec: NLWA_CODEC_ID.AAC,
-                flags: NLWA_FLAG.DESC,
+                codec: DHWA_CODEC_ID.AAC,
+                flags: DHWA_FLAG.DESC,
                 frameId: 0,
                 payload: new Uint8Array([0x12, 0x10]),
                 sampleRate: 44_100
@@ -636,8 +636,8 @@ describe('createWebCodecsAudioPipeline', () => {
         pipeline.pushPacket(
             makePacket({
                 channels: 2,
-                codec: NLWA_CODEC_ID.AAC,
-                flags: NLWA_FLAG.KEY,
+                codec: DHWA_CODEC_ID.AAC,
+                flags: DHWA_FLAG.KEY,
                 frameId: 21,
                 payload: new Uint8Array([0x21, 0x04]),
                 sampleRate: 44_100
@@ -650,8 +650,8 @@ describe('createWebCodecsAudioPipeline', () => {
         pipeline.pushPacket(
             makePacket({
                 channels: 6,
-                codec: NLWA_CODEC_ID.AAC,
-                flags: NLWA_FLAG.KEY,
+                codec: DHWA_CODEC_ID.AAC,
+                flags: DHWA_FLAG.KEY,
                 frameId: 22,
                 payload: new Uint8Array([0x21, 0x05]),
                 sampleRate: 48_000
@@ -668,8 +668,8 @@ describe('createWebCodecsAudioPipeline', () => {
         pipeline.pushPacket(
             makePacket({
                 channels: 6,
-                codec: NLWA_CODEC_ID.AAC,
-                flags: NLWA_FLAG.KEY,
+                codec: DHWA_CODEC_ID.AAC,
+                flags: DHWA_FLAG.KEY,
                 frameId: 23
             }),
             1104
@@ -681,8 +681,8 @@ describe('createWebCodecsAudioPipeline', () => {
             pipeline.pushPacket(
                 makePacket({
                     channels: 6,
-                    codec: NLWA_CODEC_ID.AAC,
-                    flags: NLWA_FLAG.KEY,
+                    codec: DHWA_CODEC_ID.AAC,
+                    flags: DHWA_FLAG.KEY,
                     frameId
                 }),
                 1200 + frameId
@@ -736,7 +736,7 @@ describe('createWebCodecsAudioPipeline', () => {
 
         pipeline.pushPacket(
             makePacket({
-                codec: NLWA_CODEC_ID.AAC,
+                codec: DHWA_CODEC_ID.AAC,
                 frameId: 2,
                 payload: new Uint8Array([0x21, 0x00]),
                 sampleRate: 25_000

@@ -116,7 +116,7 @@ describe('buildOverlayViewModel', () => {
             badges: [],
             lines: [],
             phase: 'hidden',
-            title: 'Northern Light'
+            title: 'Dish'
         });
         expect(Object.isFrozen(offModel)).toBe(true);
         expect(Object.isFrozen(offModel.badges)).toBe(true);
@@ -146,7 +146,7 @@ describe('buildOverlayViewModel', () => {
             badges: [],
             lines: ['STATE IDLE'],
             phase: 'visible',
-            title: 'Northern Light'
+            title: 'Dish'
         });
 
         const wcConnecting = buildOverlayViewModel(
@@ -159,7 +159,7 @@ describe('buildOverlayViewModel', () => {
             badges: ['WC-DC'],
             lines: ['STATE CONNECTING'],
             phase: 'fading',
-            title: 'Northern Light'
+            title: 'Dish'
         });
 
         const webrtcStarting = buildOverlayViewModel(
@@ -172,7 +172,7 @@ describe('buildOverlayViewModel', () => {
             badges: ['WEBRTC'],
             lines: ['STATE STARTING'],
             phase: 'visible',
-            title: 'Northern Light'
+            title: 'Dish'
         });
     });
 
@@ -205,7 +205,7 @@ describe('buildOverlayViewModel', () => {
                 'AUD DEC 0.7ms  E2E 9.4ms  DROP 1'
             ],
             phase: 'visible',
-            title: 'Northern Light'
+            title: 'Dish'
         });
         expect(Object.isFrozen(fullAudioMstg)).toBe(true);
 
@@ -332,7 +332,7 @@ describe('buildOverlayViewModel', () => {
                 'AUD JB 18.5ms'
             ],
             phase: 'visible',
-            title: 'Northern Light'
+            title: 'Dish'
         });
 
         const sparse = buildOverlayViewModel(
@@ -362,7 +362,7 @@ describe('buildOverlayViewModel', () => {
             badges: ['WEBRTC', 'VIDEO'],
             lines: ['FPS 59.5  E2E --  RTT --', 'DEC --  JB --  DROP 0'],
             phase: 'visible',
-            title: 'Northern Light'
+            title: 'Dish'
         });
     });
 });

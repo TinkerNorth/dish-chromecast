@@ -65,7 +65,7 @@ describe('toBase64Url', () => {
     });
 
     test('round-trips non-ASCII UTF-8 bytes cleanly', () => {
-        const text = 'café 🎬 日本語 — Cast';
+        const text = 'café 🎬 日本語 - Cast';
         const encoded = toBase64Url(encodeUtf8(text));
 
         expect(encoded).toMatch(/^[A-Za-z0-9_-]+$/u);

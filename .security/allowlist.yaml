@@ -1,4 +1,4 @@
-# Vulnerability allowlist for northernlight-chromecast.
+# Vulnerability allowlist for dish-chromecast.
 #
 # Each entry MUST have all four fields. Any entry past `expires` fails CI
 # (see .github/workflows/_security.yml -> allowlist-expiry).

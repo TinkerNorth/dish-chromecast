@@ -1,4 +1,4 @@
-name: 'northernlight-chromecast CodeQL configuration'
+name: 'dish-chromecast CodeQL configuration'
 
 queries:
   # security-and-quality already includes the security-extended query suite.

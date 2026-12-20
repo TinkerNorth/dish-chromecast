@@ -1,16 +1,16 @@
 import { describe, expect, test } from 'vitest';
 import {
-    chunkNlwcFrame,
+    chunkDhwcFrame,
+    DHPP_KIND_PING,
+    DHPP_KIND_PONG,
+    DHWA_CODEC_ID,
+    DHWA_FLAG,
+    DHWC_CODEC_ID,
+    DHWC_FLAG,
     encodeClockPacket,
-    encodeNlwaPacket,
-    encodeNlwcChunk,
-    NLPP_KIND_PING,
-    NLPP_KIND_PONG,
-    NLWA_CODEC_ID,
-    NLWA_FLAG,
-    NLWC_CODEC_ID,
-    NLWC_FLAG
-} from '../../domain/nlwc';
+    encodeDhwaPacket,
+    encodeDhwcChunk
+} from '../../domain/dhwc';
 import type { StreamKeyframeOutgoing } from '../../domain/protocol';
 import {
     createFakeAudioData,
@@ -82,7 +82,7 @@ describe('startWebCodecsDcSession', () => {
         ).rejects.toThrow('Unsupported WebCodecs renderer: video');
     });
 
-    test('decodes NLWC chunks, syncs NLPP clock, renders immediate frames, always closes frames and reports metrics', async () => {
+    test('decodes DHWC chunks, syncs DHPP clock, renders immediate frames, always closes frames and reports metrics', async () => {
         const env = createFakeStreamEnv();
         const stage = createFakeStage();
         let renderingCalls = 0;
@@ -129,7 +129,7 @@ describe('startWebCodecsDcSession', () => {
             encodeClockPacket({
                 clientT0Ms: 998,
                 hostNowMs: 5000,
-                kind: NLPP_KIND_PING,
+                kind: DHPP_KIND_PING,
                 seq: 1
             })
         );
@@ -137,7 +137,7 @@ describe('startWebCodecsDcSession', () => {
             encodeClockPacket({
                 clientT0Ms: 998,
                 hostNowMs: 5000,
-                kind: NLPP_KIND_PONG,
+                kind: DHPP_KIND_PONG,
                 seq: 1
             })
         );
@@ -145,11 +145,11 @@ describe('startWebCodecsDcSession', () => {
         videoDc?.emitMessage('not-binary');
         videoDc?.emitMessage(new Uint8Array([1, 2, 3]));
 
-        const deltaBeforeKey = encodeNlwcChunk(
+        const deltaBeforeKey = encodeDhwcChunk(
             {
                 chunkCount: 1,
                 chunkIdx: 0,
-                codec: NLWC_CODEC_ID.H264_AVCC,
+                codec: DHWC_CODEC_ID.H264_AVCC,
                 flags: 0,
                 frameId: 0,
                 hostDrawMs: 5001
@@ -159,12 +159,12 @@ describe('startWebCodecsDcSession', () => {
 
         videoDc?.emitMessage(deltaBeforeKey);
 
-        const descMsg = encodeNlwcChunk(
+        const descMsg = encodeDhwcChunk(
             {
                 chunkCount: 1,
                 chunkIdx: 0,
-                codec: NLWC_CODEC_ID.H264_AVCC,
-                flags: NLWC_FLAG.DESC,
+                codec: DHWC_CODEC_ID.H264_AVCC,
+                flags: DHWC_FLAG.DESC,
                 frameId: 0,
                 hostDrawMs: 5002
             },
@@ -173,10 +173,10 @@ describe('startWebCodecsDcSession', () => {
 
         videoDc?.emitMessage(descMsg);
 
-        const keyChunks = chunkNlwcFrame(
+        const keyChunks = chunkDhwcFrame(
             {
-                codec: NLWC_CODEC_ID.H264_AVCC,
-                flags: NLWC_FLAG.KEY,
+                codec: DHWC_CODEC_ID.H264_AVCC,
+                flags: DHWC_FLAG.KEY,
                 frameId: 1,
                 hostDrawMs: 5003,
                 payload: new Uint8Array([10, 11, 12, 13, 14])
@@ -188,11 +188,11 @@ describe('startWebCodecsDcSession', () => {
 
         for (let idx = 2; idx <= 20; idx += 1) {
             videoDc?.emitMessage(
-                encodeNlwcChunk(
+                encodeDhwcChunk(
                     {
                         chunkCount: 1,
                         chunkIdx: 0,
-                        codec: NLWC_CODEC_ID.H264_AVCC,
+                        codec: DHWC_CODEC_ID.H264_AVCC,
                         flags: 0,
                         frameId: idx,
                         hostDrawMs: 5003 + idx
@@ -210,11 +210,11 @@ describe('startWebCodecsDcSession', () => {
 
         decoder?.setDecodeQueueSize(3);
         videoDc?.emitMessage(
-            encodeNlwcChunk(
+            encodeDhwcChunk(
                 {
                     chunkCount: 1,
                     chunkIdx: 0,
-                    codec: NLWC_CODEC_ID.H264_AVCC,
+                    codec: DHWC_CODEC_ID.H264_AVCC,
                     flags: 0,
                     frameId: 1,
                     hostDrawMs: 5005
@@ -223,11 +223,11 @@ describe('startWebCodecsDcSession', () => {
             )
         );
         videoDc?.emitMessage(
-            encodeNlwcChunk(
+            encodeDhwcChunk(
                 {
                     chunkCount: 1,
                     chunkIdx: 0,
-                    codec: NLWC_CODEC_ID.H264_AVCC,
+                    codec: DHWC_CODEC_ID.H264_AVCC,
                     flags: 0,
                     frameId: 25,
                     hostDrawMs: 5010
@@ -238,11 +238,11 @@ describe('startWebCodecsDcSession', () => {
 
         decoder?.setDecodeThrows(true);
         videoDc?.emitMessage(
-            encodeNlwcChunk(
+            encodeDhwcChunk(
                 {
                     chunkCount: 1,
                     chunkIdx: 0,
-                    codec: NLWC_CODEC_ID.H264_AVCC,
+                    codec: DHWC_CODEC_ID.H264_AVCC,
                     flags: 0,
                     frameId: 26,
                     hostDrawMs: 5011
@@ -296,11 +296,11 @@ describe('startWebCodecsDcSession', () => {
 
         for (let frameId = 30; frameId <= 160; frameId += 1) {
             videoDc?.emitMessage(
-                encodeNlwcChunk(
+                encodeDhwcChunk(
                     {
                         chunkCount: 1,
                         chunkIdx: 0,
-                        codec: NLWC_CODEC_ID.H264_AVCC,
+                        codec: DHWC_CODEC_ID.H264_AVCC,
                         flags: 0,
                         frameId,
                         hostDrawMs: 5000 + frameId
@@ -380,12 +380,12 @@ describe('startWebCodecsDcSession', () => {
         const clockDc = pc?.channels.find((ch) => ch.label === 'clock');
 
         videoDc?.emitMessage(
-            encodeNlwcChunk(
+            encodeDhwcChunk(
                 {
                     chunkCount: 1,
                     chunkIdx: 0,
                     codec: 99,
-                    flags: NLWC_FLAG.KEY,
+                    flags: DHWC_FLAG.KEY,
                     frameId: 1,
                     hostDrawMs: 10
                 },
@@ -395,12 +395,12 @@ describe('startWebCodecsDcSession', () => {
         await flush();
 
         videoDc?.emitMessage(
-            encodeNlwcChunk(
+            encodeDhwcChunk(
                 {
                     chunkCount: 1,
                     chunkIdx: 0,
-                    codec: NLWC_CODEC_ID.HEVC_AVCC,
-                    flags: NLWC_FLAG.KEY,
+                    codec: DHWC_CODEC_ID.HEVC_AVCC,
+                    flags: DHWC_FLAG.KEY,
                     frameId: 2,
                     hostDrawMs: 11
                 },
@@ -410,12 +410,12 @@ describe('startWebCodecsDcSession', () => {
         await flush();
 
         videoDc?.emitMessage(
-            encodeNlwcChunk(
+            encodeDhwcChunk(
                 {
                     chunkCount: 1,
                     chunkIdx: 0,
-                    codec: NLWC_CODEC_ID.VP9,
-                    flags: NLWC_FLAG.KEY,
+                    codec: DHWC_CODEC_ID.VP9,
+                    flags: DHWC_FLAG.KEY,
                     frameId: 3,
                     hostDrawMs: 12
                 },
@@ -425,11 +425,11 @@ describe('startWebCodecsDcSession', () => {
 
         for (let idx = 4; idx <= 22; idx += 1) {
             videoDc?.emitMessage(
-                encodeNlwcChunk(
+                encodeDhwcChunk(
                     {
                         chunkCount: 1,
                         chunkIdx: 0,
-                        codec: NLWC_CODEC_ID.VP9,
+                        codec: DHWC_CODEC_ID.VP9,
                         flags: 0,
                         frameId: idx,
                         hostDrawMs: 12 + idx
@@ -456,7 +456,7 @@ describe('startWebCodecsDcSession', () => {
             encodeClockPacket({
                 clientT0Ms: 998,
                 hostNowMs: 10,
-                kind: NLPP_KIND_PONG,
+                kind: DHPP_KIND_PONG,
                 seq: 1
             })
         );
@@ -475,11 +475,11 @@ describe('startWebCodecsDcSession', () => {
         expect(fPendingOnStop.closedCount()).toBe(1);
 
         videoDc?.emitMessage(
-            encodeNlwcChunk(
+            encodeDhwcChunk(
                 {
                     chunkCount: 1,
                     chunkIdx: 0,
-                    codec: NLWC_CODEC_ID.VP9,
+                    codec: DHWC_CODEC_ID.VP9,
                     flags: 0,
                     frameId: 30,
                     hostDrawMs: 50
@@ -567,12 +567,12 @@ describe('startWebCodecsDcSession', () => {
         );
 
         videoDc?.emitMessage(
-            encodeNlwcChunk(
+            encodeDhwcChunk(
                 {
                     chunkCount: 1,
                     chunkIdx: 0,
-                    codec: NLWC_CODEC_ID.H264_ANNEXB,
-                    flags: NLWC_FLAG.KEY,
+                    codec: DHWC_CODEC_ID.H264_ANNEXB,
+                    flags: DHWC_FLAG.KEY,
                     frameId: 1,
                     hostDrawMs: 1
                 },
@@ -607,12 +607,12 @@ describe('startWebCodecsDcSession', () => {
         unsupportedEnv.pcs[0]?.channels
             .find((ch) => ch.label === 'video')
             ?.emitMessage(
-                encodeNlwcChunk(
+                encodeDhwcChunk(
                     {
                         chunkCount: 1,
                         chunkIdx: 0,
-                        codec: NLWC_CODEC_ID.VP9,
-                        flags: NLWC_FLAG.KEY,
+                        codec: DHWC_CODEC_ID.VP9,
+                        flags: DHWC_FLAG.KEY,
                         frameId: 1,
                         hostDrawMs: 1
                     },
@@ -655,11 +655,11 @@ describe('startWebCodecsDcSession', () => {
         audioDc?.emitMessage('ignored-text');
         audioDc?.emitMessage(new Uint8Array([1, 2, 3]));
         audioDc?.emitMessage(
-            encodeNlwaPacket(
+            encodeDhwaPacket(
                 {
                     channels: 2,
-                    codec: NLWA_CODEC_ID.OPUS,
-                    flags: NLWA_FLAG.KEY,
+                    codec: DHWA_CODEC_ID.OPUS,
+                    flags: DHWA_FLAG.KEY,
                     frameId: 1,
                     hostCaptureMs: 5000,
                     sampleRate: 48_000
@@ -673,11 +673,11 @@ describe('startWebCodecsDcSession', () => {
 
         pc?.emitDataChannel(remoteAudioDc);
         remoteAudioDc.emitMessage(
-            encodeNlwaPacket(
+            encodeDhwaPacket(
                 {
                     channels: 2,
-                    codec: NLWA_CODEC_ID.OPUS,
-                    flags: NLWA_FLAG.KEY,
+                    codec: DHWA_CODEC_ID.OPUS,
+                    flags: DHWA_FLAG.KEY,
                     frameId: 2,
                     hostCaptureMs: 5020,
                     sampleRate: 48_000
@@ -734,11 +734,11 @@ describe('startWebCodecsDcSession', () => {
         const audioDc = pc?.channels.find((ch) => ch.label === 'audio');
 
         audioDc?.emitMessage(
-            encodeNlwaPacket(
+            encodeDhwaPacket(
                 {
                     channels: 2,
-                    codec: NLWA_CODEC_ID.OPUS,
-                    flags: NLWA_FLAG.KEY,
+                    codec: DHWA_CODEC_ID.OPUS,
+                    flags: DHWA_FLAG.KEY,
                     frameId: 1,
                     hostCaptureMs: 5000,
                     sampleRate: 48_000
@@ -747,12 +747,12 @@ describe('startWebCodecsDcSession', () => {
             )
         );
         videoDc?.emitMessage(
-            encodeNlwcChunk(
+            encodeDhwcChunk(
                 {
                     chunkCount: 1,
                     chunkIdx: 0,
-                    codec: NLWC_CODEC_ID.VP9,
-                    flags: NLWC_FLAG.KEY,
+                    codec: DHWC_CODEC_ID.VP9,
+                    flags: DHWC_FLAG.KEY,
                     frameId: 1,
                     hostDrawMs: 5000
                 },
@@ -817,11 +817,11 @@ describe('startWebCodecsDcSession', () => {
 
         // Send incomplete 2-chunk frame on 'video-u', advance >= 80 ms, sweep -> STREAM_KEYFRAME.
         videoUDc?.emitMessage(
-            encodeNlwcChunk(
+            encodeDhwcChunk(
                 {
                     chunkCount: 2,
                     chunkIdx: 0,
-                    codec: NLWC_CODEC_ID.H264_AVCC,
+                    codec: DHWC_CODEC_ID.H264_AVCC,
                     flags: 0,
                     frameId: 7,
                     hostDrawMs: 100
@@ -845,12 +845,12 @@ describe('startWebCodecsDcSession', () => {
         const desc1080 = new Uint8Array([0x01, 0x64, 0x00, 0x2a]);
 
         videoDc?.emitMessage(
-            encodeNlwcChunk(
+            encodeDhwcChunk(
                 {
                     chunkCount: 1,
                     chunkIdx: 0,
-                    codec: NLWC_CODEC_ID.H264_AVCC,
-                    flags: NLWC_FLAG.DESC,
+                    codec: DHWC_CODEC_ID.H264_AVCC,
+                    flags: DHWC_FLAG.DESC,
                     frameId: 0,
                     hostDrawMs: 101
                 },
@@ -858,12 +858,12 @@ describe('startWebCodecsDcSession', () => {
             )
         );
         videoDc?.emitMessage(
-            encodeNlwcChunk(
+            encodeDhwcChunk(
                 {
                     chunkCount: 1,
                     chunkIdx: 0,
-                    codec: NLWC_CODEC_ID.H264_AVCC,
-                    flags: NLWC_FLAG.KEY,
+                    codec: DHWC_CODEC_ID.H264_AVCC,
+                    flags: DHWC_FLAG.KEY,
                     frameId: 10,
                     hostDrawMs: 102
                 },
@@ -879,12 +879,12 @@ describe('startWebCodecsDcSession', () => {
 
         // Identical repeated DESC is a zero-stall no-op.
         videoDc?.emitMessage(
-            encodeNlwcChunk(
+            encodeDhwcChunk(
                 {
                     chunkCount: 1,
                     chunkIdx: 0,
-                    codec: NLWC_CODEC_ID.H264_AVCC,
-                    flags: NLWC_FLAG.DESC,
+                    codec: DHWC_CODEC_ID.H264_AVCC,
+                    flags: DHWC_FLAG.DESC,
                     frameId: 11,
                     hostDrawMs: 103
                 },
@@ -901,12 +901,12 @@ describe('startWebCodecsDcSession', () => {
 
         firstDecoder?.setResetThrows(true);
         videoDc?.emitMessage(
-            encodeNlwcChunk(
+            encodeDhwcChunk(
                 {
                     chunkCount: 1,
                     chunkIdx: 0,
-                    codec: NLWC_CODEC_ID.H264_AVCC,
-                    flags: NLWC_FLAG.DESC,
+                    codec: DHWC_CODEC_ID.H264_AVCC,
+                    flags: DHWC_FLAG.DESC,
                     frameId: 12,
                     hostDrawMs: 104
                 },
@@ -918,12 +918,12 @@ describe('startWebCodecsDcSession', () => {
 
         // New keyframe reconfigures at 4K60 Level 5.2 (avc1.640034).
         remoteVideoUDc.emitMessage(
-            encodeNlwcChunk(
+            encodeDhwcChunk(
                 {
                     chunkCount: 1,
                     chunkIdx: 0,
-                    codec: NLWC_CODEC_ID.H264_AVCC,
-                    flags: NLWC_FLAG.KEY,
+                    codec: DHWC_CODEC_ID.H264_AVCC,
+                    flags: DHWC_FLAG.KEY,
                     frameId: 13,
                     hostDrawMs: 105
                 },
@@ -955,12 +955,12 @@ describe('startWebCodecsDcSession', () => {
 
         // Recovered decoder #2 configures and renders a 4K frame.
         videoDc?.emitMessage(
-            encodeNlwcChunk(
+            encodeDhwcChunk(
                 {
                     chunkCount: 1,
                     chunkIdx: 0,
-                    codec: NLWC_CODEC_ID.H264_AVCC,
-                    flags: NLWC_FLAG.KEY,
+                    codec: DHWC_CODEC_ID.H264_AVCC,
+                    flags: DHWC_FLAG.KEY,
                     frameId: 14,
                     hostDrawMs: 106
                 },
@@ -1020,12 +1020,12 @@ describe('startWebCodecsDcSession', () => {
         const videoDc = env.pcs[0]?.channels.find((ch) => ch.label === 'video');
 
         videoDc?.emitMessage(
-            encodeNlwcChunk(
+            encodeDhwcChunk(
                 {
                     chunkCount: 1,
                     chunkIdx: 0,
-                    codec: NLWC_CODEC_ID.H264_AVCC,
-                    flags: NLWC_FLAG.DESC,
+                    codec: DHWC_CODEC_ID.H264_AVCC,
+                    flags: DHWC_FLAG.DESC,
                     frameId: 0,
                     hostDrawMs: 1
                 },
@@ -1033,12 +1033,12 @@ describe('startWebCodecsDcSession', () => {
             )
         );
         videoDc?.emitMessage(
-            encodeNlwcChunk(
+            encodeDhwcChunk(
                 {
                     chunkCount: 1,
                     chunkIdx: 0,
-                    codec: NLWC_CODEC_ID.H264_AVCC,
-                    flags: NLWC_FLAG.KEY,
+                    codec: DHWC_CODEC_ID.H264_AVCC,
+                    flags: DHWC_FLAG.KEY,
                     frameId: 1,
                     hostDrawMs: 2
                 },
@@ -1047,12 +1047,12 @@ describe('startWebCodecsDcSession', () => {
         );
         // Newer DESC arrives while gen 1 isConfigSupported is still pending.
         videoDc?.emitMessage(
-            encodeNlwcChunk(
+            encodeDhwcChunk(
                 {
                     chunkCount: 1,
                     chunkIdx: 0,
-                    codec: NLWC_CODEC_ID.H264_AVCC,
-                    flags: NLWC_FLAG.DESC,
+                    codec: DHWC_CODEC_ID.H264_AVCC,
+                    flags: DHWC_FLAG.DESC,
                     frameId: 2,
                     hostDrawMs: 3
                 },
@@ -1060,12 +1060,12 @@ describe('startWebCodecsDcSession', () => {
             )
         );
         videoDc?.emitMessage(
-            encodeNlwcChunk(
+            encodeDhwcChunk(
                 {
                     chunkCount: 1,
                     chunkIdx: 0,
-                    codec: NLWC_CODEC_ID.H264_AVCC,
-                    flags: NLWC_FLAG.KEY,
+                    codec: DHWC_CODEC_ID.H264_AVCC,
+                    flags: DHWC_FLAG.KEY,
                     frameId: 3,
                     hostDrawMs: 4
                 },
@@ -1113,12 +1113,12 @@ describe('startWebCodecsDcSession', () => {
         const videoDc = pc?.channels.find((ch) => ch.label === 'video');
 
         videoDc?.emitMessage(
-            encodeNlwcChunk(
+            encodeDhwcChunk(
                 {
                     chunkCount: 1,
                     chunkIdx: 0,
-                    codec: NLWC_CODEC_ID.VP9,
-                    flags: NLWC_FLAG.KEY,
+                    codec: DHWC_CODEC_ID.VP9,
+                    flags: DHWC_FLAG.KEY,
                     frameId: 1,
                     hostDrawMs: 100
                 },
@@ -1131,11 +1131,11 @@ describe('startWebCodecsDcSession', () => {
         // Queue size 3 (< 4) still decodes delta normally.
         decoder?.setDecodeQueueSize(3);
         videoDc?.emitMessage(
-            encodeNlwcChunk(
+            encodeDhwcChunk(
                 {
                     chunkCount: 1,
                     chunkIdx: 0,
-                    codec: NLWC_CODEC_ID.VP9,
+                    codec: DHWC_CODEC_ID.VP9,
                     flags: 0,
                     frameId: 2,
                     hostDrawMs: 116
@@ -1149,11 +1149,11 @@ describe('startWebCodecsDcSession', () => {
         // Queue size 4 (>= MAX_DECODER_QUEUE_SIZE): late stale delta still drops silently first.
         decoder?.setDecodeQueueSize(4);
         videoDc?.emitMessage(
-            encodeNlwcChunk(
+            encodeDhwcChunk(
                 {
                     chunkCount: 1,
                     chunkIdx: 0,
-                    codec: NLWC_CODEC_ID.VP9,
+                    codec: DHWC_CODEC_ID.VP9,
                     flags: 0,
                     frameId: 2,
                     hostDrawMs: 120
@@ -1166,11 +1166,11 @@ describe('startWebCodecsDcSession', () => {
 
         // Fresh delta at queue size 4 drops, latches waitingForKey and emits decoder-backlog keyframe request.
         videoDc?.emitMessage(
-            encodeNlwcChunk(
+            encodeDhwcChunk(
                 {
                     chunkCount: 1,
                     chunkIdx: 0,
-                    codec: NLWC_CODEC_ID.VP9,
+                    codec: DHWC_CODEC_ID.VP9,
                     flags: 0,
                     frameId: 3,
                     hostDrawMs: 133
@@ -1192,11 +1192,11 @@ describe('startWebCodecsDcSession', () => {
         decoder?.setDecodeQueueSize(1);
         env.advanceTime(300);
         videoDc?.emitMessage(
-            encodeNlwcChunk(
+            encodeDhwcChunk(
                 {
                     chunkCount: 1,
                     chunkIdx: 0,
-                    codec: NLWC_CODEC_ID.VP9,
+                    codec: DHWC_CODEC_ID.VP9,
                     flags: 0,
                     frameId: 4,
                     hostDrawMs: 150
@@ -1217,12 +1217,12 @@ describe('startWebCodecsDcSession', () => {
         decoder?.setDecodeThrows(true);
         env.advanceTime(300);
         videoDc?.emitMessage(
-            encodeNlwcChunk(
+            encodeDhwcChunk(
                 {
                     chunkCount: 1,
                     chunkIdx: 0,
-                    codec: NLWC_CODEC_ID.VP9,
-                    flags: NLWC_FLAG.KEY,
+                    codec: DHWC_CODEC_ID.VP9,
+                    flags: DHWC_FLAG.KEY,
                     frameId: 5,
                     hostDrawMs: 166
                 },
@@ -1231,11 +1231,11 @@ describe('startWebCodecsDcSession', () => {
         );
         decoder?.setDecodeThrows(false);
         videoDc?.emitMessage(
-            encodeNlwcChunk(
+            encodeDhwcChunk(
                 {
                     chunkCount: 1,
                     chunkIdx: 0,
-                    codec: NLWC_CODEC_ID.VP9,
+                    codec: DHWC_CODEC_ID.VP9,
                     flags: 0,
                     frameId: 6,
                     hostDrawMs: 183
@@ -1248,12 +1248,12 @@ describe('startWebCodecsDcSession', () => {
         // Keyframe is still submitted even when queue size >= 4, clearing waitingForKey on success.
         decoder?.setDecodeQueueSize(4);
         videoDc?.emitMessage(
-            encodeNlwcChunk(
+            encodeDhwcChunk(
                 {
                     chunkCount: 1,
                     chunkIdx: 0,
-                    codec: NLWC_CODEC_ID.VP9,
-                    flags: NLWC_FLAG.KEY,
+                    codec: DHWC_CODEC_ID.VP9,
+                    flags: DHWC_FLAG.KEY,
                     frameId: 7,
                     hostDrawMs: 200
                 },
@@ -1265,11 +1265,11 @@ describe('startWebCodecsDcSession', () => {
         // Subsequent delta decodes again once queue drains below 4.
         decoder?.setDecodeQueueSize(1);
         videoDc?.emitMessage(
-            encodeNlwcChunk(
+            encodeDhwcChunk(
                 {
                     chunkCount: 1,
                     chunkIdx: 0,
-                    codec: NLWC_CODEC_ID.VP9,
+                    codec: DHWC_CODEC_ID.VP9,
                     flags: 0,
                     frameId: 8,
                     hostDrawMs: 216

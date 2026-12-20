@@ -1,4 +1,4 @@
-# gitleaks configuration for northernlight-chromecast.
+# gitleaks configuration for dish-chromecast.
 #
 # Default rule set is inherited from gitleaks 8.x. The allowlist below
 # covers the license text and the npm lock file so any real finding
@@ -6,13 +6,13 @@
 #
 # Reference: https://github.com/gitleaks/gitleaks#configuration
 
-title = "northernlight-chromecast gitleaks config"
+title = "dish-chromecast gitleaks config"
 
 [extend]
 useDefault = true
 
 [allowlist]
-description = "Allowlist for reviewed non-secret files in northernlight-chromecast."
+description = "Allowlist for reviewed non-secret files in dish-chromecast."
 paths = [
     '''^LICENSE\.md$''',
     '''^package-lock\.json$''',

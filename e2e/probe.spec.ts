@@ -140,7 +140,7 @@ test('stays on screen without a report address and fits all rows without clippin
         { timeout: 25_000 }
     );
     await expect(page.locator('#version')).toHaveText(
-        /^Northern Light Cast probe \d+\.\d+\.\d+/u
+        /^Dish Cast probe \d+\.\d+\.\d+/u
     );
     await expect(page.locator('#rows > li')).toHaveCount(SECTION_NAMES.length);
     await assertNoErrorRows(page);

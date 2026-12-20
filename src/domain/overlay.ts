@@ -193,7 +193,7 @@ export function buildOverlayViewModel(
     elapsedSinceRenderMs: number | null
 ): OverlayViewModel {
     const phase = computeOverlayPhase(mode, elapsedSinceRenderMs);
-    const title = 'Northern Light';
+    const title = 'Dish';
 
     if (phase === 'hidden') {
         return deepFreeze({

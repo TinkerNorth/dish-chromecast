@@ -1,11 +1,11 @@
 {
-    "name": "northernlight-chromecast",
-    "description": "Low-latency Google Cast Web Receiver (CAF v3) for TinkerNorth Northern Light streaming, with a capability probe for Cast devices, maintained by TinkerNorth",
+    "name": "dish-chromecast",
+    "description": "Low-latency Google Cast Web Receiver (CAF v3) for TinkerNorth Dish streaming, with a capability probe for Cast devices, maintained by TinkerNorth",
     "version": "0.0.0",
     "private": true,
     "type": "module",
     "bugs": {
-        "url": "https://github.com/TinkerNorth/northernlight-chromecast/issues"
+        "url": "https://github.com/TinkerNorth/dish-chromecast/issues"
     },
     "dependencies": {},
     "devDependencies": {
@@ -31,11 +31,11 @@
         "vite": "8.4.4",
         "vitest": "5.1.2"
     },
-    "homepage": "https://northernlight-cast.tinkernorth.com/",
+    "homepage": "https://dish-cast.tinkernorth.com/",
     "license": "GPL-2.0-or-later",
     "repository": {
         "type": "git",
-        "url": "git+https://github.com/TinkerNorth/northernlight-chromecast.git"
+        "url": "git+https://github.com/TinkerNorth/dish-chromecast.git"
     },
     "scripts": {
         "start": "vite",
