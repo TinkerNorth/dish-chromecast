@@ -201,6 +201,11 @@ test('starts CAF on the Dish Cast namespace before start, registers listeners fi
     await expect(page.locator('#version')).toHaveText(
         /^Dish Cast receiver \d+\.\d+\.\d+/u
     );
+    expect(
+        guards.requestedUrls.filter((url) =>
+            /\/assets\/(?:runProbe|streamEngine)-[^/]+\.js$/u.test(url)
+        )
+    ).toEqual([]);
     guards.assertClean();
 });
 
@@ -299,6 +304,42 @@ test('answers PING and overlapping PROBE requests from two senders within CAF pa
 
     await expect(page.locator('#rows > li')).toHaveCount(SECTION_NAMES.length);
     await expect(page.locator('#status')).toHaveText('Ready');
+
+    await page.evaluate((namespace) => {
+        window.__testCast?.deliver(namespace, 'sender-1', {
+            requestId: 'probe-cached',
+            type: 'PROBE'
+        });
+    }, DISH_NAMESPACE);
+
+    await expect
+        .poll(async () => (await sentMessages(page)).length, {
+            timeout: 1_000
+        })
+        .toBe(4);
+
+    const cachedCapabilities = (await sentMessages(page))[3];
+
+    expect(cachedCapabilities).toMatchObject({
+        message: {
+            report: firstCapabilities?.message['report'],
+            requestId: 'probe-cached',
+            type: 'CAPABILITIES'
+        },
+        namespace: DISH_NAMESPACE,
+        senderId: 'sender-1'
+    });
+    await expect(page.locator('#status')).toHaveText('Ready');
+    expect(
+        guards.requestedUrls.some((url) =>
+            /\/assets\/runProbe-[^/]+\.js$/u.test(url)
+        )
+    ).toBe(true);
+    expect(
+        guards.requestedUrls.filter((url) =>
+            /\/assets\/streamEngine-[^/]+\.js$/u.test(url)
+        )
+    ).toEqual([]);
     guards.assertClean();
 });
 

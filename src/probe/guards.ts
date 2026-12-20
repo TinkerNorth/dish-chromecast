@@ -1,5 +1,7 @@
 export interface CanvasLike {
     readonly getContext: (contextId: string, options?: object) => unknown;
+    height?: number;
+    width?: number;
 }
 
 export interface GlContextLike {

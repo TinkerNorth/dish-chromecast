@@ -70,6 +70,25 @@ describe('createProbeCancelController', () => {
         });
         expect(calls).toEqual(['second', 'late']);
     });
+
+    test('isolates throwing listeners inside cancel() so remaining listeners still run', () => {
+        const controller = createProbeCancelController();
+        const calls: string[] = [];
+
+        controller.signal.onCancel(() => {
+            calls.push('first');
+            throw new Error('listener boom');
+        });
+        controller.signal.onCancel(() => {
+            calls.push('second');
+        });
+
+        expect(() => {
+            controller.cancel();
+        }).not.toThrow();
+        expect(controller.signal.isCancelled()).toBe(true);
+        expect(calls).toEqual(['first', 'second']);
+    });
 });
 
 describe('runProbe', () => {
@@ -265,6 +284,130 @@ describe('runProbe', () => {
         expect(baseScope.cancelAnimationFrameCalls()).toBe(1);
         expect(baseScope.activeRafCount()).toBe(0);
         expect(baseScope.activeTimerCount()).toBe(0);
+    });
+
+    test('keeps measureFrameRate strictly isolated while running post-rAF codec and audio sections concurrently', async () => {
+        const events: string[] = [];
+        const seen: [SectionName, SectionOutcome][] = [];
+        let frameRateActive = false;
+        let overlapWithFrameRate = false;
+        let webCodecsStarted = false;
+        let webCodecsFinished = false;
+        let audioStartedWhileWebCodecsInFlight = false;
+        let resolveFirstVideo:
+            ((value: { readonly supported: boolean }) => void) | null = null;
+        const baseScope = createFakeScope();
+        const scope: ProbeScope = {
+            ...baseScope,
+            AudioContext: class TrackingAudioContext {
+                public readonly destination = { maxChannelCount: 6 };
+                public readonly sampleRate = 48_000;
+                public state = 'suspended';
+
+                public constructor() {
+                    if (frameRateActive) {
+                        overlapWithFrameRate = true;
+                    }
+
+                    if (webCodecsStarted && !webCodecsFinished) {
+                        audioStartedWhileWebCodecsInFlight = true;
+                    }
+
+                    events.push('audio:start');
+                    resolveFirstVideo?.({ supported: true });
+                }
+
+                public close(): Promise<void> {
+                    this.state = 'closed';
+
+                    return Promise.resolve();
+                }
+
+                public resume(): Promise<void> {
+                    this.state = 'running';
+
+                    return Promise.resolve();
+                }
+            },
+            navigator: {
+                ...baseScope.navigator,
+                userAgentData: {
+                    getHighEntropyValues: async (): Promise<object> => {
+                        events.push('identity:start');
+                        await Promise.resolve();
+                        events.push('identity:end');
+
+                        return { model: 'Fake TV' };
+                    }
+                }
+            },
+            requestAnimationFrame: (
+                onFrame: (time: number) => void
+            ): number => {
+                if (!frameRateActive) {
+                    frameRateActive = true;
+                    events.push('frameRate:start');
+                }
+
+                return baseScope.requestAnimationFrame((time) => {
+                    onFrame(time);
+                });
+            },
+            VideoDecoder: {
+                isConfigSupported: (config) => {
+                    if (frameRateActive) {
+                        overlapWithFrameRate = true;
+                    }
+
+                    if (!webCodecsStarted) {
+                        webCodecsStarted = true;
+                        events.push('webCodecs:start');
+
+                        return new Promise((resolve) => {
+                            resolveFirstVideo = (result): void => {
+                                webCodecsFinished = true;
+                                resolve(result);
+                            };
+                        });
+                    }
+
+                    return Promise.resolve({
+                        supported: config.codec.startsWith('avc1')
+                    });
+                }
+            }
+        };
+        const report = await runProbe(
+            scope,
+            fastOptions(seen, {
+                onSection: (name, outcome): void => {
+                    if (name === 'frameRate') {
+                        frameRateActive = false;
+                        events.push('frameRate:end');
+                    }
+
+                    seen.push([name, outcome]);
+                }
+            })
+        );
+
+        expect(seen.map(([name]) => name)).toEqual([...SECTION_NAMES]);
+        expect(
+            Object.values(report.sections).every((outcome) => outcome.ok)
+        ).toBe(true);
+        expect(overlapWithFrameRate).toBe(false);
+        expect(audioStartedWhileWebCodecsInFlight).toBe(true);
+        expect(events.indexOf('identity:end')).toBeLessThan(
+            events.indexOf('frameRate:start')
+        );
+        expect(events.indexOf('frameRate:end')).toBeLessThan(
+            events.indexOf('webCodecs:start')
+        );
+        expect(events.indexOf('frameRate:end')).toBeLessThan(
+            events.indexOf('audio:start')
+        );
+        expect(baseScope.activeTimerCount()).toBe(0);
+        expect(baseScope.activeRafCount()).toBe(0);
     });
 });
 

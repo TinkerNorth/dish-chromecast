@@ -439,30 +439,32 @@ interface MetaFrameEntry {
 }
 
 /**
- * Create a bounded ring of recent sender frame draw timestamps for matching
- * requestVideoFrameCallback frames by 90 kHz RTP timestamp or latest fallback.
+ * Create an O(1) bounded circular ring of recent sender frame draw timestamps
+ * for matching requestVideoFrameCallback frames by 90 kHz RTP timestamp or
+ * latest fallback without per-frame array shifting.
  * @param capacity - Maximum entries retained (default 256).
  * @returns Frozen MetaFrameTable.
  */
 export function createMetaFrameTable(capacity = 256): MetaFrameTable {
     const limit = Math.max(1, Math.floor(capacity));
-    const entries: MetaFrameEntry[] = [];
+    const entries = new Array<MetaFrameEntry | undefined>(limit);
+    let count = 0;
+    let write = 0;
 
     return Object.freeze({
         matchDrawMs: (rtpTimestamp: number | null): number | null => {
-            if (entries.length === 0) {
+            if (count === 0) {
                 return null;
             }
 
+            const latestIndex = (write - 1 + limit) % limit;
+
             if (rtpTimestamp !== null && Number.isFinite(rtpTimestamp)) {
                 const target = rtpTimestamp >>> 0;
-                const stopIndex = Math.max(0, entries.length - 64);
+                const steps = Math.min(count, 64);
 
-                for (
-                    let index = entries.length - 1;
-                    index >= stopIndex;
-                    index -= 1
-                ) {
+                for (let step = 0; step < steps; step += 1) {
+                    const index = (latestIndex - step + limit) % limit;
                     const entry = expectDefined(entries[index], 'meta entry');
 
                     if (entry.rtpTs === target) {
@@ -472,7 +474,7 @@ export function createMetaFrameTable(capacity = 256): MetaFrameTable {
             }
 
             const latest = expectDefined(
-                entries[entries.length - 1],
+                entries[latestIndex],
                 'latest meta entry'
             );
 
@@ -486,14 +488,17 @@ export function createMetaFrameTable(capacity = 256): MetaFrameTable {
             const normalizedRtp =
                 rtpTs !== null && Number.isFinite(rtpTs) ? rtpTs >>> 0 : null;
 
-            entries.push({ drawMs, rtpTs: normalizedRtp });
+            entries[write] = { drawMs, rtpTs: normalizedRtp };
+            write = (write + 1) % limit;
 
-            if (entries.length > limit) {
-                entries.shift();
+            if (count < limit) {
+                count += 1;
             }
         },
         reset: (): void => {
-            entries.length = 0;
+            entries.fill(undefined);
+            count = 0;
+            write = 0;
         }
     });
 }

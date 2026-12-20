@@ -32,6 +32,7 @@ export interface ReceivedReport {
     readonly queryOrder: readonly string[];
     readonly referer: string | null;
     readonly report: unknown;
+    readonly urlLength: number;
 }
 
 export interface TestServer {
@@ -49,6 +50,7 @@ export interface PageGuards {
     readonly consoleErrors: readonly string[];
     readonly failedResponses: readonly string[];
     readonly pageErrors: readonly string[];
+    readonly requestedUrls: readonly string[];
     readonly unexpectedExternal: readonly string[];
 }
 
@@ -124,6 +126,7 @@ export function attachPageGuards(
     const consoleErrors: string[] = [];
     const failedResponses: string[] = [];
     const pageErrors: string[] = [];
+    const requestedUrls: string[] = [];
     const unexpectedExternal: string[] = [];
 
     page.on('pageerror', (error) => {
@@ -136,6 +139,8 @@ export function attachPageGuards(
     });
     page.on('request', (request) => {
         const url = request.url();
+
+        requestedUrls.push(url);
 
         if (allowedUrls.has(url)) {
             return;
@@ -184,6 +189,7 @@ export function attachPageGuards(
         consoleErrors,
         failedResponses,
         pageErrors,
+        requestedUrls,
         unexpectedExternal
     };
 }
@@ -261,12 +267,18 @@ function handle(
             return;
         }
 
+        const fullUrl = new URL(
+            request.url ?? '/',
+            `http://${request.headers.host ?? '127.0.0.1'}`
+        ).href;
+
         reports.push({
             device: url.searchParams.get('device'),
             format,
             queryOrder: [...url.searchParams.keys()],
             referer: request.headers.referer ?? null,
-            report
+            report,
+            urlLength: fullUrl.length
         });
         response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
         response.end(

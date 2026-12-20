@@ -736,17 +736,30 @@ export function chunkDhwcFrame(
 
 interface PendingFrameEntry {
     readonly chunkCount: number;
-    readonly chunks: Map<number, Uint8Array>;
+    readonly chunks: (Uint8Array | undefined)[];
     readonly codec: number;
     readonly firstSeenMs: number;
     readonly flags: number;
     readonly frameId: number;
     readonly hostDrawMs: number;
+    receivedChunks: number;
     totalBytes: number;
 }
 
+const EMPTY_DROPS: readonly DhwcDroppedFrame[] = Object.freeze([]);
+const EMPTY_PERCENTILES: PercentileSummary = Object.freeze({
+    count: 0,
+    max: null,
+    mean: null,
+    min: null,
+    p50: null,
+    p95: null
+});
+
 /**
  * Create a bounded timed reassembler for single-chunk and multi-chunk DHWC frames.
+ * Uses numeric frame keys and fixed chunk arrays to avoid per-chunk string and
+ * Map allocations on the 60 fps hot path.
  * @param maxPending - Maximum incomplete frames retained simultaneously.
  * @param maxAgeMs - Maximum milliseconds an incomplete frame stays pending before timeout.
  * @returns Frozen DhwcFrameReassembler.
@@ -758,11 +771,16 @@ export function createFrameReassembler(
     const limit = Math.max(1, Math.floor(maxPending));
     const ageLimitMs = Math.max(0, maxAgeMs);
     const drops: DhwcDroppedFrame[] = [];
-    const pending = new Map<string, PendingFrameEntry>();
+    const pending = new Map<number, PendingFrameEntry>();
     let incompleteDropped = 0;
 
     const pruneExpired = (nowMs: number): number => {
-        if (ageLimitMs <= 0 || !Number.isFinite(nowMs) || nowMs <= 0) {
+        if (
+            pending.size === 0 ||
+            ageLimitMs <= 0 ||
+            !Number.isFinite(nowMs) ||
+            nowMs <= 0
+        ) {
             return 0;
         }
 
@@ -788,6 +806,10 @@ export function createFrameReassembler(
         return expired;
     };
     const purgeOlderPending = (keyFrameId: number): void => {
+        if (pending.size === 0) {
+            return;
+        }
+
         for (const [entryKey, entry] of pending) {
             if (entry.frameId < keyFrameId) {
                 pending.delete(entryKey);
@@ -819,7 +841,7 @@ export function createFrameReassembler(
 
     return Object.freeze({
         drainDrops: (): readonly DhwcDroppedFrame[] =>
-            Object.freeze(drops.splice(0)),
+            drops.length === 0 ? EMPTY_DROPS : Object.freeze(drops.splice(0)),
         droppedIncomplete: (): number => incompleteDropped,
         pruneExpired,
         push: (message: DhwcChunkMessage, nowMs = 0): DhwcFrame | null => {
@@ -841,18 +863,21 @@ export function createFrameReassembler(
 
             pruneExpired(nowMs);
 
-            const key = `${message.frameId}:${message.flags}`;
+            const key = message.frameId * 256 + (message.flags & 0xff);
             let entry = pending.get(key);
 
             if (entry === undefined) {
                 entry = {
                     chunkCount: message.chunkCount,
-                    chunks: new Map<number, Uint8Array>(),
+                    chunks: new Array<Uint8Array | undefined>(
+                        message.chunkCount
+                    ),
                     codec: message.codec,
                     firstSeenMs: nowMs,
                     flags: message.flags,
                     frameId: message.frameId,
                     hostDrawMs: message.hostDrawMs,
+                    receivedChunks: 0,
                     totalBytes: 0
                 };
                 pending.set(key, entry);
@@ -863,14 +888,15 @@ export function createFrameReassembler(
                 return null;
             }
 
-            if (!entry.chunks.has(message.chunkIdx)) {
+            if (entry.chunks[message.chunkIdx] === undefined) {
                 const copy = copyBytes(message.payload);
 
-                entry.chunks.set(message.chunkIdx, copy);
+                entry.chunks[message.chunkIdx] = copy;
+                entry.receivedChunks += 1;
                 entry.totalBytes += copy.byteLength;
             }
 
-            if (entry.chunks.size < entry.chunkCount) {
+            if (entry.receivedChunks < entry.chunkCount) {
                 return null;
             }
 
@@ -884,10 +910,7 @@ export function createFrameReassembler(
             let offset = 0;
 
             for (let idx = 0; idx < entry.chunkCount; idx += 1) {
-                const chunk = expectDefined(
-                    entry.chunks.get(idx),
-                    `chunk ${idx}`
-                );
+                const chunk = expectDefined(entry.chunks[idx], `chunk ${idx}`);
 
                 merged.set(chunk, offset);
                 offset += chunk.byteLength;
@@ -1020,6 +1043,45 @@ export function decodeClockPacket(
 }
 
 /**
+ * Round a finite number to 3 decimal places without string formatting,
+ * normalising negative zero to 0.
+ * @param value - Finite number.
+ * @returns Number rounded to 3 decimals.
+ */
+function round3(value: number): number {
+    const rounded = Math.round(value * 1000) / 1000;
+
+    return rounded === 0 ? 0 : rounded;
+}
+
+/**
+ * Summarize a pre-sorted, non-empty array or Float64Array of finite numbers.
+ * @param sorted - Ascending sorted finite samples.
+ * @param sum - Sum of all samples in sorted.
+ * @returns Frozen PercentileSummary rounded to 3 decimal places.
+ */
+function summarizeSorted(
+    sorted: Float64Array | readonly number[],
+    sum: number
+): PercentileSummary {
+    const length = sorted.length;
+    const pick = (quantile: number): number => {
+        const index = Math.floor(quantile * (length - 1));
+
+        return round3(expectDefined(sorted[index], 'percentile'));
+    };
+
+    return Object.freeze({
+        count: length,
+        max: round3(expectDefined(sorted[length - 1], 'max')),
+        mean: round3(sum / length),
+        min: round3(expectDefined(sorted[0], 'min')),
+        p50: pick(0.5),
+        p95: pick(0.95)
+    });
+}
+
+/**
  * Compute count, min, p50, p95, max and mean over finite numeric samples.
  * @param values - Raw numeric sample sequence.
  * @returns Frozen PercentileSummary rounded to 3 decimal places.
@@ -1038,37 +1100,18 @@ export function computePercentiles(
     }
 
     if (clean.length === 0) {
-        return Object.freeze({
-            count: 0,
-            max: null,
-            mean: null,
-            min: null,
-            p50: null,
-            p95: null
-        });
+        return EMPTY_PERCENTILES;
     }
 
     clean.sort((left, right) => left - right);
 
-    const pick = (quantile: number): number => {
-        const index = Math.floor(quantile * (clean.length - 1));
-
-        return Number(expectDefined(clean[index], 'percentile').toFixed(3));
-    };
-
-    return Object.freeze({
-        count: clean.length,
-        max: Number(expectDefined(clean[clean.length - 1], 'max').toFixed(3)),
-        mean: Number((sum / clean.length).toFixed(3)),
-        min: Number(expectDefined(clean[0], 'min').toFixed(3)),
-        p50: pick(0.5),
-        p95: pick(0.95)
-    });
+    return summarizeSorted(clean, sum);
 }
 
 /**
  * Create a bounded circular window of finite numeric samples so long streaming
- * sessions keep constant memory while reporting rolling percentiles.
+ * sessions keep constant memory while reporting rolling percentiles via native
+ * Float64Array sorting.
  * @param capacity - Maximum samples retained (default 256).
  * @returns Frozen SampleWindow.
  */
@@ -1080,13 +1123,20 @@ export function createSampleWindow(capacity = 256): SampleWindow {
 
     return Object.freeze({
         percentiles: (): PercentileSummary => {
-            const values: number[] = [];
-
-            for (const entry of buffer.subarray(0, count)) {
-                values.push(entry);
+            if (count === 0) {
+                return EMPTY_PERCENTILES;
             }
 
-            return computePercentiles(values);
+            const sorted = buffer.slice(0, count);
+            let sum = 0;
+
+            for (const value of sorted) {
+                sum += value;
+            }
+
+            sorted.sort();
+
+            return summarizeSorted(sorted, sum);
         },
         push: (value: number): void => {
             if (!Number.isFinite(value)) {
@@ -1110,42 +1160,43 @@ export function createSampleWindow(capacity = 256): SampleWindow {
 /**
  * Create a best-of-N minimum-RTT clock offset tracker converting host
  * monotonic milliseconds into receiver monotonic milliseconds:
- * clientMs = hostMs + offsetMs.
+ * clientMs = hostMs + offsetMs. Caches the minimum-RTT sample in a ring buffer
+ * so hostToClientMs is O(1) on every video and audio frame.
  * @param windowSize - Maximum recent RTT samples retained (default 16).
  * @returns Frozen ClockSyncTracker.
  */
 export function createClockSync(windowSize = 16): ClockSyncTracker {
     const limit = Math.max(1, Math.floor(windowSize));
     const samples: ClockSample[] = [];
+    let cachedBest: ClockSample | null = null;
+    let cursor = 0;
 
-    const bestSample = (): ClockSample | null => {
-        const first = samples[0];
+    const recomputeBest = (): void => {
+        const startIndex = samples.length < limit ? 0 : cursor;
+        let best = expectDefined(samples[startIndex], 'clock sample');
 
-        if (first === undefined) {
-            return null;
-        }
+        for (let offset = 1; offset < samples.length; offset += 1) {
+            const candidate = expectDefined(
+                samples[(startIndex + offset) % samples.length],
+                'clock sample'
+            );
 
-        let best = first;
-
-        for (const candidate of samples) {
             if (candidate.rttMs < best.rttMs) {
                 best = candidate;
             }
         }
 
-        return best;
+        cachedBest = best;
     };
 
     return Object.freeze({
-        bestSample,
+        bestSample: (): ClockSample | null => cachedBest,
         hostToClientMs: (hostMs: number): number | null => {
-            const best = bestSample();
-
-            if (best === null || !Number.isFinite(hostMs)) {
+            if (cachedBest === null || !Number.isFinite(hostMs)) {
                 return null;
             }
 
-            return hostMs + best.offsetMs;
+            return hostMs + cachedBest.offsetMs;
         },
         recordSample: (
             clientT0Ms: number,
@@ -1173,19 +1224,24 @@ export function createClockSync(windowSize = 16): ClockSyncTracker {
                 rttMs
             });
 
-            samples.push(sample);
-
-            if (samples.length > limit) {
-                samples.shift();
+            if (samples.length < limit) {
+                samples.push(sample);
+            } else {
+                samples[cursor] = sample;
             }
+
+            cursor = (cursor + 1) % limit;
+            recomputeBest();
 
             return sample;
         },
         reset: (): void => {
             samples.length = 0;
+            cachedBest = null;
+            cursor = 0;
         },
         summary: (): ClockSyncSummary => {
-            const best = bestSample();
+            const best = cachedBest;
             const rttStats = computePercentiles(
                 samples.map((entry) => entry.rttMs)
             );

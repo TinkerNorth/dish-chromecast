@@ -21,7 +21,7 @@ import {
     type KeyframeReason,
     type WebCodecsDcMetrics
 } from '../domain/protocol';
-import { deepFreeze, describeError, expectDefined } from '../domain/report';
+import { describeError, expectDefined } from '../domain/report';
 import {
     createWebCodecsAudioPipeline,
     type WebCodecsAudioPipeline
@@ -920,8 +920,8 @@ export async function startWebCodecsDcSession(
             };
 
             return Promise.resolve(
-                deepFreeze({
-                    metrics,
+                Object.freeze({
+                    metrics: Object.freeze(metrics),
                     mode: 'webcodecs-dc',
                     sessionId: request.sessionId,
                     state: decoderFailed ? 'failed' : mapPeerState(pc)

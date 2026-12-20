@@ -9,8 +9,10 @@
             content="default-src 'none'; script-src 'self' https://www.gstatic.com; style-src 'self' 'unsafe-inline'; img-src data:; connect-src 'self' https://www.gstatic.com ws://localhost:* wss://localhost:* ws://127.0.0.1:* wss://127.0.0.1:*; base-uri 'none'; form-action 'none'; object-src 'none'"
         />
         <link rel="icon" href="data:," />
+        <link rel="preconnect" href="https://www.gstatic.com" />
         <title>Dish Cast Receiver</title>
         <script
+            defer
             referrerpolicy="no-referrer"
             src="https://www.gstatic.com/cast/sdk/libs/caf_receiver/v3/cast_receiver_framework.js"
         ></script>

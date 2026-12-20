@@ -25,10 +25,8 @@ import {
     SENDER_GRACE_MS,
     type PresenceAction
 } from '../domain/senderPresence';
-import {
-    createProbeCancelController,
-    type ProbeRunner
-} from '../probe/runProbe';
+import { createProbeCancelController } from '../probe/cancel';
+import type { ProbeRunner } from '../probe/runProbe';
 import { summarizeOutcome } from '../probe/summary';
 import type { StreamEnginePort, StreamMetricsSnapshot } from '../stream/types';
 import type { OverlayRenderer } from '../ui/overlay';
@@ -61,9 +59,10 @@ export interface Receiver {
 
 /**
  * Create the Cast receiver: it answers the Dish Cast namespace, shares one
- * cancellable probe run across overlapping requests, bounds pending probe
- * waiters, coordinates single-owner WebRTC/WebCodecs streaming sessions and
- * closes once its senders are gone.
+ * cancellable probe run across overlapping requests, caches healthy completed
+ * reports for the session, bounds pending probe waiters, coordinates
+ * single-owner WebRTC/WebCodecs streaming sessions and closes once its senders
+ * are gone.
  * @param deps - Cast runtime, screen, probe runner, stream engine, timers and version.
  * @returns Frozen Receiver.
  */
@@ -71,6 +70,7 @@ export function createReceiver(deps: ReceiverDependencies): Receiver {
     const cleanups: (() => void)[] = [];
     let activeSessionId: string | null = null;
     let boundSenderId: string | null = null;
+    let cachedReport: CapabilityReport | null = null;
     let leaveTimer: number | null = null;
     let overlayTimer: number | null = null;
     let phase: ReceiverPhase = 'starting';
@@ -193,6 +193,7 @@ export function createReceiver(deps: ReceiverDependencies): Receiver {
         }
 
         stopped = true;
+        cachedReport = null;
         cancelLeave();
         stopStream(false);
         probeCancel?.cancel();
@@ -242,11 +243,22 @@ export function createReceiver(deps: ReceiverDependencies): Receiver {
                 showPhase('probing', 'Probing this device');
                 deps.renderer.clearRows();
 
-                return await deps.runProbe((name, outcome) => {
+                const report = await deps.runProbe((name, outcome) => {
                     if (!isStopped()) {
                         deps.renderer.addRow(name, summarizeOutcome(outcome));
                     }
                 }, controller.signal);
+
+                if (
+                    !isStopped() &&
+                    Object.values(report.sections).every(
+                        (outcome) => outcome.ok
+                    )
+                ) {
+                    cachedReport = report;
+                }
+
+                return report;
             } finally {
                 probing = null;
                 probeCancel = null;
@@ -265,6 +277,16 @@ export function createReceiver(deps: ReceiverDependencies): Receiver {
         senderId: string,
         requestId: string | null
     ): Promise<void> => {
+        if (cachedReport !== null) {
+            reply(senderId, {
+                report: cachedReport,
+                requestId,
+                type: 'CAPABILITIES'
+            });
+
+            return;
+        }
+
         if (probeWaiters >= MAX_PROBE_WAITERS) {
             reply(senderId, {
                 message: 'too many pending probe requests',

@@ -7,6 +7,8 @@ import {
     type TestServer
 } from './support/server';
 
+const MAX_COMPRESSED_REPORT_URL_LENGTH = 4_096;
+
 let server: TestServer | undefined;
 
 /**
@@ -84,6 +86,9 @@ test('delivers a zlib-compressed report to the LAN address by navigation without
     expect(received?.format).toBe('zlib');
     expect(received?.queryOrder).toEqual(['device', 'f', 'd']);
     expect(received?.referer).toBeNull();
+    expect(received?.urlLength ?? Number.POSITIVE_INFINITY).toBeLessThanOrEqual(
+        MAX_COMPRESSED_REPORT_URL_LENGTH
+    );
     expect(received?.report).toMatchObject({
         schema: 1,
         sections: {

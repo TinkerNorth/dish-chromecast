@@ -3,12 +3,12 @@ import {
     describeError,
     expectDefined,
     REPORT_SCHEMA,
-    SECTION_NAMES,
     type CapabilityReport,
     type JsonValue,
     type SectionName,
     type SectionOutcome
 } from '../domain/report';
+import { createProbeCancelController } from './cancel';
 import {
     collectDecodingInfo,
     collectMediaSource,
@@ -30,6 +30,7 @@ import type {
 } from './types';
 import { collectWebRtc } from './webrtc';
 
+export { createProbeCancelController };
 export type { ProbeCancelController, ProbeCancelSignal };
 
 export interface ProbeTiming {
@@ -60,48 +61,20 @@ export type ProbeRunner = (
 
 type Collector = (signal: ProbeCancelSignal) => JsonValue | Promise<JsonValue>;
 
-/**
- * Create a lightweight cancellation controller that works on every ES2021 /
- * Chrome 90 runtime without relying on DOM AbortController listeners.
- * @returns Frozen controller with cancel() and a subscribable signal.
- */
-export function createProbeCancelController(): ProbeCancelController {
-    let cancelled = false;
-    const listeners = new Set<() => void>();
-    const signal: ProbeCancelSignal = Object.freeze({
-        isCancelled: (): boolean => cancelled,
-        onCancel: (listener: () => void): (() => void) => {
-            if (cancelled) {
-                listener();
-            } else {
-                listeners.add(listener);
-            }
-
-            return (): void => {
-                listeners.delete(listener);
-            };
-        }
-    });
-
-    return Object.freeze({
-        cancel: (): void => {
-            if (cancelled) {
-                return;
-            }
-
-            cancelled = true;
-
-            const pending = [...listeners];
-
-            listeners.clear();
-
-            for (const listener of pending) {
-                listener();
-            }
-        },
-        signal
-    });
-}
+const PROBE_PHASES: readonly (readonly SectionName[])[] = Object.freeze([
+    Object.freeze(['identity', 'screen'] as const),
+    Object.freeze(['frameRate'] as const),
+    Object.freeze([
+        'webCodecs',
+        'mediaSource',
+        'decodingInfo',
+        'webRtc',
+        'webGl',
+        'audio',
+        'video',
+        'apis'
+    ] as const)
+]);
 
 /**
  * Map every section name to its collector so TypeScript enforces exhaustiveness
@@ -232,8 +205,35 @@ async function runSection(
 }
 
 /**
- * Probe what this Cast device can do, one section after another, deep-freezing
- * every outcome and the final report. Rejects when cancelled via options.signal.
+ * Run one named section and deeply freeze its outcome.
+ * @param scope - Browser scope, for its timer.
+ * @param name - Section name.
+ * @param collect - Section collector.
+ * @param timeoutMs - Longest wait.
+ * @param parentSignal - Optional probe-wide cancellation signal.
+ * @returns Section name paired with its deeply frozen outcome.
+ */
+async function runNamedSection(
+    scope: ProbeScope,
+    name: SectionName,
+    collect: Collector,
+    timeoutMs: number,
+    parentSignal?: ProbeCancelSignal
+): Promise<readonly [SectionName, SectionOutcome]> {
+    const outcome = deepFreeze(
+        await runSection(scope, collect, timeoutMs, parentSignal)
+    );
+
+    return [name, outcome];
+}
+
+/**
+ * Probe what this Cast device can do in three deterministic phases: fast
+ * pre-rAF metadata, strictly isolated frameRate measurement, and concurrent
+ * post-rAF codec/hardware/audio sections so audio settling overlaps IPC work
+ * without polluting frame-gap metrics. Deep-freezes every outcome and freezes
+ * the outer report without re-walking frozen section subtrees; rejects when
+ * cancelled via options.signal.
  * @param scope - Browser scope.
  * @param options - Timing, clock, progress callback, version and optional cancel signal.
  * @returns The deeply frozen capability report.
@@ -246,33 +246,46 @@ export async function runProbe(
     const collectors = collectorsFor(scope, options);
     const outcomes = new Map<SectionName, SectionOutcome>();
 
-    for (const name of SECTION_NAMES) {
+    for (const phase of PROBE_PHASES) {
         if (options.signal?.isCancelled() === true) {
             throw new Error('probe cancelled');
         }
 
-        const outcome = deepFreeze(
-            await runSection(
-                scope,
-                collectors[name],
-                options.sectionTimeoutMs,
-                options.signal
-            )
-        );
+        const tasks: Promise<readonly [SectionName, SectionOutcome]>[] = [];
+
+        for (const name of phase) {
+            if (options.signal?.isCancelled() === true) {
+                break;
+            }
+
+            tasks.push(
+                runNamedSection(
+                    scope,
+                    name,
+                    collectors[name],
+                    options.sectionTimeoutMs,
+                    options.signal
+                )
+            );
+        }
+
+        const settled = await Promise.all(tasks);
 
         if (options.signal?.isCancelled() === true) {
             throw new Error('probe cancelled');
         }
 
-        outcomes.set(name, outcome);
-        options.onSection(name, outcome);
+        for (const [name, outcome] of settled) {
+            outcomes.set(name, outcome);
+            options.onSection(name, outcome);
+        }
     }
 
-    return deepFreeze({
+    return Object.freeze({
         finishedAt: options.now(),
         receiverVersion: options.receiverVersion,
         schema: REPORT_SCHEMA,
-        sections: buildSectionsRecord(outcomes),
+        sections: Object.freeze(buildSectionsRecord(outcomes)),
         startedAt
     });
 }

@@ -662,6 +662,16 @@ describe('DHPP clock packets and createClockSync', () => {
         expect(sync.summary().samples).toBe(2);
         expect(sync.bestSample()?.rttMs).toBe(4);
 
+        const fourth = sync.recordSample(400, 1300, 415);
+
+        expect(sync.summary().samples).toBe(2);
+        expect(sync.bestSample()).toEqual(fourth);
+
+        const fifthTie = sync.recordSample(500, 1390, 515);
+
+        expect(fifthTie?.rttMs).toBe(15);
+        expect(sync.bestSample()).toEqual(fourth);
+
         sync.reset();
         expect(sync.bestSample()).toBeNull();
     });
@@ -699,6 +709,12 @@ describe('computePercentiles and createSampleWindow', () => {
             p95: 30
         });
         expect(Object.isFrozen(summary)).toBe(true);
+
+        const nearZero = computePercentiles([-0.0001]);
+
+        expect(Object.is(nearZero.min, 0)).toBe(true);
+        expect(Object.is(nearZero.max, 0)).toBe(true);
+        expect(Object.is(nearZero.mean, 0)).toBe(true);
     });
 
     test('createSampleWindow bounds memory, ignores non-finite values and resets', () => {

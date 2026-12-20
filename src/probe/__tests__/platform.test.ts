@@ -241,7 +241,7 @@ describe('summarizeFrameStamps', () => {
             stamps.push(cursor);
         }
 
-        expect(summarizeFrameStamps(stamps)).toEqual({
+        expect(summarizeFrameStamps(Object.freeze(stamps))).toEqual({
             fps: 47.1,
             frames: 22,
             gapMaxMs: 100,
@@ -358,7 +358,7 @@ describe('measureFrameRate', () => {
 });
 
 describe('collectWebGl', () => {
-    test('reports WebGL 2, astc, s3tc, unmasked GPU names and releases context', () => {
+    test('sizes canvas to 1x1, passes lean WebGL options, reports WebGL 2 facts and zeros canvas + releases context', () => {
         const gl = createFakeGl({ astc: true, debug: true, s3tc: true });
         const canvas = createFakeCanvas({ webgl2: gl });
 
@@ -372,10 +372,20 @@ describe('collectWebGl', () => {
             version: 'WebGL 2.0',
             webgl2: true
         });
+        expect(canvas.calls).toEqual([
+            {
+                contextId: 'webgl2',
+                height: 1,
+                options: { antialias: false, depth: false, stencil: false },
+                width: 1
+            }
+        ]);
+        expect(canvas.width).toBe(0);
+        expect(canvas.height).toBe(0);
         expect(gl.loseContextCalls()).toBe(1);
     });
 
-    test('falls back to WebGL 1, masked names and tolerates absent WEBGL_lose_context', () => {
+    test('falls back to WebGL 1 with lean options, masked names and tolerates absent WEBGL_lose_context', () => {
         const gl = createFakeGl({
             astc: false,
             debug: false,
@@ -394,10 +404,26 @@ describe('collectWebGl', () => {
             version: 'WebGL 2.0',
             webgl2: false
         });
+        expect(canvas.calls).toEqual([
+            {
+                contextId: 'webgl2',
+                height: 1,
+                options: { antialias: false, depth: false, stencil: false },
+                width: 1
+            },
+            {
+                contextId: 'webgl',
+                height: 1,
+                options: { antialias: false, depth: false, stencil: false },
+                width: 1
+            }
+        ]);
+        expect(canvas.width).toBe(0);
+        expect(canvas.height).toBe(0);
         expect(gl.loseContextCalls()).toBe(0);
     });
 
-    test('still calls loseContext when getParameter throws', () => {
+    test('still calls loseContext and zeros canvas when getParameter throws', () => {
         const gl = createFakeGl({
             debug: true,
             onGetParameter: (): never => {
@@ -410,13 +436,19 @@ describe('collectWebGl', () => {
         expect(() => collectWebGl(scopeWithCanvas(canvas))).toThrow(
             'context lost'
         );
+        expect(canvas.width).toBe(0);
+        expect(canvas.height).toBe(0);
         expect(gl.loseContextCalls()).toBe(1);
     });
 
-    test('reports no WebGL without a context or without a canvas', () => {
-        expect(collectWebGl(scopeWithCanvas(createFakeCanvas({})))).toEqual({
+    test('reports no WebGL without a context or without a canvas and still zeros canvas', () => {
+        const emptyCanvas = createFakeCanvas({});
+
+        expect(collectWebGl(scopeWithCanvas(emptyCanvas))).toEqual({
             available: false
         });
+        expect(emptyCanvas.width).toBe(0);
+        expect(emptyCanvas.height).toBe(0);
         expect(collectWebGl(scopeWithCanvas({}))).toEqual({ available: false });
     });
 });
@@ -754,6 +786,44 @@ describe('collectApis', () => {
             compressionStream: true,
             lowLatencyCanvas: false
         });
+    });
+
+    test('sizes lowLatencyCanvas to 1x1 before getContext and zeros it in finally on success, refusal and throw', () => {
+        const granted = createFakeCanvas({ desynchronized2d: true });
+
+        expect(collectApis(scopeWithCanvas(granted))).toMatchObject({
+            lowLatencyCanvas: true
+        });
+        expect(granted.calls).toEqual([
+            {
+                contextId: '2d',
+                height: 1,
+                options: { desynchronized: true },
+                width: 1
+            }
+        ]);
+        expect(granted.width).toBe(0);
+        expect(granted.height).toBe(0);
+
+        const throwing = createFakeCanvas({
+            onGetContext: (): never => {
+                throw new Error('2d unavailable');
+            }
+        });
+
+        expect(collectApis(scopeWithCanvas(throwing))).toMatchObject({
+            lowLatencyCanvas: false
+        });
+        expect(throwing.calls).toEqual([
+            {
+                contextId: '2d',
+                height: 1,
+                options: { desynchronized: true },
+                width: 1
+            }
+        ]);
+        expect(throwing.width).toBe(0);
+        expect(throwing.height).toBe(0);
     });
 
     test('needs a granted desynchronized 2D context with fillRect for low-latency drawing', () => {

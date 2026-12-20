@@ -55,6 +55,7 @@ body {
     border: 1px solid rgb(232 237 242 / 14%);
     border-radius: 10px;
     color: #e8edf2;
+    contain: layout paint;
     display: flex;
     flex-direction: column;
     gap: 0.7vh;
@@ -139,6 +140,7 @@ body {
 }
 
 .rows {
+    contain: layout paint;
     display: flex;
     flex: 1;
     flex-direction: column;

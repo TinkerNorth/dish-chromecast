@@ -24,6 +24,7 @@ import {
 } from './guards';
 import type {
     StreamAudioBufferSourceNodeLike,
+    StreamAudioDataCopyOptionsLike,
     StreamAudioDataLike,
     StreamAudioDecoderConfigLike,
     StreamAudioMstgWriterLike,
@@ -130,21 +131,6 @@ function defaultFrameStepUs(codec: number, sampleRate: number): number {
 }
 
 /**
- * Build a stable string key identifying an AudioDecoder configuration tuple.
- * @param codec - Wire codec id.
- * @param channels - Channel count.
- * @param sampleRate - Sample rate in Hz.
- * @returns Config key string.
- */
-function makeConfigKey(
-    codec: number,
-    channels: number,
-    sampleRate: number
-): string {
-    return `${codec}:${channels}:${sampleRate}`;
-}
-
-/**
  * Create a MediaStreamTrackGenerator audio sink feeding a hidden audio element
  * so multichannel PCM bypasses AudioContext.destination.maxChannelCount.
  * @param scope - Injected browser scope.
@@ -235,6 +221,7 @@ export function createWebAudioSink(scope: StreamScope): StreamAudioSink {
 
     const ctx = new scope.AudioContext({ latencyHint: 'interactive' });
     const activeSources = new Set<StreamAudioBufferSourceNodeLike>();
+    const planarCopyOptions: StreamAudioDataCopyOptionsLike[] = [];
     let configuredChannels = 0;
     let destroyed = false;
     let dropped = 0;
@@ -318,6 +305,15 @@ export function createWebAudioSink(scope: StreamScope): StreamAudioSink {
             if (channels !== configuredChannels) {
                 configuredChannels = channels;
 
+                while (planarCopyOptions.length < channels) {
+                    planarCopyOptions.push(
+                        Object.freeze({
+                            format: 'f32-planar',
+                            planeIndex: planarCopyOptions.length
+                        })
+                    );
+                }
+
                 const targetChannels = Math.max(
                     1,
                     Math.min(channels, ctx.destination.maxChannelCount)
@@ -349,10 +345,10 @@ export function createWebAudioSink(scope: StreamScope): StreamAudioSink {
             const buffer = ctx.createBuffer(channels, frames, sampleRate);
 
             for (let ch = 0; ch < channels; ch += 1) {
-                audioData.copyTo(buffer.getChannelData(ch), {
-                    format: 'f32-planar',
-                    planeIndex: ch
-                });
+                audioData.copyTo(
+                    buffer.getChannelData(ch),
+                    expectDefined(planarCopyOptions[ch], 'planar copy options')
+                );
             }
 
             const source = ctx.createBufferSource();
@@ -447,14 +443,17 @@ export function createWebCodecsAudioPipeline(
 
     let audioError: string | null = null;
     let configuredChannels: number | null = null;
+    let configuredCodec = 0;
     let configuredCodecName: string | null = null;
     let configuredDescription: Uint8Array | null = null;
-    let configuredKey = '';
+    let configuredSampleRate = 0;
     let configuring = false;
     let decoderFailed = false;
     let destroyed = false;
-    let explicitDescKey = '';
+    let explicitDescChannels = 0;
+    let explicitDescCodec = 0;
     let explicitDescription: Uint8Array | null = null;
+    let explicitDescSampleRate = 0;
     let framesDecoded = 0;
     let framesDropped = 0;
     let lastSubmittedFrameId = -1;
@@ -522,11 +521,20 @@ export function createWebCodecsAudioPipeline(
         }
     });
 
+    const matchesConfigured = (packet: DhwaPacket): boolean =>
+        configuredCodec === packet.codec &&
+        configuredChannels === packet.channels &&
+        configuredSampleRate === packet.sampleRate;
+
     const resolveDescription = (
-        packet: DhwaPacket,
-        configKey: string
+        packet: DhwaPacket
     ): { readonly description: Uint8Array | null; readonly valid: boolean } => {
-        if (explicitDescription !== null && explicitDescKey === configKey) {
+        if (
+            explicitDescription !== null &&
+            explicitDescCodec === packet.codec &&
+            explicitDescChannels === packet.channels &&
+            explicitDescSampleRate === packet.sampleRate
+        ) {
             return { description: explicitDescription, valid: true };
         }
 
@@ -611,10 +619,7 @@ export function createWebCodecsAudioPipeline(
         }
     };
 
-    const ensureConfigured = async (
-        packet: DhwaPacket,
-        configKey: string
-    ): Promise<boolean> => {
+    const ensureConfigured = async (packet: DhwaPacket): Promise<boolean> => {
         const spec = lookupDhwaCodec(packet.codec);
 
         if (spec === null) {
@@ -623,7 +628,7 @@ export function createWebCodecsAudioPipeline(
             return false;
         }
 
-        const resolved = resolveDescription(packet, configKey);
+        const resolved = resolveDescription(packet);
 
         if (!resolved.valid) {
             audioError = `Unsupported AAC sample rate: ${packet.sampleRate}`;
@@ -659,9 +664,10 @@ export function createWebCodecsAudioPipeline(
             }
 
             decoder.configure(support.config ?? config);
-            configuredKey = configKey;
+            configuredCodec = packet.codec;
             configuredCodecName = spec.name;
             configuredChannels = packet.channels;
+            configuredSampleRate = packet.sampleRate;
             configuredDescription =
                 resolved.description === null
                     ? null
@@ -684,11 +690,10 @@ export function createWebCodecsAudioPipeline(
     };
 
     const configureAndDrain = async (
-        triggerPacket: DhwaPacket,
-        configKey: string
+        triggerPacket: DhwaPacket
     ): Promise<void> => {
         try {
-            const ok = await ensureConfigured(triggerPacket, configKey);
+            const ok = await ensureConfigured(triggerPacket);
 
             if (ok && !destroyed) {
                 for (const item of pendingDuringConfig) {
@@ -742,39 +747,30 @@ export function createWebCodecsAudioPipeline(
 
             if ((packet.flags & DHWA_FLAG.DESC) !== 0) {
                 const nextDesc = new Uint8Array(packet.payload);
-                const nextKey = makeConfigKey(
-                    packet.codec,
-                    packet.channels,
-                    packet.sampleRate
-                );
 
                 explicitDescription = nextDesc;
-                explicitDescKey = nextKey;
+                explicitDescCodec = packet.codec;
+                explicitDescChannels = packet.channels;
+                explicitDescSampleRate = packet.sampleRate;
 
                 if (
-                    configuredKey === nextKey &&
+                    matchesConfigured(packet) &&
                     descriptionEquals(configuredDescription, nextDesc)
                 ) {
                     return;
                 }
 
-                configuredKey = '';
+                configuredCodec = 0;
 
                 return;
             }
 
-            const configKey = makeConfigKey(
-                packet.codec,
-                packet.channels,
-                packet.sampleRate
-            );
-
-            if (configuredKey !== configKey || decoder.state !== 'configured') {
+            if (!matchesConfigured(packet) || decoder.state !== 'configured') {
                 if (!configuring) {
                     configuring = true;
                     pendingDuringConfig.length = 0;
                     pendingDuringConfig.push({ arrivalMs, packet });
-                    void configureAndDrain(packet, configKey);
+                    void configureAndDrain(packet);
 
                     return;
                 }

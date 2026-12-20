@@ -82,6 +82,7 @@ export default defineConfig({
         assetsInlineLimit: 1024,
         cssTarget: 'chrome90',
         emptyOutDir: true,
+        modulePreload: { polyfill: false },
         outDir: '../dist',
         rolldownOptions: {
             input: {
