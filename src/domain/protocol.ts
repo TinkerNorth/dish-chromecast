@@ -1,7 +1,6 @@
 import type { CapabilityReport } from './report';
 
-export const NORTHERN_LIGHT_NAMESPACE =
-    'urn:x-cast:com.tinkernorth.northernlight';
+export const DISH_NAMESPACE = 'urn:x-cast:com.tinkernorth.dish';
 
 const ID_PATTERN = /^[A-Za-z0-9_.:-]{1,64}$/u;
 const MAX_CANDIDATE_CHARS = 2048;
@@ -603,7 +602,7 @@ function parseStreamIce(
 }
 
 /**
- * Validate one message a sender put on the Northern Light namespace.
+ * Validate one message a sender put on the Dish Cast namespace.
  * @param data - The message payload as CAF delivered it.
  * @returns A frozen command result, or a frozen refusal with its reason.
  */

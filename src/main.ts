@@ -11,7 +11,7 @@ import { createScreenRenderer } from './ui/screen';
 
 const renderer = createScreenRenderer(document);
 
-renderer.setVersion(`Northern Light Cast receiver ${version}`);
+renderer.setVersion(`Dish Cast receiver ${version}`);
 
 try {
     if (typeof cast === 'undefined') {

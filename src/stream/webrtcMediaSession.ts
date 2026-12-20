@@ -2,7 +2,7 @@ import {
     createClockSync,
     createSampleWindow,
     roundOrNull
-} from '../domain/nlwc';
+} from '../domain/dhwc';
 import type { WebRtcMediaMetrics } from '../domain/protocol';
 import { deepFreeze } from '../domain/report';
 import {

@@ -1,14 +1,14 @@
 import {
     buildAacLcAudioSpecificConfig,
     createSampleWindow,
+    DHWA_CODEC_ID,
+    DHWA_FLAG,
     isAdtsFrame,
-    lookupNlwaCodec,
-    NLWA_CODEC_ID,
-    NLWA_FLAG,
+    lookupDhwaCodec,
     roundOrNull,
     type ClockSyncTracker,
-    type NlwaPacket
-} from '../domain/nlwc';
+    type DhwaPacket
+} from '../domain/dhwc';
 import { buildOpusHead, OPUS_SURROUND_5_1 } from '../domain/opusHead';
 import type {
     ResolvedAudioRenderMode,
@@ -60,7 +60,7 @@ export interface WebCodecsAudioMetrics {
 export interface WebCodecsAudioPipeline {
     readonly destroy: () => void;
     readonly getMetrics: () => WebCodecsAudioMetrics;
-    readonly pushPacket: (packet: NlwaPacket, arrivalMs: number) => void;
+    readonly pushPacket: (packet: DhwaPacket, arrivalMs: number) => void;
 }
 
 interface InFlightAudioMeta {
@@ -71,7 +71,7 @@ interface InFlightAudioMeta {
 
 interface PendingAudioPacket {
     readonly arrivalMs: number;
-    readonly packet: NlwaPacket;
+    readonly packet: DhwaPacket;
 }
 
 /**
@@ -114,12 +114,12 @@ async function closeAudioMstgWriter(
 /**
  * Compute an initial frame duration estimate in microseconds for a codec and
  * sample rate before decoded AudioData.duration is observed.
- * @param codec - Wire NLWA codec id.
+ * @param codec - Wire DHWA codec id.
  * @param sampleRate - Audio sample rate in Hz.
  * @returns Estimated frame duration in microseconds.
  */
 function defaultFrameStepUs(codec: number, sampleRate: number): number {
-    if (codec === NLWA_CODEC_ID.AAC) {
+    if (codec === DHWA_CODEC_ID.AAC) {
         return Math.max(
             1,
             Math.round((AAC_SAMPLES_PER_FRAME / sampleRate) * 1_000_000)
@@ -415,13 +415,13 @@ export function createAudioSink(
 }
 
 /**
- * Create the WebCodecs AudioDecoder pipeline consuming 24-byte NLWA packets,
+ * Create the WebCodecs AudioDecoder pipeline consuming 24-byte DHWA packets,
  * synthesizing fallback OpusHead or AAC-LC AudioSpecificConfig when DESC is
  * lost, guaranteeing AudioData.close() in finally and reporting rolling stats.
  * @param requestedRender - Requested audio output backend.
  * @param scope - Injected browser scope.
  * @param stage - Stage container port.
- * @param clockSync - Shared NLPP clock sync tracker.
+ * @param clockSync - Shared DHPP clock sync tracker.
  * @returns Frozen WebCodecsAudioPipeline.
  */
 export function createWebCodecsAudioPipeline(
@@ -523,14 +523,14 @@ export function createWebCodecsAudioPipeline(
     });
 
     const resolveDescription = (
-        packet: NlwaPacket,
+        packet: DhwaPacket,
         configKey: string
     ): { readonly description: Uint8Array | null; readonly valid: boolean } => {
         if (explicitDescription !== null && explicitDescKey === configKey) {
             return { description: explicitDescription, valid: true };
         }
 
-        if (packet.codec === NLWA_CODEC_ID.OPUS) {
+        if (packet.codec === DHWA_CODEC_ID.OPUS) {
             return {
                 description:
                     packet.channels === 6
@@ -556,7 +556,7 @@ export function createWebCodecsAudioPipeline(
         return { description: asc, valid: true };
     };
 
-    const submitPacket = (packet: NlwaPacket, arrivalMs: number): void => {
+    const submitPacket = (packet: DhwaPacket, arrivalMs: number): void => {
         if (packet.frameId <= lastSubmittedFrameId) {
             framesDropped += 1;
 
@@ -591,7 +591,7 @@ export function createWebCodecsAudioPipeline(
         }
 
         const chunkType: 'delta' | 'key' =
-            needsKeyFrame || (packet.flags & NLWA_FLAG.KEY) !== 0
+            needsKeyFrame || (packet.flags & DHWA_FLAG.KEY) !== 0
                 ? 'key'
                 : 'delta';
 
@@ -612,10 +612,10 @@ export function createWebCodecsAudioPipeline(
     };
 
     const ensureConfigured = async (
-        packet: NlwaPacket,
+        packet: DhwaPacket,
         configKey: string
     ): Promise<boolean> => {
-        const spec = lookupNlwaCodec(packet.codec);
+        const spec = lookupDhwaCodec(packet.codec);
 
         if (spec === null) {
             audioError = `Unsupported audio codec id: ${packet.codec}`;
@@ -684,7 +684,7 @@ export function createWebCodecsAudioPipeline(
     };
 
     const configureAndDrain = async (
-        triggerPacket: NlwaPacket,
+        triggerPacket: DhwaPacket,
         configKey: string
     ): Promise<void> => {
         try {
@@ -735,12 +735,12 @@ export function createWebCodecsAudioPipeline(
                 audioOutputLatencyMs: sink.outputLatencyMs(),
                 audioRender: sink.mode
             }),
-        pushPacket: (packet: NlwaPacket, arrivalMs: number): void => {
+        pushPacket: (packet: DhwaPacket, arrivalMs: number): void => {
             if (destroyed || decoderFailed) {
                 return;
             }
 
-            if ((packet.flags & NLWA_FLAG.DESC) !== 0) {
+            if ((packet.flags & DHWA_FLAG.DESC) !== 0) {
                 const nextDesc = new Uint8Array(packet.payload);
                 const nextKey = makeConfigKey(
                     packet.codec,

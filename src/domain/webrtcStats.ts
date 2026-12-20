@@ -1,4 +1,4 @@
-import { roundOrNull } from './nlwc';
+import { roundOrNull } from './dhwc';
 import { expectDefined } from './report';
 
 export interface StatsReportLike {

@@ -33,9 +33,9 @@ All notable changes to this project will be documented in this file.
 ### Added
 - Cast Web Receiver (CAF v3) message handling and capability probe page.
 
-[unreleased]: https://github.com/TinkerNorth/northernlight-chromecast/compare/0.2.0...HEAD
-[0.2.0]: https://github.com/TinkerNorth/northernlight-chromecast/compare/0.1.0...0.2.0
-[0.1.0]: https://github.com/TinkerNorth/northernlight-chromecast/releases/tag/0.1.0
+[unreleased]: https://github.com/TinkerNorth/dish-chromecast/compare/0.2.0...HEAD
+[0.2.0]: https://github.com/TinkerNorth/dish-chromecast/compare/0.1.0...0.2.0
+[0.1.0]: https://github.com/TinkerNorth/dish-chromecast/releases/tag/0.1.0
 """
 
 
@@ -50,7 +50,7 @@ class CheckVersionConsistencyTest(unittest.TestCase):
         pkg = tmp / "package.json"
         changelog.write_text(changelog_text, encoding="utf-8")
         pkg.write_text(
-            json.dumps({"name": "northernlight-chromecast", "version": package_version}),
+            json.dumps({"name": "dish-chromecast", "version": package_version}),
             encoding="utf-8",
         )
         return changelog, pkg
@@ -97,7 +97,7 @@ class CheckVersionConsistencyTest(unittest.TestCase):
             "# Changelog\n\n"
             "## [Unreleased]\n\n"
             "## [0.1.0] - 2026-12-18\n\n"
-            "[0.1.0]: https://github.com/TinkerNorth/northernlight-chromecast/releases/tag/0.1.0\n"
+            "[0.1.0]: https://github.com/TinkerNorth/dish-chromecast/releases/tag/0.1.0\n"
         )
         changelog, pkg = self._write_fixture(changelog_text=changelog_text)
         with self.assertRaisesRegex(checker.ValidationError, "must not be empty"):

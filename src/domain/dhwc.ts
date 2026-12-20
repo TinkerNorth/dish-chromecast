@@ -1,59 +1,59 @@
 import { expectDefined } from './report';
 
-export const NLWC_MAGIC_0 = 0x4e;
-export const NLWC_MAGIC_1 = 0x4c;
-export const NLWC_MAGIC_2 = 0x57;
-export const NLWC_MAGIC_3 = 0x43;
-export const NLWC_HEADER_BYTES = 24;
-export const NLWC_MAX_MESSAGE_BYTES = 16_384;
-export const NLWC_MAX_CHUNK_PAYLOAD =
-    NLWC_MAX_MESSAGE_BYTES - NLWC_HEADER_BYTES;
+export const DHWC_MAGIC_0 = 0x44;
+export const DHWC_MAGIC_1 = 0x48;
+export const DHWC_MAGIC_2 = 0x57;
+export const DHWC_MAGIC_3 = 0x43;
+export const DHWC_HEADER_BYTES = 24;
+export const DHWC_MAX_MESSAGE_BYTES = 16_384;
+export const DHWC_MAX_CHUNK_PAYLOAD =
+    DHWC_MAX_MESSAGE_BYTES - DHWC_HEADER_BYTES;
 
-export const NLWA_MAGIC_0 = 0x4e;
-export const NLWA_MAGIC_1 = 0x4c;
-export const NLWA_MAGIC_2 = 0x57;
-export const NLWA_MAGIC_3 = 0x41;
-export const NLWA_HEADER_BYTES = 24;
-export const NLWA_MAX_PAYLOAD_BYTES = 0xffff;
+export const DHWA_MAGIC_0 = 0x44;
+export const DHWA_MAGIC_1 = 0x48;
+export const DHWA_MAGIC_2 = 0x57;
+export const DHWA_MAGIC_3 = 0x41;
+export const DHWA_HEADER_BYTES = 24;
+export const DHWA_MAX_PAYLOAD_BYTES = 0xffff;
 
-const NLWA_MIN_SAMPLE_RATE = 8000;
-const NLWA_MAX_SAMPLE_RATE = 48_000;
+const DHWA_MIN_SAMPLE_RATE = 8000;
+const DHWA_MAX_SAMPLE_RATE = 48_000;
 
-export const NLWA_FLAG = Object.freeze({
+export const DHWA_FLAG = Object.freeze({
     DESC: 0x02,
     KEY: 0x01
 } as const);
 
-export const NLWA_CODEC_ID = Object.freeze({
+export const DHWA_CODEC_ID = Object.freeze({
     AAC: 2,
     OPUS: 1
 } as const);
 
-export type NlwaChannels = 2 | 6;
+export type DhwaChannels = 2 | 6;
 
-export interface NlwaCodecSpec {
+export interface DhwaCodecSpec {
     readonly codec: string;
     readonly id: number;
     readonly name: 'aac' | 'opus';
 }
 
-const NLWA_CODEC_TABLE: ReadonlyMap<number, NlwaCodecSpec> = new Map<
+const DHWA_CODEC_TABLE: ReadonlyMap<number, DhwaCodecSpec> = new Map<
     number,
-    NlwaCodecSpec
+    DhwaCodecSpec
 >([
     [
-        NLWA_CODEC_ID.OPUS,
+        DHWA_CODEC_ID.OPUS,
         Object.freeze({
             codec: 'opus',
-            id: NLWA_CODEC_ID.OPUS,
+            id: DHWA_CODEC_ID.OPUS,
             name: 'opus'
         })
     ],
     [
-        NLWA_CODEC_ID.AAC,
+        DHWA_CODEC_ID.AAC,
         Object.freeze({
             codec: 'mp4a.40.2',
-            id: NLWA_CODEC_ID.AAC,
+            id: DHWA_CODEC_ID.AAC,
             name: 'aac'
         })
     ]
@@ -78,20 +78,20 @@ const AAC_SAMPLE_RATE_INDEX: ReadonlyMap<number, number> = new Map<
     [7350, 12]
 ]);
 
-export const NLPP_MAGIC_0 = 0x4e;
-export const NLPP_MAGIC_1 = 0x4c;
-export const NLPP_MAGIC_2 = 0x50;
-export const NLPP_MAGIC_3 = 0x50;
-export const NLPP_KIND_PING = 1;
-export const NLPP_KIND_PONG = 2;
-export const NLPP_PACKET_BYTES = 32;
+export const DHPP_MAGIC_0 = 0x44;
+export const DHPP_MAGIC_1 = 0x48;
+export const DHPP_MAGIC_2 = 0x50;
+export const DHPP_MAGIC_3 = 0x50;
+export const DHPP_KIND_PING = 1;
+export const DHPP_KIND_PONG = 2;
+export const DHPP_PACKET_BYTES = 32;
 
-export const NLWC_FLAG = Object.freeze({
+export const DHWC_FLAG = Object.freeze({
     DESC: 0x02,
     KEY: 0x01
 } as const);
 
-export const NLWC_CODEC_ID = Object.freeze({
+export const DHWC_CODEC_ID = Object.freeze({
     H264_ANNEXB: 1,
     H264_AVCC: 2,
     HEVC_ANNEXB: 4,
@@ -99,82 +99,82 @@ export const NLWC_CODEC_ID = Object.freeze({
     VP9: 3
 } as const);
 
-export type NlwcCodecFamily = 'avc' | 'hevc' | 'vp9';
+export type DhwcCodecFamily = 'avc' | 'hevc' | 'vp9';
 
-export type NlwcCodecFormat = 'annexb' | 'avc' | 'hevc' | null;
+export type DhwcCodecFormat = 'annexb' | 'avc' | 'hevc' | null;
 
-export interface NlwcCodecSpec {
+export interface DhwcCodecSpec {
     readonly codec: string;
-    readonly family: NlwcCodecFamily;
-    readonly format: NlwcCodecFormat;
+    readonly family: DhwcCodecFamily;
+    readonly format: DhwcCodecFormat;
     readonly id: number;
     readonly name: string;
 }
 
-const CODEC_TABLE: ReadonlyMap<number, NlwcCodecSpec> = new Map<
+const CODEC_TABLE: ReadonlyMap<number, DhwcCodecSpec> = new Map<
     number,
-    NlwcCodecSpec
+    DhwcCodecSpec
 >([
     [
-        NLWC_CODEC_ID.H264_ANNEXB,
+        DHWC_CODEC_ID.H264_ANNEXB,
         Object.freeze({
             codec: 'avc1.64002a',
             family: 'avc',
             format: 'annexb',
-            id: NLWC_CODEC_ID.H264_ANNEXB,
+            id: DHWC_CODEC_ID.H264_ANNEXB,
             name: 'h264_annexb'
         })
     ],
     [
-        NLWC_CODEC_ID.H264_AVCC,
+        DHWC_CODEC_ID.H264_AVCC,
         Object.freeze({
             codec: 'avc1.64002a',
             family: 'avc',
             format: 'avc',
-            id: NLWC_CODEC_ID.H264_AVCC,
+            id: DHWC_CODEC_ID.H264_AVCC,
             name: 'h264_avcc'
         })
     ],
     [
-        NLWC_CODEC_ID.VP9,
+        DHWC_CODEC_ID.VP9,
         Object.freeze({
             codec: 'vp09.00.41.08',
             family: 'vp9',
             format: null,
-            id: NLWC_CODEC_ID.VP9,
+            id: DHWC_CODEC_ID.VP9,
             name: 'vp9'
         })
     ],
     [
-        NLWC_CODEC_ID.HEVC_ANNEXB,
+        DHWC_CODEC_ID.HEVC_ANNEXB,
         Object.freeze({
             codec: 'hvc1.1.6.L120.90',
             family: 'hevc',
             format: 'annexb',
-            id: NLWC_CODEC_ID.HEVC_ANNEXB,
+            id: DHWC_CODEC_ID.HEVC_ANNEXB,
             name: 'hevc_annexb'
         })
     ],
     [
-        NLWC_CODEC_ID.HEVC_AVCC,
+        DHWC_CODEC_ID.HEVC_AVCC,
         Object.freeze({
             codec: 'hvc1.1.6.L120.90',
             family: 'hevc',
             format: 'hevc',
-            id: NLWC_CODEC_ID.HEVC_AVCC,
+            id: DHWC_CODEC_ID.HEVC_AVCC,
             name: 'hevc_avcc'
         })
     ]
 ]);
 
-const CODEC_FALLBACKS: Record<NlwcCodecFamily, readonly string[]> =
+const CODEC_FALLBACKS: Record<DhwcCodecFamily, readonly string[]> =
     Object.freeze({
         avc: Object.freeze(['avc1.640034', 'avc1.64002a']),
         hevc: Object.freeze(['hvc1.1.6.L153.B0', 'hvc1.1.6.L120.90']),
         vp9: Object.freeze(['vp09.00.51.08', 'vp09.00.41.08'])
     });
 
-export interface NlwcChunkHeader {
+export interface DhwcChunkHeader {
     readonly chunkCount: number;
     readonly chunkIdx: number;
     readonly codec: number;
@@ -183,12 +183,12 @@ export interface NlwcChunkHeader {
     readonly hostDrawMs: number;
 }
 
-export interface NlwcChunkMessage extends NlwcChunkHeader {
+export interface DhwcChunkMessage extends DhwcChunkHeader {
     readonly payload: Uint8Array;
     readonly payloadLen: number;
 }
 
-export interface NlwcFrame {
+export interface DhwcFrame {
     readonly codec: number;
     readonly flags: number;
     readonly frameId: number;
@@ -196,21 +196,21 @@ export interface NlwcFrame {
     readonly payload: Uint8Array;
 }
 
-export type NlwcDropReason = 'incomplete-frame' | 'reassembly-timeout';
+export type DhwcDropReason = 'incomplete-frame' | 'reassembly-timeout';
 
-export interface NlwcDroppedFrame {
+export interface DhwcDroppedFrame {
     readonly frameId: number;
-    readonly reason: NlwcDropReason;
+    readonly reason: DhwcDropReason;
 }
 
-export interface NlwcFrameReassembler {
-    readonly drainDrops: () => readonly NlwcDroppedFrame[];
+export interface DhwcFrameReassembler {
+    readonly drainDrops: () => readonly DhwcDroppedFrame[];
     readonly droppedIncomplete: () => number;
     readonly pruneExpired: (nowMs: number) => number;
     readonly push: (
-        message: NlwcChunkMessage,
+        message: DhwcChunkMessage,
         nowMs?: number
-    ) => NlwcFrame | null;
+    ) => DhwcFrame | null;
     readonly reset: () => void;
 }
 
@@ -220,8 +220,8 @@ export interface KeyframeRequestGate {
     readonly tryAcquire: (nowMs: number) => boolean;
 }
 
-export interface NlwaHeader {
-    readonly channels: NlwaChannels;
+export interface DhwaHeader {
+    readonly channels: DhwaChannels;
     readonly codec: number;
     readonly flags: number;
     readonly frameId: number;
@@ -229,17 +229,17 @@ export interface NlwaHeader {
     readonly sampleRate: number;
 }
 
-export interface NlwaPacket extends NlwaHeader {
+export interface DhwaPacket extends DhwaHeader {
     readonly payload: Uint8Array;
     readonly payloadLen: number;
 }
 
-export type NlppClockKind = typeof NLPP_KIND_PING | typeof NLPP_KIND_PONG;
+export type DhppClockKind = typeof DHPP_KIND_PING | typeof DHPP_KIND_PONG;
 
-export interface NlppClockPacket {
+export interface DhppClockPacket {
     readonly clientT0Ms: number;
     readonly hostNowMs: number;
-    readonly kind: NlppClockKind;
+    readonly kind: DhppClockKind;
     readonly seq: number;
 }
 
@@ -287,11 +287,11 @@ export interface SampleWindow {
 }
 
 /**
- * Look up a frozen NLWC codec specification by wire codec id.
- * @param codecId - Numeric codec id byte from an NLWC header.
+ * Look up a frozen DHWC codec specification by wire codec id.
+ * @param codecId - Numeric codec id byte from an DHWC header.
  * @returns Matching codec spec, or null when unknown.
  */
-export function lookupNlwcCodec(codecId: number): NlwcCodecSpec | null {
+export function lookupDhwcCodec(codecId: number): DhwcCodecSpec | null {
     return CODEC_TABLE.get(codecId) ?? null;
 }
 
@@ -328,12 +328,12 @@ export function bytesEqual(
 
 /**
  * Parse an exact WebCodecs codec string from an ISO avcC or hvcC description.
- * @param spec - NLWC video codec specification.
+ * @param spec - DHWC video codec specification.
  * @param description - Optional codec configuration record bytes.
  * @returns Exact codec string when recognized, or null.
  */
-function parseExactNlwcCodec(
-    spec: NlwcCodecSpec,
+function parseExactDhwcCodec(
+    spec: DhwcCodecSpec,
     description: Uint8Array | null
 ): string | null {
     if (description === null) {
@@ -377,15 +377,15 @@ function parseExactNlwcCodec(
 }
 
 /**
- * Derive ordered WebCodecs VideoDecoder codec candidates for an NLWC stream:
+ * Derive ordered WebCodecs VideoDecoder codec candidates for an DHWC stream:
  * exact profile/level parsed from avcC/hvcC when available, followed by
  * 4K60-capable levels and then 1080p60 fallback levels.
- * @param spec - NLWC video codec specification.
+ * @param spec - DHWC video codec specification.
  * @param description - Optional avcC or hvcC configuration record bytes.
  * @returns Frozen deduplicated array of candidate codec strings.
  */
-export function deriveNlwcCodecCandidates(
-    spec: NlwcCodecSpec,
+export function deriveDhwcCodecCandidates(
+    spec: DhwcCodecSpec,
     description: Uint8Array | null = null
 ): readonly string[] {
     const candidates: string[] = [];
@@ -394,7 +394,7 @@ export function deriveNlwcCodecCandidates(
             candidates.push(codec);
         }
     };
-    const exact = parseExactNlwcCodec(spec, description);
+    const exact = parseExactDhwcCodec(spec, description);
 
     if (exact !== null) {
         add(exact);
@@ -410,12 +410,12 @@ export function deriveNlwcCodecCandidates(
 }
 
 /**
- * Look up a frozen NLWA audio codec specification by wire codec id.
- * @param codecId - Numeric codec id byte from an NLWA header.
+ * Look up a frozen DHWA audio codec specification by wire codec id.
+ * @param codecId - Numeric codec id byte from an DHWA header.
  * @returns Matching audio codec spec, or null when unknown.
  */
-export function lookupNlwaCodec(codecId: number): NlwaCodecSpec | null {
-    return NLWA_CODEC_TABLE.get(codecId) ?? null;
+export function lookupDhwaCodec(codecId: number): DhwaCodecSpec | null {
+    return DHWA_CODEC_TABLE.get(codecId) ?? null;
 }
 
 /**
@@ -457,23 +457,23 @@ function copyBytes(slice: Uint8Array): Uint8Array {
 }
 
 /**
- * Encode one 24-byte NLWC header followed by its payload bytes.
+ * Encode one 24-byte DHWC header followed by its payload bytes.
  * @param header - Chunk header metadata.
  * @param payload - Chunk payload bytes.
- * @returns Encoded NLWC binary message.
+ * @returns Encoded DHWC binary message.
  */
-export function encodeNlwcChunk(
-    header: NlwcChunkHeader,
+export function encodeDhwcChunk(
+    header: DhwcChunkHeader,
     payload: Uint8Array
 ): Uint8Array<ArrayBuffer> {
     const payloadLen = payload.byteLength;
-    const out = new Uint8Array(NLWC_HEADER_BYTES + payloadLen);
-    const view = new DataView(out.buffer, out.byteOffset, NLWC_HEADER_BYTES);
+    const out = new Uint8Array(DHWC_HEADER_BYTES + payloadLen);
+    const view = new DataView(out.buffer, out.byteOffset, DHWC_HEADER_BYTES);
 
-    view.setUint8(0, NLWC_MAGIC_0);
-    view.setUint8(1, NLWC_MAGIC_1);
-    view.setUint8(2, NLWC_MAGIC_2);
-    view.setUint8(3, NLWC_MAGIC_3);
+    view.setUint8(0, DHWC_MAGIC_0);
+    view.setUint8(1, DHWC_MAGIC_1);
+    view.setUint8(2, DHWC_MAGIC_2);
+    view.setUint8(3, DHWC_MAGIC_3);
     view.setUint8(4, header.codec & 0xff);
     view.setUint8(5, header.flags & 0xff);
     view.setUint8(6, header.chunkIdx & 0xff);
@@ -481,36 +481,36 @@ export function encodeNlwcChunk(
     view.setUint32(8, header.frameId >>> 0, true);
     view.setUint32(12, payloadLen >>> 0, true);
     view.setFloat64(16, header.hostDrawMs, true);
-    out.set(payload, NLWC_HEADER_BYTES);
+    out.set(payload, DHWC_HEADER_BYTES);
 
     return out;
 }
 
 /**
- * Decode one 24-byte NLWC chunk message from binary data.
+ * Decode one 24-byte DHWC chunk message from binary data.
  * @param input - Raw ArrayBuffer or Uint8Array received from transport.
  * @returns Frozen decoded chunk, or null when malformed or truncated.
  */
-export function decodeNlwcChunk(
+export function decodeDhwcChunk(
     input: ArrayBuffer | Uint8Array
-): NlwcChunkMessage | null {
+): DhwcChunkMessage | null {
     const bytes = asByteView(input);
 
-    if (bytes.byteLength < NLWC_HEADER_BYTES) {
+    if (bytes.byteLength < DHWC_HEADER_BYTES) {
         return null;
     }
 
     const view = new DataView(
         bytes.buffer,
         bytes.byteOffset,
-        NLWC_HEADER_BYTES
+        DHWC_HEADER_BYTES
     );
 
     if (
-        view.getUint8(0) !== NLWC_MAGIC_0 ||
-        view.getUint8(1) !== NLWC_MAGIC_1 ||
-        view.getUint8(2) !== NLWC_MAGIC_2 ||
-        view.getUint8(3) !== NLWC_MAGIC_3
+        view.getUint8(0) !== DHWC_MAGIC_0 ||
+        view.getUint8(1) !== DHWC_MAGIC_1 ||
+        view.getUint8(2) !== DHWC_MAGIC_2 ||
+        view.getUint8(3) !== DHWC_MAGIC_3
     ) {
         return null;
     }
@@ -526,15 +526,15 @@ export function decodeNlwcChunk(
     if (
         chunkCount === 0 ||
         chunkIdx >= chunkCount ||
-        NLWC_HEADER_BYTES + payloadLen > bytes.byteLength ||
+        DHWC_HEADER_BYTES + payloadLen > bytes.byteLength ||
         !Number.isFinite(hostDrawMs)
     ) {
         return null;
     }
 
     const payload = bytes.subarray(
-        NLWC_HEADER_BYTES,
-        NLWC_HEADER_BYTES + payloadLen
+        DHWC_HEADER_BYTES,
+        DHWC_HEADER_BYTES + payloadLen
     );
 
     return Object.freeze({
@@ -550,30 +550,30 @@ export function decodeNlwcChunk(
 }
 
 /**
- * Encode one 24-byte NLWA audio packet header followed by its payload bytes.
+ * Encode one 24-byte DHWA audio packet header followed by its payload bytes.
  * @param header - Audio packet header metadata.
  * @param payload - Encoded audio frame or codec description bytes.
- * @returns Encoded NLWA binary message.
+ * @returns Encoded DHWA binary message.
  */
-export function encodeNlwaPacket(
-    header: NlwaHeader,
+export function encodeDhwaPacket(
+    header: DhwaHeader,
     payload: Uint8Array
 ): Uint8Array<ArrayBuffer> {
     const payloadLen = payload.byteLength;
 
-    if (payloadLen > NLWA_MAX_PAYLOAD_BYTES) {
+    if (payloadLen > DHWA_MAX_PAYLOAD_BYTES) {
         throw new RangeError(
-            `NLWA payload exceeds ${NLWA_MAX_PAYLOAD_BYTES} bytes`
+            `DHWA payload exceeds ${DHWA_MAX_PAYLOAD_BYTES} bytes`
         );
     }
 
-    const out = new Uint8Array(NLWA_HEADER_BYTES + payloadLen);
-    const view = new DataView(out.buffer, out.byteOffset, NLWA_HEADER_BYTES);
+    const out = new Uint8Array(DHWA_HEADER_BYTES + payloadLen);
+    const view = new DataView(out.buffer, out.byteOffset, DHWA_HEADER_BYTES);
 
-    view.setUint8(0, NLWA_MAGIC_0);
-    view.setUint8(1, NLWA_MAGIC_1);
-    view.setUint8(2, NLWA_MAGIC_2);
-    view.setUint8(3, NLWA_MAGIC_3);
+    view.setUint8(0, DHWA_MAGIC_0);
+    view.setUint8(1, DHWA_MAGIC_1);
+    view.setUint8(2, DHWA_MAGIC_2);
+    view.setUint8(3, DHWA_MAGIC_3);
     view.setUint8(4, header.codec & 0xff);
     view.setUint8(5, header.flags & 0xff);
     view.setUint8(6, header.channels & 0xff);
@@ -582,36 +582,36 @@ export function encodeNlwaPacket(
     view.setUint16(10, payloadLen & 0xffff, true);
     view.setUint32(12, header.frameId >>> 0, true);
     view.setFloat64(16, header.hostCaptureMs, true);
-    out.set(payload, NLWA_HEADER_BYTES);
+    out.set(payload, DHWA_HEADER_BYTES);
 
     return out;
 }
 
 /**
- * Decode one 24-byte NLWA audio packet from binary data.
+ * Decode one 24-byte DHWA audio packet from binary data.
  * @param input - Raw ArrayBuffer or Uint8Array received from transport.
  * @returns Frozen decoded audio packet, or null when malformed or truncated.
  */
-export function decodeNlwaPacket(
+export function decodeDhwaPacket(
     input: ArrayBuffer | Uint8Array
-): NlwaPacket | null {
+): DhwaPacket | null {
     const bytes = asByteView(input);
 
-    if (bytes.byteLength < NLWA_HEADER_BYTES) {
+    if (bytes.byteLength < DHWA_HEADER_BYTES) {
         return null;
     }
 
     const view = new DataView(
         bytes.buffer,
         bytes.byteOffset,
-        NLWA_HEADER_BYTES
+        DHWA_HEADER_BYTES
     );
 
     if (
-        view.getUint8(0) !== NLWA_MAGIC_0 ||
-        view.getUint8(1) !== NLWA_MAGIC_1 ||
-        view.getUint8(2) !== NLWA_MAGIC_2 ||
-        view.getUint8(3) !== NLWA_MAGIC_3
+        view.getUint8(0) !== DHWA_MAGIC_0 ||
+        view.getUint8(1) !== DHWA_MAGIC_1 ||
+        view.getUint8(2) !== DHWA_MAGIC_2 ||
+        view.getUint8(3) !== DHWA_MAGIC_3
     ) {
         return null;
     }
@@ -626,17 +626,17 @@ export function decodeNlwaPacket(
 
     if (
         (channelsByte !== 2 && channelsByte !== 6) ||
-        sampleRate < NLWA_MIN_SAMPLE_RATE ||
-        sampleRate > NLWA_MAX_SAMPLE_RATE ||
-        NLWA_HEADER_BYTES + payloadLen > bytes.byteLength ||
+        sampleRate < DHWA_MIN_SAMPLE_RATE ||
+        sampleRate > DHWA_MAX_SAMPLE_RATE ||
+        DHWA_HEADER_BYTES + payloadLen > bytes.byteLength ||
         !Number.isFinite(hostCaptureMs)
     ) {
         return null;
     }
 
     const payload = bytes.subarray(
-        NLWA_HEADER_BYTES,
-        NLWA_HEADER_BYTES + payloadLen
+        DHWA_HEADER_BYTES,
+        DHWA_HEADER_BYTES + payloadLen
     );
 
     return Object.freeze({
@@ -672,7 +672,7 @@ export function isAdtsFrame(payload: Uint8Array): boolean {
  */
 export function buildAacLcAudioSpecificConfig(
     sampleRate: number,
-    channels: NlwaChannels
+    channels: DhwaChannels
 ): Uint8Array<ArrayBuffer> | null {
     const freqIdx = AAC_SAMPLE_RATE_INDEX.get(sampleRate);
 
@@ -687,14 +687,14 @@ export function buildAacLcAudioSpecificConfig(
 }
 
 /**
- * Split a complete NLWC frame into chunk messages bounded to maxPayload bytes each.
+ * Split a complete DHWC frame into chunk messages bounded to maxPayload bytes each.
  * @param frame - Complete frame metadata and payload.
  * @param maxPayload - Maximum payload bytes per chunk (default 16360).
- * @returns Frozen array of encoded NLWC chunk messages.
+ * @returns Frozen array of encoded DHWC chunk messages.
  */
-export function chunkNlwcFrame(
-    frame: NlwcFrame,
-    maxPayload = NLWC_MAX_CHUNK_PAYLOAD
+export function chunkDhwcFrame(
+    frame: DhwcFrame,
+    maxPayload = DHWC_MAX_CHUNK_PAYLOAD
 ): readonly Uint8Array[] {
     if (!Number.isInteger(maxPayload) || maxPayload <= 0) {
         throw new RangeError('maxPayload must be a positive integer');
@@ -717,7 +717,7 @@ export function chunkNlwcFrame(
         const slice = frame.payload.subarray(start, end);
 
         messages.push(
-            encodeNlwcChunk(
+            encodeDhwcChunk(
                 {
                     chunkCount,
                     chunkIdx: idx,
@@ -746,18 +746,18 @@ interface PendingFrameEntry {
 }
 
 /**
- * Create a bounded timed reassembler for single-chunk and multi-chunk NLWC frames.
+ * Create a bounded timed reassembler for single-chunk and multi-chunk DHWC frames.
  * @param maxPending - Maximum incomplete frames retained simultaneously.
  * @param maxAgeMs - Maximum milliseconds an incomplete frame stays pending before timeout.
- * @returns Frozen NlwcFrameReassembler.
+ * @returns Frozen DhwcFrameReassembler.
  */
 export function createFrameReassembler(
     maxPending = 32,
     maxAgeMs = 80
-): NlwcFrameReassembler {
+): DhwcFrameReassembler {
     const limit = Math.max(1, Math.floor(maxPending));
     const ageLimitMs = Math.max(0, maxAgeMs);
-    const drops: NlwcDroppedFrame[] = [];
+    const drops: DhwcDroppedFrame[] = [];
     const pending = new Map<string, PendingFrameEntry>();
     let incompleteDropped = 0;
 
@@ -818,13 +818,13 @@ export function createFrameReassembler(
     };
 
     return Object.freeze({
-        drainDrops: (): readonly NlwcDroppedFrame[] =>
+        drainDrops: (): readonly DhwcDroppedFrame[] =>
             Object.freeze(drops.splice(0)),
         droppedIncomplete: (): number => incompleteDropped,
         pruneExpired,
-        push: (message: NlwcChunkMessage, nowMs = 0): NlwcFrame | null => {
+        push: (message: DhwcChunkMessage, nowMs = 0): DhwcFrame | null => {
             if (message.chunkCount === 1) {
-                if ((message.flags & NLWC_FLAG.KEY) !== 0) {
+                if ((message.flags & DHWC_FLAG.KEY) !== 0) {
                     purgeOlderPending(message.frameId);
                 }
 
@@ -876,7 +876,7 @@ export function createFrameReassembler(
 
             pending.delete(key);
 
-            if ((entry.flags & NLWC_FLAG.KEY) !== 0) {
+            if ((entry.flags & DHWC_FLAG.KEY) !== 0) {
                 purgeOlderPending(entry.frameId);
             }
 
@@ -946,20 +946,20 @@ export function createKeyframeRequestGate(
 }
 
 /**
- * Encode one 32-byte NLPP clock PING or PONG packet.
+ * Encode one 32-byte DHPP clock PING or PONG packet.
  * @param packet - Clock packet fields.
  * @returns 32-byte encoded Uint8Array.
  */
 export function encodeClockPacket(
-    packet: NlppClockPacket
+    packet: DhppClockPacket
 ): Uint8Array<ArrayBuffer> {
-    const out = new Uint8Array(NLPP_PACKET_BYTES);
-    const view = new DataView(out.buffer, out.byteOffset, NLPP_PACKET_BYTES);
+    const out = new Uint8Array(DHPP_PACKET_BYTES);
+    const view = new DataView(out.buffer, out.byteOffset, DHPP_PACKET_BYTES);
 
-    view.setUint8(0, NLPP_MAGIC_0);
-    view.setUint8(1, NLPP_MAGIC_1);
-    view.setUint8(2, NLPP_MAGIC_2);
-    view.setUint8(3, NLPP_MAGIC_3);
+    view.setUint8(0, DHPP_MAGIC_0);
+    view.setUint8(1, DHPP_MAGIC_1);
+    view.setUint8(2, DHPP_MAGIC_2);
+    view.setUint8(3, DHPP_MAGIC_3);
     view.setUint8(4, packet.kind & 0xff);
     view.setUint32(8, packet.seq >>> 0, true);
     view.setFloat64(16, packet.clientT0Ms, true);
@@ -969,37 +969,37 @@ export function encodeClockPacket(
 }
 
 /**
- * Decode one 32-byte NLPP clock PING or PONG packet.
+ * Decode one 32-byte DHPP clock PING or PONG packet.
  * @param input - Raw ArrayBuffer or Uint8Array.
  * @returns Frozen clock packet, or null when malformed or truncated.
  */
 export function decodeClockPacket(
     input: ArrayBuffer | Uint8Array
-): NlppClockPacket | null {
+): DhppClockPacket | null {
     const bytes = asByteView(input);
 
-    if (bytes.byteLength < NLPP_PACKET_BYTES) {
+    if (bytes.byteLength < DHPP_PACKET_BYTES) {
         return null;
     }
 
     const view = new DataView(
         bytes.buffer,
         bytes.byteOffset,
-        NLPP_PACKET_BYTES
+        DHPP_PACKET_BYTES
     );
 
     if (
-        view.getUint8(0) !== NLPP_MAGIC_0 ||
-        view.getUint8(1) !== NLPP_MAGIC_1 ||
-        view.getUint8(2) !== NLPP_MAGIC_2 ||
-        view.getUint8(3) !== NLPP_MAGIC_3
+        view.getUint8(0) !== DHPP_MAGIC_0 ||
+        view.getUint8(1) !== DHPP_MAGIC_1 ||
+        view.getUint8(2) !== DHPP_MAGIC_2 ||
+        view.getUint8(3) !== DHPP_MAGIC_3
     ) {
         return null;
     }
 
     const kindByte = view.getUint8(4);
 
-    if (kindByte !== NLPP_KIND_PING && kindByte !== NLPP_KIND_PONG) {
+    if (kindByte !== DHPP_KIND_PING && kindByte !== DHPP_KIND_PONG) {
         return null;
     }
 

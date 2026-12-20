@@ -1,6 +1,6 @@
 # Architecture
 
-This document describes the module boundaries, data flows, runtime invariants and verification layers of `northernlight-chromecast` (`0.x`).
+This document describes the module boundaries, data flows, runtime invariants and verification layers of `dish-chromecast` (`0.x`).
 
 ## High-Level Design
 
@@ -13,7 +13,7 @@ flowchart TD
     Main --> Probe["src/probe/* (runProbe, collectors, guards, encodeReport, summary)"]
     Main --> Stream["src/stream/* (streamEngine, webrtcMediaSession, webcodecsDcSession, renderers, audioRenderers, stage, peerControl, guards)"]
     Main --> UI["src/ui/* (screen.ts, overlay.ts)"]
-    Main --> Domain["src/domain/* (protocol, nlwc, opusHead, overlay, webrtcStats, report, reportTarget, senderPresence)"]
+    Main --> Domain["src/domain/* (protocol, dhwc, opusHead, overlay, webrtcStats, report, reportTarget, senderPresence)"]
     ProbeEntry["src/probe.ts (probe root)"] --> App
     ProbeEntry --> Probe
     ProbeEntry --> UI
@@ -34,12 +34,12 @@ The composition roots (`src/main.ts`, `src/probe.ts`) are the only modules that 
 
 ```mermaid
 sequenceDiagram
-    participant Sender as "Cast sender (Northern Light)"
+    participant Sender as "Cast sender (Dish)"
     participant CAF as "CAF v3 runtime"
     participant Receiver as "src/app/receiver.ts"
     participant Probe as "src/probe/runProbe.ts"
 
-    Receiver->>CAF: start(urn:x-cast:com.tinkernorth.northernlight, idle timeout off, skipPlayersLoad)
+    Receiver->>CAF: start(urn:x-cast:com.tinkernorth.dish, idle timeout off, skipPlayersLoad)
     CAF-->>Receiver: READY (senders connected)
     Sender->>CAF: PROBE {requestId}
     CAF->>Receiver: custom message
@@ -55,11 +55,11 @@ sequenceDiagram
 
 ## Streaming Session Flow
 
-Both `'webrtc-media'` and `'webcodecs-dc'` sessions signal over the same `urn:x-cast:com.tinkernorth.northernlight` custom namespace with zero CSP changes:
+Both `'webrtc-media'` and `'webcodecs-dc'` sessions signal over the same `urn:x-cast:com.tinkernorth.dish` custom namespace with zero CSP changes:
 
 ```mermaid
 sequenceDiagram
-    participant Sender as "Cast sender (Northern Light)"
+    participant Sender as "Cast sender (Dish)"
     participant Receiver as "src/app/receiver.ts"
     participant Stream as "src/stream/streamEngine.ts"
 
@@ -108,15 +108,15 @@ tsconfig.test.json           # Unit test check for src/ (with Node types)
 tsconfig.node.json           # Node ES2021 check for e2e/ and Vite/Vitest/Playwright configs
 docs/
 ├── ARCHITECTURE.md          # Module boundaries, data flows and runtime invariants
-├── northern-light-icon.svg  # Cast application icon source (vector)
-└── northern-light-icon-512.png # 512x512 Cast Developer Console icon
+├── dish-icon.svg            # Cast application icon source (vector)
+└── dish-icon-512.png        # 512x512 Cast Developer Console icon
 src/
 ├── main.ts                  # Receiver composition root: CAF adapter, screen, probe runner, timers, pagehide
 ├── probe.ts                 # Probe page composition root
 ├── index.html               # Receiver page (CSP, no-referrer, loads CAF v3 SDK)
 ├── probe.html               # Probe page (CSP, no-referrer, loads nothing from other origins)
 ├── public/
-│   └── CNAME                # Custom GitHub Pages host (northernlight-cast.tinkernorth.com)
+│   └── CNAME                # Custom GitHub Pages host (dish-cast.tinkernorth.com)
 ├── app/
 │   ├── receiver.ts          # Namespace commands, shared cancellable probe runs, waiter cap, presence & shutdown
 │   └── probePage.ts         # Parameters, probe run, on-screen rows, report delivery
@@ -124,7 +124,7 @@ src/
 │   ├── cafRuntime.ts        # Adapter over cast.framework.CastReceiverContext (skipPlayersLoad, empty-sender guard)
 │   └── types.ts             # CastRuntimePort and CAF structural interfaces
 ├── domain/
-│   ├── nlwc.ts              # 24-byte NLWC video & NLWA audio framing, timed reassembly, 4K60 codec candidates, keyframe gate, 32-byte NLPP clock sync
+│   ├── dhwc.ts              # 24-byte DHWC video & DHWA audio framing, timed reassembly, 4K60 codec candidates, keyframe gate, 32-byte DHPP clock sync
 │   ├── opusHead.ts          # RFC 7845 OpusHead identification header builder for multichannel Opus WebCodecs
 │   ├── overlay.ts           # Pure on-screen stats HUD phase transitions, resolution labels and frozen view models
 │   ├── protocol.ts          # Namespace, own-property command validation, streaming, keyframe and status message types
@@ -146,7 +146,7 @@ src/
 │   ├── guards.ts            # Chrome 90 feature-detection type guards, WebGPU adapter probe and latency hints
 │   ├── stage.ts             # Fullscreen #streamStage DOM adapter creating fresh video/canvas and hidden audio per session
 │   ├── renderers.ts         # Auto (MSTG->WebGL2->2D), 2D, WebGL2 (zero-leak resize), WebGPU and MSTG video renderers
-│   ├── audioRenderers.ts    # WebCodecs AudioDecoder NLWA pipeline with MSTG and Web Audio (f32-planar) output sinks
+│   ├── audioRenderers.ts    # WebCodecs AudioDecoder DHWA pipeline with MSTG and Web Audio (f32-planar) output sinks
 │   ├── peerControl.ts       # Local ICE forwarding, pre-answer ICE queueing and rAF FPS tracker
 │   ├── webrtcMediaSession.ts # WebRTC Media session (recvonly transceivers, 'meta' DC, rVFC and getStats)
 │   ├── webcodecsDcSession.ts # WebCodecs-over-DataChannel session ('video'/'video-u'/'audio'/'clock', queue backpressure guard, self-healing decoder, DESC reconfig)

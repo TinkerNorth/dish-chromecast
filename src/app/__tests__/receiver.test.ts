@@ -9,7 +9,7 @@ import {
     OVERLAY_INTRO_HOLD_MS,
     OVERLAY_REFRESH_MS
 } from '../../domain/overlay';
-import { NORTHERN_LIGHT_NAMESPACE } from '../../domain/protocol';
+import { DISH_NAMESPACE } from '../../domain/protocol';
 import type {
     CapabilityReport,
     SectionName,
@@ -183,8 +183,8 @@ describe('createReceiver', () => {
             'addCustomMessageListener',
             'start'
         ]);
-        expect(cast.startedWith).toEqual([NORTHERN_LIGHT_NAMESPACE]);
-        expect(screen.versions).toEqual(['Northern Light Cast receiver 0.1.0']);
+        expect(cast.startedWith).toEqual([DISH_NAMESPACE]);
+        expect(screen.versions).toEqual(['Dish Cast receiver 0.1.0']);
         expect(screen.statuses).toEqual(['Starting']);
 
         cast.deliver(
@@ -240,7 +240,7 @@ describe('createReceiver', () => {
                     type: 'STATUS',
                     version: '0.1.0'
                 },
-                namespace: NORTHERN_LIGHT_NAMESPACE,
+                namespace: DISH_NAMESPACE,
                 senderId: 's1'
             },
             {
@@ -250,7 +250,7 @@ describe('createReceiver', () => {
                     type: 'STATUS',
                     version: '0.1.0'
                 },
-                namespace: NORTHERN_LIGHT_NAMESPACE,
+                namespace: DISH_NAMESPACE,
                 senderId: 's1'
             },
             {
@@ -259,7 +259,7 @@ describe('createReceiver', () => {
                     requestId: 'r9',
                     type: 'ERROR'
                 },
-                namespace: NORTHERN_LIGHT_NAMESPACE,
+                namespace: DISH_NAMESPACE,
                 senderId: 's2'
             }
         ]);
@@ -341,7 +341,7 @@ describe('createReceiver', () => {
                     type: 'STATUS',
                     version: '0.1.0'
                 },
-                namespace: NORTHERN_LIGHT_NAMESPACE,
+                namespace: DISH_NAMESPACE,
                 senderId: 's1'
             }
         ]);
@@ -361,7 +361,7 @@ describe('createReceiver', () => {
                     type: 'STATUS',
                     version: '0.1.0'
                 },
-                namespace: NORTHERN_LIGHT_NAMESPACE,
+                namespace: DISH_NAMESPACE,
                 senderId: 's1'
             },
             {
@@ -371,7 +371,7 @@ describe('createReceiver', () => {
                     type: 'STATUS',
                     version: '0.1.0'
                 },
-                namespace: NORTHERN_LIGHT_NAMESPACE,
+                namespace: DISH_NAMESPACE,
                 senderId: 's1'
             }
         ]);
@@ -522,7 +522,7 @@ describe('createReceiver', () => {
                     requestId: 'overflow',
                     type: 'ERROR'
                 },
-                namespace: NORTHERN_LIGHT_NAMESPACE,
+                namespace: DISH_NAMESPACE,
                 senderId: 's2'
             }
         ]);
@@ -1362,7 +1362,7 @@ describe('createReceiver', () => {
                     requestId: 'start-fail',
                     type: 'ERROR'
                 },
-                namespace: NORTHERN_LIGHT_NAMESPACE,
+                namespace: DISH_NAMESPACE,
                 senderId: 's1'
             }
         ]);
@@ -1597,7 +1597,7 @@ describe('createReceiver', () => {
                 sessionId: 's-1',
                 type: 'STREAM_KEYFRAME'
             },
-            namespace: NORTHERN_LIGHT_NAMESPACE,
+            namespace: DISH_NAMESPACE,
             senderId: 's1'
         });
 

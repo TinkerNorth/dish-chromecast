@@ -2,64 +2,64 @@ import { describe, expect, test } from 'vitest';
 import {
     buildAacLcAudioSpecificConfig,
     bytesEqual,
-    chunkNlwcFrame,
+    chunkDhwcFrame,
     computePercentiles,
     createClockSync,
     createFrameReassembler,
     createKeyframeRequestGate,
     createSampleWindow,
     decodeClockPacket,
-    decodeNlwaPacket,
-    decodeNlwcChunk,
-    deriveNlwcCodecCandidates,
+    decodeDhwaPacket,
+    decodeDhwcChunk,
+    deriveDhwcCodecCandidates,
+    DHPP_KIND_PING,
+    DHPP_KIND_PONG,
+    DHPP_PACKET_BYTES,
+    DHWA_CODEC_ID,
+    DHWA_FLAG,
+    DHWA_HEADER_BYTES,
+    DHWA_MAGIC_0,
+    DHWA_MAGIC_1,
+    DHWA_MAGIC_2,
+    DHWA_MAGIC_3,
+    DHWA_MAX_PAYLOAD_BYTES,
+    DHWC_CODEC_ID,
+    DHWC_FLAG,
+    DHWC_HEADER_BYTES,
+    DHWC_MAX_CHUNK_PAYLOAD,
+    DHWC_MAX_MESSAGE_BYTES,
     encodeClockPacket,
-    encodeNlwaPacket,
-    encodeNlwcChunk,
+    encodeDhwaPacket,
+    encodeDhwcChunk,
     isAdtsFrame,
-    lookupNlwaCodec,
-    lookupNlwcCodec,
-    NLPP_KIND_PING,
-    NLPP_KIND_PONG,
-    NLPP_PACKET_BYTES,
-    NLWA_CODEC_ID,
-    NLWA_FLAG,
-    NLWA_HEADER_BYTES,
-    NLWA_MAGIC_0,
-    NLWA_MAGIC_1,
-    NLWA_MAGIC_2,
-    NLWA_MAGIC_3,
-    NLWA_MAX_PAYLOAD_BYTES,
-    NLWC_CODEC_ID,
-    NLWC_FLAG,
-    NLWC_HEADER_BYTES,
-    NLWC_MAX_CHUNK_PAYLOAD,
-    NLWC_MAX_MESSAGE_BYTES,
+    lookupDhwaCodec,
+    lookupDhwcCodec,
     roundOrNull
-} from '../nlwc';
+} from '../dhwc';
 
-describe('NLWC codec lookup and rounding helpers', () => {
+describe('DHWC codec lookup and rounding helpers', () => {
     test('looks up all supported wire codec ids and returns null for unknown ids', () => {
-        expect(lookupNlwcCodec(NLWC_CODEC_ID.H264_ANNEXB)).toEqual({
+        expect(lookupDhwcCodec(DHWC_CODEC_ID.H264_ANNEXB)).toEqual({
             codec: 'avc1.64002a',
             family: 'avc',
             format: 'annexb',
             id: 1,
             name: 'h264_annexb'
         });
-        expect(lookupNlwcCodec(NLWC_CODEC_ID.H264_AVCC)?.name).toBe(
+        expect(lookupDhwcCodec(DHWC_CODEC_ID.H264_AVCC)?.name).toBe(
             'h264_avcc'
         );
-        expect(lookupNlwcCodec(NLWC_CODEC_ID.VP9)?.name).toBe('vp9');
-        expect(lookupNlwcCodec(NLWC_CODEC_ID.HEVC_ANNEXB)?.name).toBe(
+        expect(lookupDhwcCodec(DHWC_CODEC_ID.VP9)?.name).toBe('vp9');
+        expect(lookupDhwcCodec(DHWC_CODEC_ID.HEVC_ANNEXB)?.name).toBe(
             'hevc_annexb'
         );
-        expect(lookupNlwcCodec(NLWC_CODEC_ID.HEVC_AVCC)?.name).toBe(
+        expect(lookupDhwcCodec(DHWC_CODEC_ID.HEVC_AVCC)?.name).toBe(
             'hevc_avcc'
         );
-        expect(lookupNlwcCodec(99)).toBeNull();
-        expect(Object.isFrozen(lookupNlwcCodec(1))).toBe(true);
-        expect(NLWC_MAX_CHUNK_PAYLOAD).toBe(
-            NLWC_MAX_MESSAGE_BYTES - NLWC_HEADER_BYTES
+        expect(lookupDhwcCodec(99)).toBeNull();
+        expect(Object.isFrozen(lookupDhwcCodec(1))).toBe(true);
+        expect(DHWC_MAX_CHUNK_PAYLOAD).toBe(
+            DHWC_MAX_MESSAGE_BYTES - DHWC_HEADER_BYTES
         );
     });
 
@@ -86,11 +86,11 @@ describe('NLWC codec lookup and rounding helpers', () => {
         expect(bytesEqual(a, diff)).toBe(false);
     });
 
-    test('deriveNlwcCodecCandidates parses avcC/hvcC levels and falls back from 4K60 to 1080p60', () => {
-        const avcSpec = lookupNlwcCodec(NLWC_CODEC_ID.H264_AVCC);
-        const avcAnnexbSpec = lookupNlwcCodec(NLWC_CODEC_ID.H264_ANNEXB);
-        const hevcSpec = lookupNlwcCodec(NLWC_CODEC_ID.HEVC_AVCC);
-        const vp9Spec = lookupNlwcCodec(NLWC_CODEC_ID.VP9);
+    test('deriveDhwcCodecCandidates parses avcC/hvcC levels and falls back from 4K60 to 1080p60', () => {
+        const avcSpec = lookupDhwcCodec(DHWC_CODEC_ID.H264_AVCC);
+        const avcAnnexbSpec = lookupDhwcCodec(DHWC_CODEC_ID.H264_ANNEXB);
+        const hevcSpec = lookupDhwcCodec(DHWC_CODEC_ID.HEVC_AVCC);
+        const vp9Spec = lookupDhwcCodec(DHWC_CODEC_ID.VP9);
 
         expect(avcSpec).not.toBeNull();
         expect(avcAnnexbSpec).not.toBeNull();
@@ -103,7 +103,7 @@ describe('NLWC codec lookup and rounding helpers', () => {
             hevcSpec !== null &&
             vp9Spec !== null
         ) {
-            const avc51 = deriveNlwcCodecCandidates(
+            const avc51 = deriveDhwcCodecCandidates(
                 avcSpec,
                 new Uint8Array([0x01, 0x64, 0x00, 0x33])
             );
@@ -116,17 +116,17 @@ describe('NLWC codec lookup and rounding helpers', () => {
             expect(Object.isFrozen(avc51)).toBe(true);
 
             expect(
-                deriveNlwcCodecCandidates(
+                deriveDhwcCodecCandidates(
                     avcSpec,
                     new Uint8Array([0x01, 0x64, 0x00, 0x34])
                 )
             ).toEqual(['avc1.640034', 'avc1.64002a']);
 
             expect(
-                deriveNlwcCodecCandidates(avcSpec, new Uint8Array([0x02, 0x64]))
+                deriveDhwcCodecCandidates(avcSpec, new Uint8Array([0x02, 0x64]))
             ).toEqual(['avc1.640034', 'avc1.64002a']);
 
-            expect(deriveNlwcCodecCandidates(avcAnnexbSpec)).toEqual([
+            expect(deriveDhwcCodecCandidates(avcAnnexbSpec)).toEqual([
                 'avc1.640034',
                 'avc1.64002a'
             ]);
@@ -135,7 +135,7 @@ describe('NLWC codec lookup and rounding helpers', () => {
 
             hvcc[0] = 1;
             hvcc[12] = 150;
-            expect(deriveNlwcCodecCandidates(hevcSpec, hvcc)).toEqual([
+            expect(deriveDhwcCodecCandidates(hevcSpec, hvcc)).toEqual([
                 'hvc1.1.6.L150.B0',
                 'hvc1.1.6.L153.B0',
                 'hvc1.1.6.L120.90'
@@ -145,16 +145,16 @@ describe('NLWC codec lookup and rounding helpers', () => {
 
             hvccZeroLevel[0] = 1;
             hvccZeroLevel[12] = 0;
-            expect(deriveNlwcCodecCandidates(hevcSpec, hvccZeroLevel)).toEqual([
+            expect(deriveDhwcCodecCandidates(hevcSpec, hvccZeroLevel)).toEqual([
                 'hvc1.1.6.L153.B0',
                 'hvc1.1.6.L120.90'
             ]);
 
             expect(
-                deriveNlwcCodecCandidates(hevcSpec, new Uint8Array([1, 2, 3]))
+                deriveDhwcCodecCandidates(hevcSpec, new Uint8Array([1, 2, 3]))
             ).toEqual(['hvc1.1.6.L153.B0', 'hvc1.1.6.L120.90']);
 
-            expect(deriveNlwcCodecCandidates(vp9Spec, null)).toEqual([
+            expect(deriveDhwcCodecCandidates(vp9Spec, null)).toEqual([
                 'vp09.00.51.08',
                 'vp09.00.41.08'
             ]);
@@ -162,30 +162,31 @@ describe('NLWC codec lookup and rounding helpers', () => {
     });
 });
 
-describe('encodeNlwcChunk, decodeNlwcChunk and chunkNlwcFrame', () => {
-    test('round-trips 24-byte NLWC header and payload from Uint8Array and ArrayBuffer', () => {
+describe('encodeDhwcChunk, decodeDhwcChunk and chunkDhwcFrame', () => {
+    test('round-trips 24-byte DHWC header and payload from Uint8Array and ArrayBuffer', () => {
         const payload = new Uint8Array([1, 2, 3, 4, 5]);
-        const encoded = encodeNlwcChunk(
+        const encoded = encodeDhwcChunk(
             {
                 chunkCount: 2,
                 chunkIdx: 1,
-                codec: NLWC_CODEC_ID.H264_ANNEXB,
-                flags: NLWC_FLAG.KEY,
+                codec: DHWC_CODEC_ID.H264_ANNEXB,
+                flags: DHWC_FLAG.KEY,
                 frameId: 42,
                 hostDrawMs: 1234.5
             },
             payload
         );
 
-        expect(encoded.byteLength).toBe(NLWC_HEADER_BYTES + 5);
+        expect(encoded.byteLength).toBe(DHWC_HEADER_BYTES + 5);
+        expect([...encoded.subarray(0, 4)]).toEqual([0x44, 0x48, 0x57, 0x43]);
 
-        const decodedFromView = decodeNlwcChunk(encoded);
-        const decodedFromBuffer = decodeNlwcChunk(encoded.buffer);
+        const decodedFromView = decodeDhwcChunk(encoded);
+        const decodedFromBuffer = decodeDhwcChunk(encoded.buffer);
 
         expect(decodedFromView).not.toBeNull();
         expect(Object.isFrozen(decodedFromView)).toBe(true);
-        expect(decodedFromView?.codec).toBe(NLWC_CODEC_ID.H264_ANNEXB);
-        expect(decodedFromView?.flags).toBe(NLWC_FLAG.KEY);
+        expect(decodedFromView?.codec).toBe(DHWC_CODEC_ID.H264_ANNEXB);
+        expect(decodedFromView?.flags).toBe(DHWC_FLAG.KEY);
         expect(decodedFromView?.chunkIdx).toBe(1);
         expect(decodedFromView?.chunkCount).toBe(2);
         expect(decodedFromView?.frameId).toBe(42);
@@ -197,10 +198,10 @@ describe('encodeNlwcChunk, decodeNlwcChunk and chunkNlwcFrame', () => {
 
     test('rejects truncated, bad-magic, invalid-chunk-index, length-overflow and non-finite packets', () => {
         expect(
-            decodeNlwcChunk(new Uint8Array(NLWC_HEADER_BYTES - 1))
+            decodeDhwcChunk(new Uint8Array(DHWC_HEADER_BYTES - 1))
         ).toBeNull();
 
-        const valid = encodeNlwcChunk(
+        const valid = encodeDhwcChunk(
             {
                 chunkCount: 1,
                 chunkIdx: 0,
@@ -216,26 +217,26 @@ describe('encodeNlwcChunk, decodeNlwcChunk and chunkNlwcFrame', () => {
             const badMagic = new Uint8Array(valid);
 
             badMagic[magicIdx] = 0x00;
-            expect(decodeNlwcChunk(badMagic)).toBeNull();
+            expect(decodeDhwcChunk(badMagic)).toBeNull();
         }
 
         const zeroCount = new Uint8Array(valid);
 
         zeroCount[7] = 0;
-        expect(decodeNlwcChunk(zeroCount)).toBeNull();
+        expect(decodeDhwcChunk(zeroCount)).toBeNull();
 
         const idxOverflow = new Uint8Array(valid);
 
         idxOverflow[6] = 1;
         idxOverflow[7] = 1;
-        expect(decodeNlwcChunk(idxOverflow)).toBeNull();
+        expect(decodeDhwcChunk(idxOverflow)).toBeNull();
 
         const lenOverflow = new Uint8Array(valid);
 
         new DataView(lenOverflow.buffer).setUint32(12, 999, true);
-        expect(decodeNlwcChunk(lenOverflow)).toBeNull();
+        expect(decodeDhwcChunk(lenOverflow)).toBeNull();
 
-        const nanDraw = encodeNlwcChunk(
+        const nanDraw = encodeDhwcChunk(
             {
                 chunkCount: 1,
                 chunkIdx: 0,
@@ -247,13 +248,13 @@ describe('encodeNlwcChunk, decodeNlwcChunk and chunkNlwcFrame', () => {
             new Uint8Array([1])
         );
 
-        expect(decodeNlwcChunk(nanDraw)).toBeNull();
+        expect(decodeDhwcChunk(nanDraw)).toBeNull();
     });
 
     test('chunks frames into bounded messages and rejects invalid maxPayload or >255 chunks', () => {
-        const emptyChunks = chunkNlwcFrame({
-            codec: NLWC_CODEC_ID.VP9,
-            flags: NLWC_FLAG.DESC,
+        const emptyChunks = chunkDhwcFrame({
+            codec: DHWC_CODEC_ID.VP9,
+            flags: DHWC_FLAG.DESC,
             frameId: 0,
             hostDrawMs: 1,
             payload: new Uint8Array(0)
@@ -268,10 +269,10 @@ describe('encodeNlwcChunk, decodeNlwcChunk and chunkNlwcFrame', () => {
             bigPayload[index] = index;
         }
 
-        const chunks = chunkNlwcFrame(
+        const chunks = chunkDhwcFrame(
             {
-                codec: NLWC_CODEC_ID.H264_AVCC,
-                flags: NLWC_FLAG.KEY,
+                codec: DHWC_CODEC_ID.H264_AVCC,
+                flags: DHWC_FLAG.KEY,
                 frameId: 7,
                 hostDrawMs: 55.25,
                 payload: bigPayload
@@ -282,7 +283,7 @@ describe('encodeNlwcChunk, decodeNlwcChunk and chunkNlwcFrame', () => {
         expect(chunks).toHaveLength(4);
 
         expect(() =>
-            chunkNlwcFrame(
+            chunkDhwcFrame(
                 {
                     codec: 1,
                     flags: 0,
@@ -295,7 +296,7 @@ describe('encodeNlwcChunk, decodeNlwcChunk and chunkNlwcFrame', () => {
         ).toThrow('maxPayload must be a positive integer');
 
         expect(() =>
-            chunkNlwcFrame(
+            chunkDhwcFrame(
                 {
                     codec: 1,
                     flags: 0,
@@ -315,18 +316,18 @@ describe('createFrameReassembler', () => {
 
         expect(Object.isFrozen(reassembler)).toBe(true);
 
-        const singleBytes = encodeNlwcChunk(
+        const singleBytes = encodeDhwcChunk(
             {
                 chunkCount: 1,
                 chunkIdx: 0,
-                codec: NLWC_CODEC_ID.VP9,
-                flags: NLWC_FLAG.KEY,
+                codec: DHWC_CODEC_ID.VP9,
+                flags: DHWC_FLAG.KEY,
                 frameId: 1,
                 hostDrawMs: 100
             },
             new Uint8Array([10, 20])
         );
-        const singleDecoded = decodeNlwcChunk(singleBytes);
+        const singleDecoded = decodeDhwcChunk(singleBytes);
 
         expect(singleDecoded).not.toBeNull();
 
@@ -339,19 +340,19 @@ describe('createFrameReassembler', () => {
         }
 
         const payload = new Uint8Array([1, 2, 3, 4, 5, 6]);
-        const encodedChunks = chunkNlwcFrame(
+        const encodedChunks = chunkDhwcFrame(
             {
-                codec: NLWC_CODEC_ID.H264_ANNEXB,
-                flags: NLWC_FLAG.KEY,
+                codec: DHWC_CODEC_ID.H264_ANNEXB,
+                flags: DHWC_FLAG.KEY,
                 frameId: 2,
                 hostDrawMs: 200,
                 payload
             },
             2
         );
-        const c0 = decodeNlwcChunk(encodedChunks[0] ?? new Uint8Array(0));
-        const c1 = decodeNlwcChunk(encodedChunks[1] ?? new Uint8Array(0));
-        const c2 = decodeNlwcChunk(encodedChunks[2] ?? new Uint8Array(0));
+        const c0 = decodeDhwcChunk(encodedChunks[0] ?? new Uint8Array(0));
+        const c1 = decodeDhwcChunk(encodedChunks[1] ?? new Uint8Array(0));
+        const c2 = decodeDhwcChunk(encodedChunks[2] ?? new Uint8Array(0));
 
         expect(c0).not.toBeNull();
         expect(c1).not.toBeNull();
@@ -361,13 +362,13 @@ describe('createFrameReassembler', () => {
             expect(reassembler.push(c2)).toBeNull();
             expect(reassembler.push(c2)).toBeNull();
 
-            const mismatched = decodeNlwcChunk(
-                encodeNlwcChunk(
+            const mismatched = decodeDhwcChunk(
+                encodeDhwcChunk(
                     {
                         chunkCount: 4,
                         chunkIdx: 0,
-                        codec: NLWC_CODEC_ID.H264_ANNEXB,
-                        flags: NLWC_FLAG.KEY,
+                        codec: DHWC_CODEC_ID.H264_ANNEXB,
+                        flags: DHWC_FLAG.KEY,
                         frameId: 2,
                         hostDrawMs: 200
                     },
@@ -390,9 +391,9 @@ describe('createFrameReassembler', () => {
 
     test('evicts oldest incomplete frames when maxPending is exceeded and resets cleanly', () => {
         const reassembler = createFrameReassembler(1);
-        const partial = (frameId: number): ReturnType<typeof decodeNlwcChunk> =>
-            decodeNlwcChunk(
-                encodeNlwcChunk(
+        const partial = (frameId: number): ReturnType<typeof decodeDhwcChunk> =>
+            decodeDhwcChunk(
+                encodeDhwcChunk(
                     {
                         chunkCount: 2,
                         chunkIdx: 0,
@@ -431,13 +432,13 @@ describe('createFrameReassembler', () => {
             frameId: number,
             flags = 0,
             chunkIdx = 0
-        ): NonNullable<ReturnType<typeof decodeNlwcChunk>> => {
-            const decoded = decodeNlwcChunk(
-                encodeNlwcChunk(
+        ): NonNullable<ReturnType<typeof decodeDhwcChunk>> => {
+            const decoded = decodeDhwcChunk(
+                encodeDhwcChunk(
                     {
                         chunkCount: 2,
                         chunkIdx,
-                        codec: NLWC_CODEC_ID.VP9,
+                        codec: DHWC_CODEC_ID.VP9,
                         flags,
                         frameId,
                         hostDrawMs: frameId * 16
@@ -455,13 +456,13 @@ describe('createFrameReassembler', () => {
         const mkSingle = (
             frameId: number,
             flags: number
-        ): NonNullable<ReturnType<typeof decodeNlwcChunk>> => {
-            const decoded = decodeNlwcChunk(
-                encodeNlwcChunk(
+        ): NonNullable<ReturnType<typeof decodeDhwcChunk>> => {
+            const decoded = decodeDhwcChunk(
+                encodeDhwcChunk(
                     {
                         chunkCount: 1,
                         chunkIdx: 0,
-                        codec: NLWC_CODEC_ID.VP9,
+                        codec: DHWC_CODEC_ID.VP9,
                         flags,
                         frameId,
                         hostDrawMs: frameId * 16
@@ -496,16 +497,16 @@ describe('createFrameReassembler', () => {
 
         // Newer single-chunk keyframe purges older frame 12 without firing a drop event.
         expect(
-            reassembler.push(mkSingle(15, NLWC_FLAG.KEY), 300)?.frameId
+            reassembler.push(mkSingle(15, DHWC_FLAG.KEY), 300)?.frameId
         ).toBe(15);
         expect(reassembler.drainDrops()).toEqual([]);
 
         // Newer multi-chunk keyframe purges older frame 16 while preserving newer frame 20.
         reassembler.push(mkPartial(16), 400);
         reassembler.push(mkPartial(20), 410);
-        reassembler.push(mkPartial(18, NLWC_FLAG.KEY, 0), 420);
+        reassembler.push(mkPartial(18, DHWC_FLAG.KEY, 0), 420);
         expect(
-            reassembler.push(mkPartial(18, NLWC_FLAG.KEY, 1), 430)?.frameId
+            reassembler.push(mkPartial(18, DHWC_FLAG.KEY, 1), 430)?.frameId
         ).toBe(18);
         expect(reassembler.drainDrops()).toEqual([]);
         expect(reassembler.pruneExpired(500)).toBe(1);
@@ -550,27 +551,28 @@ describe('createKeyframeRequestGate', () => {
     });
 });
 
-describe('NLPP clock packets and createClockSync', () => {
+describe('DHPP clock packets and createClockSync', () => {
     test('round-trips 32-byte PING and PONG packets and rejects malformed inputs', () => {
         const ping = encodeClockPacket({
             clientT0Ms: 120.5,
             hostNowMs: 0,
-            kind: NLPP_KIND_PING,
+            kind: DHPP_KIND_PING,
             seq: 7
         });
 
-        expect(ping.byteLength).toBe(NLPP_PACKET_BYTES);
+        expect(ping.byteLength).toBe(DHPP_PACKET_BYTES);
+        expect([...ping.subarray(0, 4)]).toEqual([0x44, 0x48, 0x50, 0x50]);
         expect(decodeClockPacket(ping)).toEqual({
             clientT0Ms: 120.5,
             hostNowMs: 0,
-            kind: NLPP_KIND_PING,
+            kind: DHPP_KIND_PING,
             seq: 7
         });
 
         const pong = encodeClockPacket({
             clientT0Ms: 120.5,
             hostNowMs: 5000.25,
-            kind: NLPP_KIND_PONG,
+            kind: DHPP_KIND_PONG,
             seq: 7
         });
         const decodedPong = decodeClockPacket(pong.buffer);
@@ -578,13 +580,13 @@ describe('NLPP clock packets and createClockSync', () => {
         expect(decodedPong).toEqual({
             clientT0Ms: 120.5,
             hostNowMs: 5000.25,
-            kind: NLPP_KIND_PONG,
+            kind: DHPP_KIND_PONG,
             seq: 7
         });
         expect(Object.isFrozen(decodedPong)).toBe(true);
 
         expect(
-            decodeClockPacket(new Uint8Array(NLPP_PACKET_BYTES - 1))
+            decodeClockPacket(new Uint8Array(DHPP_PACKET_BYTES - 1))
         ).toBeNull();
 
         for (let magicIdx = 0; magicIdx < 4; magicIdx += 1) {
@@ -602,7 +604,7 @@ describe('NLPP clock packets and createClockSync', () => {
         const badT0 = encodeClockPacket({
             clientT0Ms: Number.NaN,
             hostNowMs: 10,
-            kind: NLPP_KIND_PONG,
+            kind: DHPP_KIND_PONG,
             seq: 1
         });
 
@@ -611,7 +613,7 @@ describe('NLPP clock packets and createClockSync', () => {
         const badHost = encodeClockPacket({
             clientT0Ms: 10,
             hostNowMs: Number.POSITIVE_INFINITY,
-            kind: NLPP_KIND_PONG,
+            kind: DHPP_KIND_PONG,
             seq: 1
         });
 
@@ -725,35 +727,35 @@ describe('computePercentiles and createSampleWindow', () => {
     });
 });
 
-describe('NLWA audio framing, ADTS detection and AAC-LC AudioSpecificConfig', () => {
-    test('looks up supported NLWA audio codecs and returns null for unknown ids', () => {
-        expect(lookupNlwaCodec(NLWA_CODEC_ID.OPUS)).toEqual({
+describe('DHWA audio framing, ADTS detection and AAC-LC AudioSpecificConfig', () => {
+    test('looks up supported DHWA audio codecs and returns null for unknown ids', () => {
+        expect(lookupDhwaCodec(DHWA_CODEC_ID.OPUS)).toEqual({
             codec: 'opus',
             id: 1,
             name: 'opus'
         });
-        expect(lookupNlwaCodec(NLWA_CODEC_ID.AAC)).toEqual({
+        expect(lookupDhwaCodec(DHWA_CODEC_ID.AAC)).toEqual({
             codec: 'mp4a.40.2',
             id: 2,
             name: 'aac'
         });
-        expect(lookupNlwaCodec(0)).toBeNull();
-        expect(lookupNlwaCodec(99)).toBeNull();
-        expect(Object.isFrozen(lookupNlwaCodec(NLWA_CODEC_ID.OPUS))).toBe(true);
+        expect(lookupDhwaCodec(0)).toBeNull();
+        expect(lookupDhwaCodec(99)).toBeNull();
+        expect(Object.isFrozen(lookupDhwaCodec(DHWA_CODEC_ID.OPUS))).toBe(true);
         expect([
-            NLWA_MAGIC_0,
-            NLWA_MAGIC_1,
-            NLWA_MAGIC_2,
-            NLWA_MAGIC_3
-        ]).toEqual([0x4e, 0x4c, 0x57, 0x41]);
+            DHWA_MAGIC_0,
+            DHWA_MAGIC_1,
+            DHWA_MAGIC_2,
+            DHWA_MAGIC_3
+        ]).toEqual([0x44, 0x48, 0x57, 0x41]);
     });
 
-    test('round-trips 24-byte NLWA packets for Opus and AAC across stereo and 5.1', () => {
+    test('round-trips 24-byte DHWA packets for Opus and AAC across stereo and 5.1', () => {
         const cases = [
             {
                 channels: 2 as const,
-                codec: NLWA_CODEC_ID.OPUS,
-                flags: NLWA_FLAG.KEY,
+                codec: DHWA_CODEC_ID.OPUS,
+                flags: DHWA_FLAG.KEY,
                 frameId: 0,
                 hostCaptureMs: 1234.5,
                 payload: new Uint8Array([0xfc, 0x01, 0x02]),
@@ -761,8 +763,8 @@ describe('NLWA audio framing, ADTS detection and AAC-LC AudioSpecificConfig', ()
             },
             {
                 channels: 6 as const,
-                codec: NLWA_CODEC_ID.OPUS,
-                flags: NLWA_FLAG.DESC,
+                codec: DHWA_CODEC_ID.OPUS,
+                flags: DHWA_FLAG.DESC,
                 frameId: 1,
                 hostCaptureMs: 2345.25,
                 payload: new Uint8Array([0x4f, 0x70, 0x75, 0x73]),
@@ -770,8 +772,8 @@ describe('NLWA audio framing, ADTS detection and AAC-LC AudioSpecificConfig', ()
             },
             {
                 channels: 2 as const,
-                codec: NLWA_CODEC_ID.AAC,
-                flags: NLWA_FLAG.KEY,
+                codec: DHWA_CODEC_ID.AAC,
+                flags: DHWA_FLAG.KEY,
                 frameId: 42,
                 hostCaptureMs: 3456.75,
                 payload: new Uint8Array([0x21, 0x00, 0x49]),
@@ -779,8 +781,8 @@ describe('NLWA audio framing, ADTS detection and AAC-LC AudioSpecificConfig', ()
             },
             {
                 channels: 6 as const,
-                codec: NLWA_CODEC_ID.AAC,
-                flags: NLWA_FLAG.DESC,
+                codec: DHWA_CODEC_ID.AAC,
+                flags: DHWA_FLAG.DESC,
                 frameId: 99,
                 hostCaptureMs: 4567.125,
                 payload: new Uint8Array([0x11, 0xb0]),
@@ -789,7 +791,7 @@ describe('NLWA audio framing, ADTS detection and AAC-LC AudioSpecificConfig', ()
         ];
 
         for (const item of cases) {
-            const encoded = encodeNlwaPacket(
+            const encoded = encodeDhwaPacket(
                 {
                     channels: item.channels,
                     codec: item.codec,
@@ -802,12 +804,12 @@ describe('NLWA audio framing, ADTS detection and AAC-LC AudioSpecificConfig', ()
             );
 
             expect(encoded.byteLength).toBe(
-                NLWA_HEADER_BYTES + item.payload.byteLength
+                DHWA_HEADER_BYTES + item.payload.byteLength
             );
             expect(encoded[7]).toBe(0);
 
-            const fromView = decodeNlwaPacket(encoded);
-            const fromBuffer = decodeNlwaPacket(encoded.buffer);
+            const fromView = decodeDhwaPacket(encoded);
+            const fromBuffer = decodeDhwaPacket(encoded.buffer);
 
             expect(fromView).not.toBeNull();
             expect(Object.isFrozen(fromView)).toBe(true);
@@ -823,32 +825,32 @@ describe('NLWA audio framing, ADTS detection and AAC-LC AudioSpecificConfig', ()
         }
     });
 
-    test('throws RangeError when encoding NLWA payload above 65535 bytes', () => {
+    test('throws RangeError when encoding DHWA payload above 65535 bytes', () => {
         expect(() =>
-            encodeNlwaPacket(
+            encodeDhwaPacket(
                 {
                     channels: 2,
-                    codec: NLWA_CODEC_ID.OPUS,
-                    flags: NLWA_FLAG.KEY,
+                    codec: DHWA_CODEC_ID.OPUS,
+                    flags: DHWA_FLAG.KEY,
                     frameId: 1,
                     hostCaptureMs: 10,
                     sampleRate: 48_000
                 },
-                new Uint8Array(NLWA_MAX_PAYLOAD_BYTES + 1)
+                new Uint8Array(DHWA_MAX_PAYLOAD_BYTES + 1)
             )
         ).toThrow(RangeError);
     });
 
-    test('rejects malformed, bad-magic, invalid-channel, out-of-range-rate, truncated and non-finite NLWA packets', () => {
+    test('rejects malformed, bad-magic, invalid-channel, out-of-range-rate, truncated and non-finite DHWA packets', () => {
         expect(
-            decodeNlwaPacket(new Uint8Array(NLWA_HEADER_BYTES - 1))
+            decodeDhwaPacket(new Uint8Array(DHWA_HEADER_BYTES - 1))
         ).toBeNull();
 
-        const valid = encodeNlwaPacket(
+        const valid = encodeDhwaPacket(
             {
                 channels: 2,
-                codec: NLWA_CODEC_ID.OPUS,
-                flags: NLWA_FLAG.KEY,
+                codec: DHWA_CODEC_ID.OPUS,
+                flags: DHWA_FLAG.KEY,
                 frameId: 5,
                 hostCaptureMs: 100.5,
                 sampleRate: 48_000
@@ -860,32 +862,32 @@ describe('NLWA audio framing, ADTS detection and AAC-LC AudioSpecificConfig', ()
             const badMagic = new Uint8Array(valid);
 
             badMagic[magicIdx] = 0x00;
-            expect(decodeNlwaPacket(badMagic)).toBeNull();
+            expect(decodeDhwaPacket(badMagic)).toBeNull();
         }
 
         for (const badChannels of [0, 1, 4, 8]) {
             const mutated = new Uint8Array(valid);
 
             mutated[6] = badChannels;
-            expect(decodeNlwaPacket(mutated)).toBeNull();
+            expect(decodeDhwaPacket(mutated)).toBeNull();
         }
 
         for (const badRate of [0, 7999, 48_001]) {
             const mutated = new Uint8Array(valid);
 
             new DataView(mutated.buffer).setUint16(8, badRate, true);
-            expect(decodeNlwaPacket(mutated)).toBeNull();
+            expect(decodeDhwaPacket(mutated)).toBeNull();
         }
 
         const truncated = new Uint8Array(valid);
 
         new DataView(truncated.buffer).setUint16(10, 50, true);
-        expect(decodeNlwaPacket(truncated)).toBeNull();
+        expect(decodeDhwaPacket(truncated)).toBeNull();
 
-        const nanCapture = encodeNlwaPacket(
+        const nanCapture = encodeDhwaPacket(
             {
                 channels: 2,
-                codec: NLWA_CODEC_ID.OPUS,
+                codec: DHWA_CODEC_ID.OPUS,
                 flags: 0,
                 frameId: 6,
                 hostCaptureMs: Number.NaN,
@@ -894,7 +896,7 @@ describe('NLWA audio framing, ADTS detection and AAC-LC AudioSpecificConfig', ()
             new Uint8Array([1])
         );
 
-        expect(decodeNlwaPacket(nanCapture)).toBeNull();
+        expect(decodeDhwaPacket(nanCapture)).toBeNull();
     });
 
     test('detects ADTS syncwords and builds 2-byte AAC-LC AudioSpecificConfig for standard rates', () => {

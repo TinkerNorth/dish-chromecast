@@ -5,17 +5,17 @@ import {
     createKeyframeRequestGate,
     createSampleWindow,
     decodeClockPacket,
-    decodeNlwaPacket,
-    decodeNlwcChunk,
-    deriveNlwcCodecCandidates,
+    decodeDhwaPacket,
+    decodeDhwcChunk,
+    deriveDhwcCodecCandidates,
+    DHPP_KIND_PING,
+    DHPP_KIND_PONG,
+    DHWC_FLAG,
     encodeClockPacket,
-    lookupNlwcCodec,
-    NLPP_KIND_PING,
-    NLPP_KIND_PONG,
-    NLWC_FLAG,
+    lookupDhwcCodec,
     roundOrNull,
-    type NlwcFrame
-} from '../domain/nlwc';
+    type DhwcFrame
+} from '../domain/dhwc';
 import {
     isWebCodecsRenderRequest,
     type KeyframeReason,
@@ -91,7 +91,7 @@ interface PendingRafFrame {
 
 /**
  * Start a WebCodecs-over-RTCDataChannel streaming session using the 24-byte
- * NLWC video framing and 32-byte NLPP clock protocol.
+ * DHWC video framing and 32-byte DHPP clock protocol.
  * @param scope - Injected browser scope.
  * @param stage - Stage container port.
  * @param request - Normalized stream start parameters.
@@ -468,7 +468,7 @@ export async function startWebCodecsDcSession(
         codecId: number,
         generation: number
     ): Promise<boolean> => {
-        const spec = lookupNlwcCodec(codecId);
+        const spec = lookupDhwcCodec(codecId);
 
         if (spec === null) {
             return false;
@@ -482,7 +482,7 @@ export async function startWebCodecsDcSession(
         }
 
         const description = decoderDescription;
-        const candidates = deriveNlwcCodecCandidates(spec, description);
+        const candidates = deriveDhwcCodecCandidates(spec, description);
 
         for (const codec of candidates) {
             for (const preference of HARDWARE_PREFERENCES) {
@@ -549,12 +549,12 @@ export async function startWebCodecsDcSession(
         }
     };
 
-    const onCompleteFrame = (frame: NlwcFrame, arrivalMs: number): void => {
+    const onCompleteFrame = (frame: DhwcFrame, arrivalMs: number): void => {
         if (stopped || decoderFailed) {
             return;
         }
 
-        if ((frame.flags & NLWC_FLAG.DESC) !== 0) {
+        if ((frame.flags & DHWC_FLAG.DESC) !== 0) {
             const nextDescription = new Uint8Array(frame.payload);
 
             if (
@@ -589,7 +589,7 @@ export async function startWebCodecsDcSession(
             return;
         }
 
-        const isKey = (frame.flags & NLWC_FLAG.KEY) !== 0;
+        const isKey = (frame.flags & DHWC_FLAG.KEY) !== 0;
 
         if (
             decoderConfiguredCodec !== frame.codec ||
@@ -660,7 +660,7 @@ export async function startWebCodecsDcSession(
                 encodeClockPacket({
                     clientT0Ms: scope.performance.now(),
                     hostNowMs: 0,
-                    kind: NLPP_KIND_PING,
+                    kind: DHPP_KIND_PING,
                     seq: pingSeq
                 })
             );
@@ -684,7 +684,7 @@ export async function startWebCodecsDcSession(
                 return;
             }
 
-            const chunk = decodeNlwcChunk(bytes);
+            const chunk = decodeDhwcChunk(bytes);
 
             if (chunk === null) {
                 return;
@@ -717,7 +717,7 @@ export async function startWebCodecsDcSession(
 
             const packet = decodeClockPacket(bytes);
 
-            if (packet?.kind === NLPP_KIND_PONG) {
+            if (packet?.kind === DHPP_KIND_PONG) {
                 clockSync.recordSample(
                     packet.clientT0Ms,
                     packet.hostNowMs,
@@ -771,7 +771,7 @@ export async function startWebCodecsDcSession(
                 return;
             }
 
-            const packet = decodeNlwaPacket(bytes);
+            const packet = decodeDhwaPacket(bytes);
 
             if (packet !== null) {
                 audioPipeline.pushPacket(packet, arrivalMs);
@@ -897,7 +897,7 @@ export async function startWebCodecsDcSession(
                 audioFramesDropped: audioMetrics.audioFramesDropped,
                 audioOutputLatencyMs: audioMetrics.audioOutputLatencyMs,
                 audioRender: audioMetrics.audioRender,
-                codec: lookupNlwcCodec(decoderConfiguredCodec)?.name ?? null,
+                codec: lookupDhwcCodec(decoderConfiguredCodec)?.name ?? null,
                 decodeP50Ms: decodeStats.p50,
                 decodeP95Ms: decodeStats.p95,
                 drawP50Ms: drawStats.p50,

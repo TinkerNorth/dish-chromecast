@@ -1,24 +1,24 @@
-# Northern Light Cast Receiver
+# Dish Cast Receiver
 
-[![CI](https://github.com/TinkerNorth/northernlight-chromecast/actions/workflows/ci.yml/badge.svg)](https://github.com/TinkerNorth/northernlight-chromecast/actions/workflows/ci.yml)
-[![Security](https://github.com/TinkerNorth/northernlight-chromecast/actions/workflows/security.yml/badge.svg)](https://github.com/TinkerNorth/northernlight-chromecast/actions/workflows/security.yml)
-[![CodeQL](https://github.com/TinkerNorth/northernlight-chromecast/actions/workflows/codeql.yml/badge.svg)](https://github.com/TinkerNorth/northernlight-chromecast/actions/workflows/codeql.yml)
-[![Release](https://img.shields.io/github/v/release/TinkerNorth/northernlight-chromecast)](https://github.com/TinkerNorth/northernlight-chromecast/releases)
-[![License: GPL-2.0-or-later](https://img.shields.io/github/license/TinkerNorth/northernlight-chromecast)](LICENSE.md)
+[![CI](https://github.com/TinkerNorth/dish-chromecast/actions/workflows/ci.yml/badge.svg)](https://github.com/TinkerNorth/dish-chromecast/actions/workflows/ci.yml)
+[![Security](https://github.com/TinkerNorth/dish-chromecast/actions/workflows/security.yml/badge.svg)](https://github.com/TinkerNorth/dish-chromecast/actions/workflows/security.yml)
+[![CodeQL](https://github.com/TinkerNorth/dish-chromecast/actions/workflows/codeql.yml/badge.svg)](https://github.com/TinkerNorth/dish-chromecast/actions/workflows/codeql.yml)
+[![Release](https://img.shields.io/github/v/release/TinkerNorth/dish-chromecast)](https://github.com/TinkerNorth/dish-chromecast/releases)
+[![License: GPL-2.0-or-later](https://img.shields.io/github/license/TinkerNorth/dish-chromecast)](LICENSE.md)
 [![Sponsor](https://img.shields.io/badge/Sponsor-TinkerNorth-ea4aaa?logo=githubsponsors)](https://github.com/sponsors/TinkerNorth)
 
-A Google Cast Web Receiver (CAF v3) for streaming from [TinkerNorth](https://tinkernorth.com/) Northern Light to Chromecast devices, with a capability probe that reports what a Cast device can decode and how fast it can show it. It has no runtime npm dependencies and is licensed GPL-2.0-or-later.
+A Google Cast Web Receiver (CAF v3) for streaming from [TinkerNorth](https://tinkernorth.com/) Dish to Chromecast devices, with a capability probe that reports what a Cast device can decode and how fast it can show it. It has no runtime npm dependencies and is licensed GPL-2.0-or-later.
 
-The 0.x groundwork speaks the Northern Light namespace and probes the device on request, and the standalone probe page measures a device without a registered Cast application. Streaming itself comes in later releases, built on what the probe finds.
+The receiver speaks the Dish Cast namespace for capability probing and low-latency streaming, and the standalone probe page measures a device without a registered Cast application.
 
 ## Hosted pages
 
-| Page                | URL                                                     |
-| ------------------- | ------------------------------------------------------- |
-| Receiver            | `https://northernlight-cast.tinkernorth.com/`           |
-| Capability probe    | `https://northernlight-cast.tinkernorth.com/probe.html` |
-| Custom namespace    | `urn:x-cast:com.tinkernorth.northernlight`              |
-| Cast application ID | `504F4E7F`                                              |
+| Page                | URL                                            |
+| ------------------- | ---------------------------------------------- |
+| Receiver            | `https://dish-cast.tinkernorth.com/`           |
+| Capability probe    | `https://dish-cast.tinkernorth.com/probe.html` |
+| Custom namespace    | `urn:x-cast:com.tinkernorth.dish`              |
+| Cast application ID | `504F4E7F`                                     |
 
 Both pages are served over HTTPS by GitHub Pages. HTTPS matters on a Cast device: WebCodecs, the user-agent hints and other newer APIs exist only on secure pages, and a registered Cast receiver must be served over HTTPS.
 
@@ -45,7 +45,7 @@ A section that fails or does not answer within ten seconds is recorded with its 
 To collect the report on a PC, open the page on the Cast device with two parameters:
 
 ```text
-https://northernlight-cast.tinkernorth.com/probe.html?device=cast-device&report=http://192.168.1.20:8765/result
+https://dish-cast.tinkernorth.com/probe.html?device=cast-device&report=http://10.0.0.20:8765/result
 ```
 
 - `device`: a label for the report, 1 to 32 letters, digits, `-` or `_`.
@@ -57,7 +57,7 @@ The report is JSON with `schema: 1`, `receiverVersion`, `startedAt`, `finishedAt
 
 ## Custom Cast protocol
 
-Senders talk to the receiver on `urn:x-cast:com.tinkernorth.northernlight`. Every message is a JSON object with a `type` and an optional `requestId` (1 to 64 letters, digits or `_.:-`, or `null` when absent), which the reply carries back.
+Senders talk to the receiver on `urn:x-cast:com.tinkernorth.dish`. Every message is a JSON object with a `type` and an optional `requestId` (1 to 64 letters, digits or `_.:-`, or `null` when absent), which the reply carries back.
 
 | Message           | Direction          | Description                                                                                                                                                                                                                                                        |
 | ----------------- | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -104,7 +104,7 @@ npm start
 
 ## Releases
 
-Releases are cut from semantic version tags (`X.Y.Z`) that match an entry in [`CHANGELOG.md`](CHANGELOG.md). Pushing a tag runs [`.github/workflows/release.yml`](.github/workflows/release.yml), which runs the shared TinkerNorth security gates, resolves the tag to an immutable commit SHA, checks the tag against the changelog, runs every check on the version-stamped build, packages `northernlight-chromecast-<version>.zip` with a verified CycloneDX SBOM and `SHA256SUMS.txt`, runs isolated Playwright Chromium end-to-end verification against the built `dist/` bundle, deploys `dist/` to GitHub Pages and publishes the GitHub Release.
+Releases are cut from semantic version tags (`X.Y.Z`) that match an entry in [`CHANGELOG.md`](CHANGELOG.md). Pushing a tag runs [`.github/workflows/release.yml`](.github/workflows/release.yml), which runs the shared TinkerNorth security gates, resolves the tag to an immutable commit SHA, checks the tag against the changelog, runs every check on the version-stamped build, packages `dish-chromecast-<version>.zip` with a verified CycloneDX SBOM and `SHA256SUMS.txt`, runs isolated Playwright Chromium end-to-end verification against the built `dist/` bundle, deploys `dist/` to GitHub Pages and publishes the GitHub Release.
 
 ## Documentation
 

@@ -87,7 +87,7 @@ describe('runProbePage', () => {
             '?device=cast-device&report=http%3A%2F%2F192.168.1.20%3A8765%2Fresult'
         );
 
-        expect(screen.versions).toEqual(['Northern Light Cast probe 0.1.0']);
+        expect(screen.versions).toEqual(['Dish Cast probe 0.1.0']);
         expect(screen.rows).toEqual([
             ['apis', '{webGpu:false}'],
             ['webCodecs', 'error: timed out']

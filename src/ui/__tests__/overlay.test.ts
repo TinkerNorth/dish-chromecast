@@ -16,7 +16,7 @@ describe('createOverlayRenderer', () => {
                 badges: ['WC-DC'],
                 lines: ['FPS 60.0'],
                 phase: 'visible',
-                title: 'Northern Light'
+                title: 'Dish'
             });
             renderer.hide();
         }).not.toThrow();
@@ -36,7 +36,7 @@ describe('createOverlayRenderer', () => {
             badges: ['WC-DC U', '<script>alert(1)</script>'],
             lines: ['<img src=x onerror=alert(1)>', 'DEC 1.2ms'],
             phase: 'visible',
-            title: '<b>Northern Light</b>'
+            title: '<b>Dish</b>'
         });
 
         expect(aside.hidden).toBe(false);
@@ -45,7 +45,7 @@ describe('createOverlayRenderer', () => {
         expect(aside.querySelector('img')).toBeNull();
         expect(aside.querySelector('b')).toBeNull();
         expect(aside.querySelector('.overlayTitle')?.textContent).toBe(
-            '<b>Northern Light</b>'
+            '<b>Dish</b>'
         );
         expect(
             [...aside.querySelectorAll('.overlayBadge')].map(
@@ -62,7 +62,7 @@ describe('createOverlayRenderer', () => {
             badges: ['WC-DC'],
             lines: ['FPS 60.0'],
             phase: 'fading',
-            title: 'Northern Light'
+            title: 'Dish'
         });
 
         expect(aside.hidden).toBe(false);
@@ -72,7 +72,7 @@ describe('createOverlayRenderer', () => {
             badges: [],
             lines: [],
             phase: 'hidden',
-            title: 'Northern Light'
+            title: 'Dish'
         });
 
         expect(aside.hidden).toBe(true);
@@ -83,7 +83,7 @@ describe('createOverlayRenderer', () => {
             badges: ['WEBRTC'],
             lines: ['FPS 30.0'],
             phase: 'visible',
-            title: 'Northern Light'
+            title: 'Dish'
         });
         expect(aside.hidden).toBe(false);
 

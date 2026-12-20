@@ -1,29 +1,29 @@
 import { expect, test, type Page } from '@playwright/test';
 import {
-    NLPP_KIND_PING,
-    NLPP_KIND_PONG,
-    NLPP_MAGIC_0,
-    NLPP_MAGIC_1,
-    NLPP_MAGIC_2,
-    NLPP_MAGIC_3,
-    NLPP_PACKET_BYTES,
-    NLWA_CODEC_ID,
-    NLWA_FLAG,
-    NLWA_HEADER_BYTES,
-    NLWA_MAGIC_0,
-    NLWA_MAGIC_1,
-    NLWA_MAGIC_2,
-    NLWA_MAGIC_3,
-    NLWC_CODEC_ID,
-    NLWC_FLAG,
-    NLWC_HEADER_BYTES,
-    NLWC_MAGIC_0,
-    NLWC_MAGIC_1,
-    NLWC_MAGIC_2,
-    NLWC_MAGIC_3
-} from '../src/domain/nlwc';
+    DHPP_KIND_PING,
+    DHPP_KIND_PONG,
+    DHPP_MAGIC_0,
+    DHPP_MAGIC_1,
+    DHPP_MAGIC_2,
+    DHPP_MAGIC_3,
+    DHPP_PACKET_BYTES,
+    DHWA_CODEC_ID,
+    DHWA_FLAG,
+    DHWA_HEADER_BYTES,
+    DHWA_MAGIC_0,
+    DHWA_MAGIC_1,
+    DHWA_MAGIC_2,
+    DHWA_MAGIC_3,
+    DHWC_CODEC_ID,
+    DHWC_FLAG,
+    DHWC_HEADER_BYTES,
+    DHWC_MAGIC_0,
+    DHWC_MAGIC_1,
+    DHWC_MAGIC_2,
+    DHWC_MAGIC_3
+} from '../src/domain/dhwc';
 import {
-    NORTHERN_LIGHT_NAMESPACE,
+    DISH_NAMESPACE,
     type ResolvedAudioRenderMode,
     type WebCodecsAudioRenderMode
 } from '../src/domain/protocol';
@@ -166,7 +166,7 @@ async function sentMessages(page: Page): Promise<SentMessage[]> {
     return page.evaluate(() => window.__testCast?.sent() ?? []);
 }
 
-test('starts CAF on the Northern Light namespace before start, registers listeners first and shows Ready', async ({
+test('starts CAF on the Dish Cast namespace before start, registers listeners first and shows Ready', async ({
     page
 }) => {
     const guards = await openReceiver(page);
@@ -179,7 +179,7 @@ test('starts CAF on the Northern Light namespace before start, registers listene
     expect(csp).toContain("script-src 'self' https://www.gstatic.com");
 
     expect(await page.evaluate(() => window.__testCast?.started())).toEqual({
-        customNamespaces: { [NORTHERN_LIGHT_NAMESPACE]: 'json' },
+        customNamespaces: { [DISH_NAMESPACE]: 'json' },
         disableIdleTimeout: true,
         skipPlayersLoad: true
     });
@@ -199,7 +199,7 @@ test('starts CAF on the Northern Light namespace before start, registers listene
 
     await expect(page.locator('#status')).toHaveText('Ready');
     await expect(page.locator('#version')).toHaveText(
-        /^Northern Light Cast receiver \d+\.\d+\.\d+/u
+        /^Dish Cast receiver \d+\.\d+\.\d+/u
     );
     guards.assertClean();
 });
@@ -224,7 +224,7 @@ test('answers PING and overlapping PROBE requests from two senders within CAF pa
             requestId: 'probe-2',
             type: 'PROBE'
         });
-    }, NORTHERN_LIGHT_NAMESPACE);
+    }, DISH_NAMESPACE);
 
     await expect
         .poll(async () => (await sentMessages(page)).length, {
@@ -247,7 +247,7 @@ test('answers PING and overlapping PROBE requests from two senders within CAF pa
 
     expect(status).toMatchObject({
         message: { phase: 'ready', requestId: 'ping-1', type: 'STATUS' },
-        namespace: NORTHERN_LIGHT_NAMESPACE,
+        namespace: DISH_NAMESPACE,
         senderId: 'sender-1'
     });
     expect(firstCapabilities).toBeDefined();
@@ -282,7 +282,7 @@ test('answers PING and overlapping PROBE requests from two senders within CAF pa
                 requestId,
                 type: 'CAPABILITIES'
             },
-            namespace: NORTHERN_LIGHT_NAMESPACE,
+            namespace: DISH_NAMESPACE,
             senderId
         });
 
@@ -310,7 +310,7 @@ test('refuses an unknown message, stops on STOP and unregisters all listeners', 
     await page.evaluate((namespace) => {
         window.__testCast?.deliver(namespace, 'sender-1', { type: 'PLAY' });
         window.__testCast?.deliver(namespace, 'sender-1', { type: 'STOP' });
-    }, NORTHERN_LIGHT_NAMESPACE);
+    }, DISH_NAMESPACE);
 
     expect((await sentMessages(page)).map((sent) => sent.message)).toEqual([
         { message: 'unknown message type', requestId: null, type: 'ERROR' }
@@ -448,7 +448,7 @@ test('displays version and failure status without uncaught page errors when CAF 
     await page.goto(`${baseUrl}/index.html`);
 
     await expect(page.locator('#version')).toHaveText(
-        /^Northern Light Cast receiver \d+\.\d+\.\d+/u
+        /^Dish Cast receiver \d+\.\d+\.\d+/u
     );
     await expect(page.locator('#status')).toHaveText(
         'Receiver failed to start: Cast receiver framework did not load'
@@ -473,7 +473,7 @@ test('streams live WebRTC Media over loopback PeerConnection, enforces ownership
             requestId: 'media-start',
             type: 'STREAM_START'
         });
-    }, NORTHERN_LIGHT_NAMESPACE);
+    }, DISH_NAMESPACE);
 
     await expect
         .poll(
@@ -647,7 +647,7 @@ test('streams live WebRTC Media over loopback PeerConnection, enforces ownership
                 senderPc.close();
             });
         },
-        { namespace: NORTHERN_LIGHT_NAMESPACE, sdp: offerSdp, sid: sessionId }
+        { namespace: DISH_NAMESPACE, sdp: offerSdp, sid: sessionId }
     );
 
     await expect(page.locator('#screen')).toBeHidden({ timeout: 10_000 });
@@ -663,7 +663,7 @@ test('streams live WebRTC Media over loopback PeerConnection, enforces ownership
                         requestId: 'media-stats',
                         type: 'STREAM_STATS'
                     });
-                }, NORTHERN_LIGHT_NAMESPACE);
+                }, DISH_NAMESPACE);
 
                 const all = await sentMessages(page);
                 const latest = [...all]
@@ -707,7 +707,7 @@ test('streams live WebRTC Media over loopback PeerConnection, enforces ownership
         if (typeof stopFn === 'function') {
             Reflect.apply(stopFn, window, []);
         }
-    }, NORTHERN_LIGHT_NAMESPACE);
+    }, DISH_NAMESPACE);
 
     const finalMessages = await sentMessages(page);
 
@@ -734,7 +734,7 @@ test('streams live WebRTC Media over loopback PeerConnection, enforces ownership
     guards.assertClean();
 });
 
-test('streams live WebCodecs-over-DataChannel (NLWC + NLPP) in webgl2 mode and tears down on bound sender disconnect', async ({
+test('streams live WebCodecs-over-DataChannel (DHWC + DHPP) in webgl2 mode and tears down on bound sender disconnect', async ({
     page
 }) => {
     const guards = await openReceiver(page);
@@ -749,7 +749,7 @@ test('streams live WebCodecs-over-DataChannel (NLWC + NLPP) in webgl2 mode and t
             requestId: 'wc-start',
             type: 'STREAM_START'
         });
-    }, NORTHERN_LIGHT_NAMESPACE);
+    }, DISH_NAMESPACE);
 
     await expect
         .poll(
@@ -820,24 +820,24 @@ test('streams live WebCodecs-over-DataChannel (NLWC + NLPP) in webgl2 mode and t
 
                         if (
                             msgEvent.data.byteLength <
-                                constants.nlppPacketBytes ||
-                            input.getUint8(0) !== constants.nlppMagic0 ||
-                            input.getUint8(1) !== constants.nlppMagic1 ||
-                            input.getUint8(2) !== constants.nlppMagic2 ||
-                            input.getUint8(3) !== constants.nlppMagic3 ||
-                            input.getUint8(4) !== constants.nlppPing
+                                constants.dhppPacketBytes ||
+                            input.getUint8(0) !== constants.dhppMagic0 ||
+                            input.getUint8(1) !== constants.dhppMagic1 ||
+                            input.getUint8(2) !== constants.dhppMagic2 ||
+                            input.getUint8(3) !== constants.dhppMagic3 ||
+                            input.getUint8(4) !== constants.dhppPing
                         ) {
                             return;
                         }
 
-                        const pong = new Uint8Array(constants.nlppPacketBytes);
+                        const pong = new Uint8Array(constants.dhppPacketBytes);
                         const out = new DataView(pong.buffer);
 
-                        out.setUint8(0, constants.nlppMagic0);
-                        out.setUint8(1, constants.nlppMagic1);
-                        out.setUint8(2, constants.nlppMagic2);
-                        out.setUint8(3, constants.nlppMagic3);
-                        out.setUint8(4, constants.nlppPong);
+                        out.setUint8(0, constants.dhppMagic0);
+                        out.setUint8(1, constants.dhppMagic1);
+                        out.setUint8(2, constants.dhppMagic2);
+                        out.setUint8(3, constants.dhppMagic3);
+                        out.setUint8(4, constants.dhppPong);
                         out.setUint32(8, input.getUint32(8, true), true);
                         out.setFloat64(16, input.getFloat64(16, true), true);
                         out.setFloat64(24, performance.now(), true);
@@ -866,14 +866,14 @@ test('streams live WebCodecs-over-DataChannel (NLWC + NLPP) in webgl2 mode and t
                     encodedSeq += 1;
 
                     const packet = new Uint8Array(
-                        constants.nlwcHeaderBytes + payload.byteLength
+                        constants.dhwcHeaderBytes + payload.byteLength
                     );
                     const view = new DataView(packet.buffer);
 
-                    view.setUint8(0, constants.nlwcMagic0);
-                    view.setUint8(1, constants.nlwcMagic1);
-                    view.setUint8(2, constants.nlwcMagic2);
-                    view.setUint8(3, constants.nlwcMagic3);
+                    view.setUint8(0, constants.dhwcMagic0);
+                    view.setUint8(1, constants.dhwcMagic1);
+                    view.setUint8(2, constants.dhwcMagic2);
+                    view.setUint8(3, constants.dhwcMagic3);
                     view.setUint8(4, constants.vp9CodecId);
                     view.setUint8(
                         5,
@@ -884,7 +884,7 @@ test('streams live WebCodecs-over-DataChannel (NLWC + NLPP) in webgl2 mode and t
                     view.setUint32(8, frameId, true);
                     view.setUint32(12, payload.byteLength, true);
                     view.setFloat64(16, performance.now(), true);
-                    packet.set(payload, constants.nlwcHeaderBytes);
+                    packet.set(payload, constants.dhwcHeaderBytes);
                     videoDc.send(packet);
                 }
             });
@@ -986,22 +986,22 @@ test('streams live WebCodecs-over-DataChannel (NLWC + NLPP) in webgl2 mode and t
         },
         {
             constants: {
-                flagKey: NLWC_FLAG.KEY,
-                nlppMagic0: NLPP_MAGIC_0,
-                nlppMagic1: NLPP_MAGIC_1,
-                nlppMagic2: NLPP_MAGIC_2,
-                nlppMagic3: NLPP_MAGIC_3,
-                nlppPacketBytes: NLPP_PACKET_BYTES,
-                nlppPing: NLPP_KIND_PING,
-                nlppPong: NLPP_KIND_PONG,
-                nlwcHeaderBytes: NLWC_HEADER_BYTES,
-                nlwcMagic0: NLWC_MAGIC_0,
-                nlwcMagic1: NLWC_MAGIC_1,
-                nlwcMagic2: NLWC_MAGIC_2,
-                nlwcMagic3: NLWC_MAGIC_3,
-                vp9CodecId: NLWC_CODEC_ID.VP9
+                dhppMagic0: DHPP_MAGIC_0,
+                dhppMagic1: DHPP_MAGIC_1,
+                dhppMagic2: DHPP_MAGIC_2,
+                dhppMagic3: DHPP_MAGIC_3,
+                dhppPacketBytes: DHPP_PACKET_BYTES,
+                dhppPing: DHPP_KIND_PING,
+                dhppPong: DHPP_KIND_PONG,
+                dhwcHeaderBytes: DHWC_HEADER_BYTES,
+                dhwcMagic0: DHWC_MAGIC_0,
+                dhwcMagic1: DHWC_MAGIC_1,
+                dhwcMagic2: DHWC_MAGIC_2,
+                dhwcMagic3: DHWC_MAGIC_3,
+                flagKey: DHWC_FLAG.KEY,
+                vp9CodecId: DHWC_CODEC_ID.VP9
             },
-            namespace: NORTHERN_LIGHT_NAMESPACE,
+            namespace: DISH_NAMESPACE,
             sdp: offerSdp,
             sid: sessionId
         }
@@ -1037,7 +1037,7 @@ test('streams live WebCodecs-over-DataChannel (NLWC + NLPP) in webgl2 mode and t
                         requestId: 'wc-stats',
                         type: 'STREAM_STATS'
                     });
-                }, NORTHERN_LIGHT_NAMESPACE);
+                }, DISH_NAMESPACE);
 
                 const all = await sentMessages(page);
                 const latest = [...all]
@@ -1084,7 +1084,7 @@ test('streams live WebCodecs-over-DataChannel (NLWC + NLPP) in webgl2 mode and t
             requestId: 'stats-after-disconnect',
             type: 'STREAM_STATS'
         });
-    }, NORTHERN_LIGHT_NAMESPACE);
+    }, DISH_NAMESPACE);
 
     await expect(page.locator('#screen')).toBeVisible();
     await expect(page.locator('#status')).toHaveText('Ready');
@@ -1108,7 +1108,7 @@ test('streams live WebCodecs-over-DataChannel (NLWC + NLPP) in webgl2 mode and t
 
 /**
  * Run a full real-Chromium WebCodecs-over-DataChannel loopback session with
- * live VP9 video (NLWC) and live Opus stereo audio (NLWA) over the unordered
+ * live VP9 video (DHWC) and live Opus stereo audio (DHWA) over the unordered
  * 'audio' DataChannel, verifying decoded audio metrics and clean teardown.
  * @param page - Playwright page.
  * @param requestedAudioRender - Requested audioRender option on STREAM_START.
@@ -1137,7 +1137,7 @@ async function verifyWebCodecsAudioLoopback(
         },
         {
             audioRender: requestedAudioRender,
-            namespace: NORTHERN_LIGHT_NAMESPACE
+            namespace: DISH_NAMESPACE
         }
     );
 
@@ -1179,21 +1179,21 @@ async function verifyWebCodecsAudioLoopback(
             let stopped = false;
             let videoDc: RTCDataChannel | null = null;
 
-            const buildNlwa = (
+            const buildDhwa = (
                 flags: number,
                 frameId: number,
                 hostCaptureMs: number,
                 payload: Uint8Array
             ): Uint8Array<ArrayBuffer> => {
                 const packet = new Uint8Array(
-                    constants.nlwaHeaderBytes + payload.byteLength
+                    constants.dhwaHeaderBytes + payload.byteLength
                 );
                 const view = new DataView(packet.buffer);
 
-                view.setUint8(0, constants.nlwaMagic0);
-                view.setUint8(1, constants.nlwaMagic1);
-                view.setUint8(2, constants.nlwaMagic2);
-                view.setUint8(3, constants.nlwaMagic3);
+                view.setUint8(0, constants.dhwaMagic0);
+                view.setUint8(1, constants.dhwaMagic1);
+                view.setUint8(2, constants.dhwaMagic2);
+                view.setUint8(3, constants.dhwaMagic3);
                 view.setUint8(4, constants.opusCodecId);
                 view.setUint8(5, flags);
                 view.setUint8(6, 2);
@@ -1202,7 +1202,7 @@ async function verifyWebCodecsAudioLoopback(
                 view.setUint16(10, payload.byteLength, true);
                 view.setUint32(12, frameId, true);
                 view.setFloat64(16, hostCaptureMs, true);
-                packet.set(payload, constants.nlwaHeaderBytes);
+                packet.set(payload, constants.dhwaHeaderBytes);
 
                 return packet;
             };
@@ -1241,24 +1241,24 @@ async function verifyWebCodecsAudioLoopback(
 
                         if (
                             msgEvent.data.byteLength <
-                                constants.nlppPacketBytes ||
-                            input.getUint8(0) !== constants.nlppMagic0 ||
-                            input.getUint8(1) !== constants.nlppMagic1 ||
-                            input.getUint8(2) !== constants.nlppMagic2 ||
-                            input.getUint8(3) !== constants.nlppMagic3 ||
-                            input.getUint8(4) !== constants.nlppPing
+                                constants.dhppPacketBytes ||
+                            input.getUint8(0) !== constants.dhppMagic0 ||
+                            input.getUint8(1) !== constants.dhppMagic1 ||
+                            input.getUint8(2) !== constants.dhppMagic2 ||
+                            input.getUint8(3) !== constants.dhppMagic3 ||
+                            input.getUint8(4) !== constants.dhppPing
                         ) {
                             return;
                         }
 
-                        const pong = new Uint8Array(constants.nlppPacketBytes);
+                        const pong = new Uint8Array(constants.dhppPacketBytes);
                         const out = new DataView(pong.buffer);
 
-                        out.setUint8(0, constants.nlppMagic0);
-                        out.setUint8(1, constants.nlppMagic1);
-                        out.setUint8(2, constants.nlppMagic2);
-                        out.setUint8(3, constants.nlppMagic3);
-                        out.setUint8(4, constants.nlppPong);
+                        out.setUint8(0, constants.dhppMagic0);
+                        out.setUint8(1, constants.dhppMagic1);
+                        out.setUint8(2, constants.dhppMagic2);
+                        out.setUint8(3, constants.dhppMagic3);
+                        out.setUint8(4, constants.dhppPong);
                         out.setUint32(8, input.getUint32(8, true), true);
                         out.setFloat64(16, input.getFloat64(16, true), true);
                         out.setFloat64(24, performance.now(), true);
@@ -1287,14 +1287,14 @@ async function verifyWebCodecsAudioLoopback(
                     encodedVideoSeq += 1;
 
                     const packet = new Uint8Array(
-                        constants.nlwcHeaderBytes + payload.byteLength
+                        constants.dhwcHeaderBytes + payload.byteLength
                     );
                     const view = new DataView(packet.buffer);
 
-                    view.setUint8(0, constants.nlwcMagic0);
-                    view.setUint8(1, constants.nlwcMagic1);
-                    view.setUint8(2, constants.nlwcMagic2);
-                    view.setUint8(3, constants.nlwcMagic3);
+                    view.setUint8(0, constants.dhwcMagic0);
+                    view.setUint8(1, constants.dhwcMagic1);
+                    view.setUint8(2, constants.dhwcMagic2);
+                    view.setUint8(3, constants.dhwcMagic3);
                     view.setUint8(4, constants.vp9CodecId);
                     view.setUint8(
                         5,
@@ -1305,7 +1305,7 @@ async function verifyWebCodecsAudioLoopback(
                     view.setUint32(8, frameId, true);
                     view.setUint32(12, payload.byteLength, true);
                     view.setFloat64(16, performance.now(), true);
-                    packet.set(payload, constants.nlwcHeaderBytes);
+                    packet.set(payload, constants.dhwcHeaderBytes);
                     videoDc.send(packet);
                 }
             });
@@ -1345,8 +1345,8 @@ async function verifyWebCodecsAudioLoopback(
                         if (descBytes !== null && descBytes.byteLength > 0) {
                             sentAudioDesc = true;
                             audioDc.send(
-                                buildNlwa(
-                                    constants.nlwaFlagDesc,
+                                buildDhwa(
+                                    constants.dhwaFlagDesc,
                                     0,
                                     performance.now(),
                                     descBytes
@@ -1363,8 +1363,8 @@ async function verifyWebCodecsAudioLoopback(
 
                     encodedAudioSeq += 1;
                     audioDc.send(
-                        buildNlwa(
-                            chunk.type === 'key' ? constants.nlwaFlagKey : 0,
+                        buildDhwa(
+                            chunk.type === 'key' ? constants.dhwaFlagKey : 0,
                             frameId,
                             performance.now(),
                             payload
@@ -1520,30 +1520,30 @@ async function verifyWebCodecsAudioLoopback(
         },
         {
             constants: {
-                flagKey: NLWC_FLAG.KEY,
-                nlppMagic0: NLPP_MAGIC_0,
-                nlppMagic1: NLPP_MAGIC_1,
-                nlppMagic2: NLPP_MAGIC_2,
-                nlppMagic3: NLPP_MAGIC_3,
-                nlppPacketBytes: NLPP_PACKET_BYTES,
-                nlppPing: NLPP_KIND_PING,
-                nlppPong: NLPP_KIND_PONG,
-                nlwaFlagDesc: NLWA_FLAG.DESC,
-                nlwaFlagKey: NLWA_FLAG.KEY,
-                nlwaHeaderBytes: NLWA_HEADER_BYTES,
-                nlwaMagic0: NLWA_MAGIC_0,
-                nlwaMagic1: NLWA_MAGIC_1,
-                nlwaMagic2: NLWA_MAGIC_2,
-                nlwaMagic3: NLWA_MAGIC_3,
-                nlwcHeaderBytes: NLWC_HEADER_BYTES,
-                nlwcMagic0: NLWC_MAGIC_0,
-                nlwcMagic1: NLWC_MAGIC_1,
-                nlwcMagic2: NLWC_MAGIC_2,
-                nlwcMagic3: NLWC_MAGIC_3,
-                opusCodecId: NLWA_CODEC_ID.OPUS,
-                vp9CodecId: NLWC_CODEC_ID.VP9
+                dhppMagic0: DHPP_MAGIC_0,
+                dhppMagic1: DHPP_MAGIC_1,
+                dhppMagic2: DHPP_MAGIC_2,
+                dhppMagic3: DHPP_MAGIC_3,
+                dhppPacketBytes: DHPP_PACKET_BYTES,
+                dhppPing: DHPP_KIND_PING,
+                dhppPong: DHPP_KIND_PONG,
+                dhwaFlagDesc: DHWA_FLAG.DESC,
+                dhwaFlagKey: DHWA_FLAG.KEY,
+                dhwaHeaderBytes: DHWA_HEADER_BYTES,
+                dhwaMagic0: DHWA_MAGIC_0,
+                dhwaMagic1: DHWA_MAGIC_1,
+                dhwaMagic2: DHWA_MAGIC_2,
+                dhwaMagic3: DHWA_MAGIC_3,
+                dhwcHeaderBytes: DHWC_HEADER_BYTES,
+                dhwcMagic0: DHWC_MAGIC_0,
+                dhwcMagic1: DHWC_MAGIC_1,
+                dhwcMagic2: DHWC_MAGIC_2,
+                dhwcMagic3: DHWC_MAGIC_3,
+                flagKey: DHWC_FLAG.KEY,
+                opusCodecId: DHWA_CODEC_ID.OPUS,
+                vp9CodecId: DHWC_CODEC_ID.VP9
             },
-            namespace: NORTHERN_LIGHT_NAMESPACE,
+            namespace: DISH_NAMESPACE,
             sdp: offerSdp,
             sid: sessionId
         }
@@ -1562,7 +1562,7 @@ async function verifyWebCodecsAudioLoopback(
                         requestId: 'wc-audio-stats',
                         type: 'STREAM_STATS'
                     });
-                }, NORTHERN_LIGHT_NAMESPACE);
+                }, DISH_NAMESPACE);
 
                 const all = await sentMessages(page);
                 const latest = [...all]
@@ -1617,7 +1617,7 @@ async function verifyWebCodecsAudioLoopback(
             requestId: 'wc-audio-stop',
             type: 'STREAM_STOP'
         });
-    }, NORTHERN_LIGHT_NAMESPACE);
+    }, DISH_NAMESPACE);
 
     await expect(page.locator('#screen')).toBeVisible();
     await expect(page.locator('#status')).toHaveText('Ready');
@@ -1625,13 +1625,13 @@ async function verifyWebCodecsAudioLoopback(
     guards.assertClean();
 }
 
-test('streams live WebCodecs Opus audio (NLWA) over loopback DataChannel with audioRender auto resolving to mstg', async ({
+test('streams live WebCodecs Opus audio (DHWA) over loopback DataChannel with audioRender auto resolving to mstg', async ({
     page
 }) => {
     await verifyWebCodecsAudioLoopback(page, 'auto', 'mstg');
 });
 
-test('streams live WebCodecs Opus audio (NLWA) over loopback DataChannel with audioRender webaudio', async ({
+test('streams live WebCodecs Opus audio (DHWA) over loopback DataChannel with audioRender webaudio', async ({
     page
 }) => {
     await verifyWebCodecsAudioLoopback(page, 'webaudio', 'webaudio');
@@ -1654,7 +1654,7 @@ test('streams WebCodecs DC with render auto, unordered video-u, pinned HUD, STRE
             type: 'STREAM_START',
             unorderedVideo: true
         });
-    }, NORTHERN_LIGHT_NAMESPACE);
+    }, DISH_NAMESPACE);
 
     await expect
         .poll(
@@ -1703,14 +1703,14 @@ test('streams WebCodecs DC with render auto, unordered video-u, pinned HUD, STRE
                 payload: Uint8Array
             ): Uint8Array<ArrayBuffer> => {
                 const packet = new Uint8Array(
-                    constants.nlwcHeaderBytes + payload.byteLength
+                    constants.dhwcHeaderBytes + payload.byteLength
                 );
                 const view = new DataView(packet.buffer);
 
-                view.setUint8(0, constants.nlwcMagic0);
-                view.setUint8(1, constants.nlwcMagic1);
-                view.setUint8(2, constants.nlwcMagic2);
-                view.setUint8(3, constants.nlwcMagic3);
+                view.setUint8(0, constants.dhwcMagic0);
+                view.setUint8(1, constants.dhwcMagic1);
+                view.setUint8(2, constants.dhwcMagic2);
+                view.setUint8(3, constants.dhwcMagic3);
                 view.setUint8(4, constants.vp9CodecId);
                 view.setUint8(5, flags);
                 view.setUint8(6, chunkIdx);
@@ -1718,7 +1718,7 @@ test('streams WebCodecs DC with render auto, unordered video-u, pinned HUD, STRE
                 view.setUint32(8, frameId, true);
                 view.setUint32(12, payload.byteLength, true);
                 view.setFloat64(16, performance.now(), true);
-                packet.set(payload, constants.nlwcHeaderBytes);
+                packet.set(payload, constants.dhwcHeaderBytes);
 
                 return packet;
             };
@@ -1757,24 +1757,24 @@ test('streams WebCodecs DC with render auto, unordered video-u, pinned HUD, STRE
 
                         if (
                             msgEvent.data.byteLength <
-                                constants.nlppPacketBytes ||
-                            input.getUint8(0) !== constants.nlppMagic0 ||
-                            input.getUint8(1) !== constants.nlppMagic1 ||
-                            input.getUint8(2) !== constants.nlppMagic2 ||
-                            input.getUint8(3) !== constants.nlppMagic3 ||
-                            input.getUint8(4) !== constants.nlppPing
+                                constants.dhppPacketBytes ||
+                            input.getUint8(0) !== constants.dhppMagic0 ||
+                            input.getUint8(1) !== constants.dhppMagic1 ||
+                            input.getUint8(2) !== constants.dhppMagic2 ||
+                            input.getUint8(3) !== constants.dhppMagic3 ||
+                            input.getUint8(4) !== constants.dhppPing
                         ) {
                             return;
                         }
 
-                        const pong = new Uint8Array(constants.nlppPacketBytes);
+                        const pong = new Uint8Array(constants.dhppPacketBytes);
                         const out = new DataView(pong.buffer);
 
-                        out.setUint8(0, constants.nlppMagic0);
-                        out.setUint8(1, constants.nlppMagic1);
-                        out.setUint8(2, constants.nlppMagic2);
-                        out.setUint8(3, constants.nlppMagic3);
-                        out.setUint8(4, constants.nlppPong);
+                        out.setUint8(0, constants.dhppMagic0);
+                        out.setUint8(1, constants.dhppMagic1);
+                        out.setUint8(2, constants.dhppMagic2);
+                        out.setUint8(3, constants.dhppMagic3);
+                        out.setUint8(4, constants.dhppPong);
                         out.setUint32(8, input.getUint32(8, true), true);
                         out.setFloat64(16, input.getFloat64(16, true), true);
                         out.setFloat64(24, performance.now(), true);
@@ -1955,22 +1955,22 @@ test('streams WebCodecs DC with render auto, unordered video-u, pinned HUD, STRE
         },
         {
             constants: {
-                flagKey: NLWC_FLAG.KEY,
-                nlppMagic0: NLPP_MAGIC_0,
-                nlppMagic1: NLPP_MAGIC_1,
-                nlppMagic2: NLPP_MAGIC_2,
-                nlppMagic3: NLPP_MAGIC_3,
-                nlppPacketBytes: NLPP_PACKET_BYTES,
-                nlppPing: NLPP_KIND_PING,
-                nlppPong: NLPP_KIND_PONG,
-                nlwcHeaderBytes: NLWC_HEADER_BYTES,
-                nlwcMagic0: NLWC_MAGIC_0,
-                nlwcMagic1: NLWC_MAGIC_1,
-                nlwcMagic2: NLWC_MAGIC_2,
-                nlwcMagic3: NLWC_MAGIC_3,
-                vp9CodecId: NLWC_CODEC_ID.VP9
+                dhppMagic0: DHPP_MAGIC_0,
+                dhppMagic1: DHPP_MAGIC_1,
+                dhppMagic2: DHPP_MAGIC_2,
+                dhppMagic3: DHPP_MAGIC_3,
+                dhppPacketBytes: DHPP_PACKET_BYTES,
+                dhppPing: DHPP_KIND_PING,
+                dhppPong: DHPP_KIND_PONG,
+                dhwcHeaderBytes: DHWC_HEADER_BYTES,
+                dhwcMagic0: DHWC_MAGIC_0,
+                dhwcMagic1: DHWC_MAGIC_1,
+                dhwcMagic2: DHWC_MAGIC_2,
+                dhwcMagic3: DHWC_MAGIC_3,
+                flagKey: DHWC_FLAG.KEY,
+                vp9CodecId: DHWC_CODEC_ID.VP9
             },
-            namespace: NORTHERN_LIGHT_NAMESPACE,
+            namespace: DISH_NAMESPACE,
             sdp: offerSdp,
             sid: sessionId
         }
@@ -1994,7 +1994,7 @@ test('streams WebCodecs DC with render auto, unordered video-u, pinned HUD, STRE
                         requestId: 'v05-stats-1',
                         type: 'STREAM_STATS'
                     });
-                }, NORTHERN_LIGHT_NAMESPACE);
+                }, DISH_NAMESPACE);
 
                 const all = await sentMessages(page);
                 const latest = [...all]
@@ -2090,7 +2090,7 @@ test('streams WebCodecs DC with render auto, unordered video-u, pinned HUD, STRE
                         requestId: 'v05-stats-2',
                         type: 'STREAM_STATS'
                     });
-                }, NORTHERN_LIGHT_NAMESPACE);
+                }, DISH_NAMESPACE);
 
                 const all = await sentMessages(page);
                 const latest = [...all]
@@ -2154,7 +2154,7 @@ test('streams WebCodecs DC with render auto, unordered video-u, pinned HUD, STRE
             requestId: 'v05-stop',
             type: 'STREAM_STOP'
         });
-    }, NORTHERN_LIGHT_NAMESPACE);
+    }, DISH_NAMESPACE);
 
     await expect(page.locator('#streamOverlay')).toBeHidden();
     await expect(page.locator('#streamStage')).toBeHidden();
@@ -2179,7 +2179,7 @@ test('shows intro overlay HUD on render, fades and auto-hides cleanly with zero 
             requestId: 'wc-intro-start',
             type: 'STREAM_START'
         });
-    }, NORTHERN_LIGHT_NAMESPACE);
+    }, DISH_NAMESPACE);
 
     await expect
         .poll(
@@ -2254,14 +2254,14 @@ test('shows intro overlay HUD on render, fades and auto-hides cleanly with zero 
                     encodedSeq += 1;
 
                     const packet = new Uint8Array(
-                        constants.nlwcHeaderBytes + payload.byteLength
+                        constants.dhwcHeaderBytes + payload.byteLength
                     );
                     const view = new DataView(packet.buffer);
 
-                    view.setUint8(0, constants.nlwcMagic0);
-                    view.setUint8(1, constants.nlwcMagic1);
-                    view.setUint8(2, constants.nlwcMagic2);
-                    view.setUint8(3, constants.nlwcMagic3);
+                    view.setUint8(0, constants.dhwcMagic0);
+                    view.setUint8(1, constants.dhwcMagic1);
+                    view.setUint8(2, constants.dhwcMagic2);
+                    view.setUint8(3, constants.dhwcMagic3);
                     view.setUint8(4, constants.vp9CodecId);
                     view.setUint8(
                         5,
@@ -2272,7 +2272,7 @@ test('shows intro overlay HUD on render, fades and auto-hides cleanly with zero 
                     view.setUint32(8, frameId, true);
                     view.setUint32(12, payload.byteLength, true);
                     view.setFloat64(16, performance.now(), true);
-                    packet.set(payload, constants.nlwcHeaderBytes);
+                    packet.set(payload, constants.dhwcHeaderBytes);
                     videoDc.send(packet);
                 }
             });
@@ -2371,15 +2371,15 @@ test('shows intro overlay HUD on render, fades and auto-hides cleanly with zero 
         },
         {
             constants: {
-                flagKey: NLWC_FLAG.KEY,
-                nlwcHeaderBytes: NLWC_HEADER_BYTES,
-                nlwcMagic0: NLWC_MAGIC_0,
-                nlwcMagic1: NLWC_MAGIC_1,
-                nlwcMagic2: NLWC_MAGIC_2,
-                nlwcMagic3: NLWC_MAGIC_3,
-                vp9CodecId: NLWC_CODEC_ID.VP9
+                dhwcHeaderBytes: DHWC_HEADER_BYTES,
+                dhwcMagic0: DHWC_MAGIC_0,
+                dhwcMagic1: DHWC_MAGIC_1,
+                dhwcMagic2: DHWC_MAGIC_2,
+                dhwcMagic3: DHWC_MAGIC_3,
+                flagKey: DHWC_FLAG.KEY,
+                vp9CodecId: DHWC_CODEC_ID.VP9
             },
-            namespace: NORTHERN_LIGHT_NAMESPACE,
+            namespace: DISH_NAMESPACE,
             sdp: offerSdp,
             sid: sessionId
         }
@@ -2388,9 +2388,7 @@ test('shows intro overlay HUD on render, fades and auto-hides cleanly with zero 
     await expect(page.locator('#streamOverlay')).toBeVisible({
         timeout: 10_000
     });
-    await expect(page.locator('#streamOverlay')).toContainText(
-        'Northern Light'
-    );
+    await expect(page.locator('#streamOverlay')).toContainText('Dish');
     await expect(page.locator('#streamOverlay')).toBeHidden({
         timeout: 12_000
     });
@@ -2407,7 +2405,7 @@ test('shows intro overlay HUD on render, fades and auto-hides cleanly with zero 
             requestId: 'wc-intro-stop',
             type: 'STREAM_STOP'
         });
-    }, NORTHERN_LIGHT_NAMESPACE);
+    }, DISH_NAMESPACE);
 
     await expect(page.locator('#screen')).toBeVisible();
     await expect(page.locator('#streamStage')).toBeHidden();

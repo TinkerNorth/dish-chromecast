@@ -5,10 +5,7 @@ import type {
     CastSystemCallbacks,
     SenderLeft
 } from '../cast/types';
-import {
-    NORTHERN_LIGHT_NAMESPACE,
-    type OutgoingMessage
-} from '../domain/protocol';
+import { DISH_NAMESPACE, type OutgoingMessage } from '../domain/protocol';
 import type {
     StreamEnginePort,
     StreamIceInput,
@@ -142,7 +139,7 @@ export function createFakeCastRuntime(
 
     return {
         calls,
-        deliver: (message, namespace = NORTHERN_LIGHT_NAMESPACE): void => {
+        deliver: (message, namespace = DISH_NAMESPACE): void => {
             const listeners = messageListeners.get(namespace);
 
             if (listeners === undefined) {

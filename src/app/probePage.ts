@@ -34,7 +34,7 @@ export async function runProbePage(deps: ProbePageDependencies): Promise<void> {
     const device = parseDeviceLabel(params.get('device'));
     const target = parseReportTarget(params.get('report'));
 
-    deps.renderer.setVersion(`Northern Light Cast probe ${deps.version}`);
+    deps.renderer.setVersion(`Dish Cast probe ${deps.version}`);
     deps.renderer.setStatus(`Probing this device (${device})`);
 
     const report = await deps.runProbe((name, outcome) => {
