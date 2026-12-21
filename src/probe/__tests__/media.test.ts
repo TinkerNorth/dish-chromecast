@@ -9,7 +9,7 @@ import {
 } from '../media';
 import { createProbeCancelController } from '../runProbe';
 
-const refuse = (): Promise<never> =>
+const refuse = async (): Promise<never> =>
     Promise.reject(new Error('codec string rejected'));
 
 describe('collectWebCodecs', () => {
@@ -18,7 +18,7 @@ describe('collectWebCodecs', () => {
         const audioAsked: AudioDecoderConfig[] = [];
         const scope = createFakeScope({
             AudioDecoder: {
-                isConfigSupported: (config) => {
+                isConfigSupported: async (config) => {
                     audioAsked.push(config);
 
                     return Promise.resolve({
@@ -27,7 +27,7 @@ describe('collectWebCodecs', () => {
                 }
             },
             VideoDecoder: {
-                isConfigSupported: (config) => {
+                isConfigSupported: async (config) => {
                     videoAsked.push(config);
 
                     return Promise.resolve({
@@ -132,7 +132,7 @@ describe('collectWebCodecs', () => {
     test('reports an audio question that failed and missing supported flags', async () => {
         const scope = createFakeScope({
             AudioDecoder: { isConfigSupported: refuse },
-            VideoDecoder: { isConfigSupported: () => Promise.resolve({}) }
+            VideoDecoder: { isConfigSupported: async () => Promise.resolve({}) }
         });
 
         await expect(collectWebCodecs(scope)).resolves.toMatchObject({
@@ -149,14 +149,14 @@ describe('collectWebCodecs', () => {
         let preCalls = 0;
         const preScope = createFakeScope({
             AudioDecoder: {
-                isConfigSupported: () => {
+                isConfigSupported: async () => {
                     preCalls += 1;
 
                     return Promise.resolve({ supported: true });
                 }
             },
             VideoDecoder: {
-                isConfigSupported: () => {
+                isConfigSupported: async () => {
                     preCalls += 1;
 
                     return Promise.resolve({ supported: true });
@@ -177,14 +177,14 @@ describe('collectWebCodecs', () => {
         let videoCalls = 0;
         const midVideoScope = createFakeScope({
             AudioDecoder: {
-                isConfigSupported: () => {
+                isConfigSupported: async () => {
                     videoCalls += 100;
 
                     return Promise.resolve({ supported: true });
                 }
             },
             VideoDecoder: {
-                isConfigSupported: () => {
+                isConfigSupported: async () => {
                     videoCalls += 1;
                     midVideo.cancel();
 
@@ -206,7 +206,7 @@ describe('collectWebCodecs', () => {
         let audioCalls = 0;
         const midAudioScope = createFakeScope({
             AudioDecoder: {
-                isConfigSupported: () => {
+                isConfigSupported: async () => {
                     audioCalls += 1;
                     midAudio.cancel();
 
@@ -231,7 +231,7 @@ describe('collectWebCodecs', () => {
         const audioResolvers: ((supported: boolean) => void)[] = [];
         const scope = createFakeScope({
             AudioDecoder: {
-                isConfigSupported: () =>
+                isConfigSupported: async () =>
                     new Promise((resolve) => {
                         audioResolvers.push((supported) => {
                             resolve({ supported });
@@ -239,7 +239,7 @@ describe('collectWebCodecs', () => {
                     })
             },
             VideoDecoder: {
-                isConfigSupported: () =>
+                isConfigSupported: async () =>
                     new Promise((resolve) => {
                         videoResolvers.push((supported) => {
                             resolve({ supported });
@@ -398,7 +398,7 @@ describe('collectDecodingInfo', () => {
             navigator: {
                 hardwareConcurrency: 4,
                 mediaCapabilities: {
-                    decodingInfo: (configuration) => {
+                    decodingInfo: async (configuration) => {
                         asked.push(configuration);
 
                         return Promise.resolve({
@@ -609,7 +609,7 @@ describe('collectDecodingInfo', () => {
             navigator: {
                 hardwareConcurrency: 4,
                 mediaCapabilities: {
-                    decodingInfo: (configuration) => {
+                    decodingInfo: async (configuration) => {
                         calls += 1;
 
                         if (configuration.type === 'webrtc') {
@@ -682,7 +682,7 @@ describe('collectDecodingInfo', () => {
             navigator: {
                 hardwareConcurrency: 4,
                 mediaCapabilities: {
-                    decodingInfo: () => {
+                    decodingInfo: async () => {
                         calls += 1;
 
                         return refuse();
@@ -710,7 +710,7 @@ describe('collectDecodingInfo', () => {
             navigator: {
                 hardwareConcurrency: 4,
                 mediaCapabilities: {
-                    decodingInfo: (configuration) => {
+                    decodingInfo: async (configuration) => {
                         calls += 1;
 
                         if (
@@ -772,7 +772,7 @@ describe('collectDecodingInfo', () => {
             navigator: {
                 hardwareConcurrency: 4,
                 mediaCapabilities: {
-                    decodingInfo: (config) =>
+                    decodingInfo: async (config) =>
                         new Promise((resolve) => {
                             pendingCalls.push({
                                 config,
@@ -852,7 +852,7 @@ describe('collectDecodingInfo', () => {
             navigator: {
                 hardwareConcurrency: 4,
                 mediaCapabilities: {
-                    decodingInfo: () => {
+                    decodingInfo: async () => {
                         calls += 1;
                         controller.cancel();
 
@@ -887,7 +887,7 @@ describe('collectDecodingInfo', () => {
             navigator: {
                 hardwareConcurrency: 4,
                 mediaCapabilities: {
-                    decodingInfo: (configuration) => {
+                    decodingInfo: async (configuration) => {
                         wave2Calls += 1;
 
                         if (

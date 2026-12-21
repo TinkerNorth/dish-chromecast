@@ -13,7 +13,6 @@ from unittest import mock
 
 import check_version_consistency as checker
 
-
 VALID_CHANGELOG = """# Changelog
 
 All notable changes to this project will be documented in this file.
@@ -132,7 +131,9 @@ class CheckVersionConsistencyTest(unittest.TestCase):
             "- Alphanumeric prerelease identifier.",
         )
 
-    def test_leading_zero_prerelease_rejected_in_changelog_package_and_tag(self) -> None:
+    def test_leading_zero_prerelease_rejected_in_changelog_package_and_tag(
+        self,
+    ) -> None:
         bad_changelog = (
             "# Changelog\n\n"
             "## [Unreleased]\n\n"
@@ -149,11 +150,13 @@ class CheckVersionConsistencyTest(unittest.TestCase):
 
         changelog_ok2, pkg_ok = self._write_fixture()
         for bad_tag in ("1.0.0-01", "1.0.0-rc.01", "01.0.0", "v0.2.0", "0.2.0+build.1"):
-            with self.subTest(bad_tag=bad_tag):
-                with self.assertRaisesRegex(
+            with (
+                self.subTest(bad_tag=bad_tag),
+                self.assertRaisesRegex(
                     checker.ValidationError, "Release tag must match"
-                ):
-                    checker.check_consistency(changelog_ok2, pkg_ok, tag=bad_tag)
+                ),
+            ):
+                checker.check_consistency(changelog_ok2, pkg_ok, tag=bad_tag)
 
     def test_impossible_calendar_dates_fail(self) -> None:
         for bad_date in ("2026-02-30", "2026-13-01", "2026-02-29"):
@@ -183,7 +186,9 @@ class CheckVersionConsistencyTest(unittest.TestCase):
             checker.check_consistency(changelog, pkg)
 
         pkg.write_text("[]\n", encoding="utf-8")
-        with self.assertRaisesRegex(checker.ValidationError, "must contain a JSON object"):
+        with self.assertRaisesRegex(
+            checker.ValidationError, "must contain a JSON object"
+        ):
             checker.check_consistency(changelog, pkg)
 
         pkg.write_text("{not-json", encoding="utf-8")

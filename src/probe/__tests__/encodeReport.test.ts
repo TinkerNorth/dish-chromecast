@@ -45,12 +45,129 @@ function fromBase64Url(text: string): Buffer {
  * @returns The runtime.
  */
 function runtimeWith(
-    compression: typeof CompressionStream | undefined
+    compression: EncodeReportRuntime['CompressionStream']
 ): EncodeReportRuntime {
     return {
         CompressionStream: compression,
         encodeUtf8
     };
+}
+
+interface CreatedStreams {
+    readonly readable: ReadableStream<Uint8Array<ArrayBuffer>>;
+    readonly writable: WritableStream<BufferSource>;
+}
+
+interface FailingStreamHooks {
+    readonly cancelled: () => void;
+    readonly created: CreatedStreams[];
+}
+
+interface ReadFailingStreamHooks {
+    readonly aborted: () => void;
+    readonly created: CreatedStreams[];
+}
+
+/**
+ * Promise executor that never calls its settlers.
+ */
+function keepPending(): void {
+    // Intentionally never settles: models a stalled compression read.
+}
+
+/**
+ * Fake CompressionStream that emits two separate chunks regardless of input.
+ */
+class MultiChunkCompressionStream {
+    public readonly readable: ReadableStream<Uint8Array<ArrayBuffer>>;
+    public readonly writable: WritableStream<BufferSource>;
+
+    public constructor() {
+        this.readable = new ReadableStream<Uint8Array<ArrayBuffer>>({
+            start(controller): void {
+                controller.enqueue(new Uint8Array([1, 2]));
+                controller.enqueue(new Uint8Array([3, 4, 5]));
+                controller.close();
+            }
+        });
+        this.writable = new WritableStream<BufferSource>({
+            write(): void {
+                // Input is ignored: the readable side has fixed output.
+            }
+        });
+    }
+}
+
+/**
+ * Fake CompressionStream whose constructor rejects deflate.
+ */
+class ThrowingCompressionStream {
+    public readonly readable: ReadableStream<Uint8Array<ArrayBuffer>>;
+    public readonly writable: WritableStream<BufferSource>;
+
+    public constructor() {
+        this.readable = new ReadableStream<Uint8Array<ArrayBuffer>>();
+        this.writable = new WritableStream<BufferSource>();
+        throw new RangeError('deflate unsupported');
+    }
+}
+
+/**
+ * Fake CompressionStream that fails during write and tracks cleanup.
+ */
+class FailingCompressionStream {
+    public readonly readable: ReadableStream<Uint8Array<ArrayBuffer>>;
+    public readonly writable: WritableStream<BufferSource>;
+
+    public constructor(hooks: FailingStreamHooks) {
+        this.readable = new ReadableStream<Uint8Array<ArrayBuffer>>({
+            cancel(): void {
+                hooks.cancelled();
+            },
+            async pull(): Promise<void> {
+                return new Promise(keepPending);
+            }
+        });
+        this.writable = new WritableStream<BufferSource>({
+            async write(): Promise<void> {
+                return Promise.reject(new Error('stream broken'));
+            }
+        });
+        hooks.created.push({
+            readable: this.readable,
+            writable: this.writable
+        });
+    }
+}
+
+/**
+ * Fake CompressionStream whose readable side rejects while write resolves asynchronously.
+ */
+class ReadFailingCompressionStream {
+    public readonly readable: ReadableStream<Uint8Array<ArrayBuffer>>;
+    public readonly writable: WritableStream<BufferSource>;
+
+    public constructor(hooks: ReadFailingStreamHooks) {
+        this.readable = new ReadableStream<Uint8Array<ArrayBuffer>>({
+            async pull(): Promise<void> {
+                return Promise.reject(new Error('read broken'));
+            }
+        });
+        this.writable = new WritableStream<BufferSource>({
+            abort(): void {
+                hooks.aborted();
+            },
+            async write(): Promise<void> {
+                return new Promise((resolve) => {
+                    setTimeout(resolve, 0);
+                });
+            }
+        });
+        hooks.created.push({
+            readable: this.readable,
+            writable: this.writable
+        });
+    }
 }
 
 describe('toBase64Url', () => {
@@ -105,29 +222,6 @@ describe('encodeReport', () => {
     });
 
     test('reassembles multi-chunk CompressionStream output in order', async () => {
-        /**
-         * Fake CompressionStream that emits two separate chunks regardless of input.
-         */
-        class MultiChunkCompressionStream {
-            public readonly readable: ReadableStream<Uint8Array<ArrayBuffer>>;
-            public readonly writable: WritableStream<BufferSource>;
-
-            public constructor() {
-                this.readable = new ReadableStream<Uint8Array<ArrayBuffer>>({
-                    start(controller): void {
-                        controller.enqueue(new Uint8Array([1, 2]));
-                        controller.enqueue(new Uint8Array([3, 4, 5]));
-                        controller.close();
-                    }
-                });
-                this.writable = new WritableStream<BufferSource>({
-                    write(): void {
-                        return;
-                    }
-                });
-            }
-        }
-
         const encoded = await encodeReport(
             REPORT,
             runtimeWith(MultiChunkCompressionStream)
@@ -151,20 +245,6 @@ describe('encodeReport', () => {
     });
 
     test('falls back to frozen plain JSON when CompressionStream constructor throws', async () => {
-        /**
-         * Fake CompressionStream whose constructor rejects deflate.
-         */
-        class ThrowingCompressionStream {
-            public readonly readable: ReadableStream<Uint8Array<ArrayBuffer>>;
-            public readonly writable: WritableStream<BufferSource>;
-
-            public constructor() {
-                this.readable = new ReadableStream<Uint8Array<ArrayBuffer>>();
-                this.writable = new WritableStream<BufferSource>();
-                throw new RangeError('deflate unsupported');
-            }
-        }
-
         const encoded = await encodeReport(
             REPORT,
             runtimeWith(ThrowingCompressionStream)
@@ -179,42 +259,13 @@ describe('encodeReport', () => {
 
     test('falls back to frozen plain JSON and releases stream locks when compression write fails mid-stream', async () => {
         const cancelled = vi.fn<() => void>();
-        const created: {
-            readonly readable: ReadableStream<Uint8Array<ArrayBuffer>>;
-            readonly writable: WritableStream<BufferSource>;
-        }[] = [];
-
-        /**
-         * Fake CompressionStream that fails during write and tracks cleanup.
-         */
-        class FailingCompressionStream {
-            public readonly readable: ReadableStream<Uint8Array<ArrayBuffer>>;
-            public readonly writable: WritableStream<BufferSource>;
-
-            public constructor() {
-                this.readable = new ReadableStream<Uint8Array<ArrayBuffer>>({
-                    cancel(): void {
-                        cancelled();
-                    },
-                    pull(): Promise<void> {
-                        return new Promise(() => undefined);
-                    }
-                });
-                this.writable = new WritableStream<BufferSource>({
-                    write(): Promise<void> {
-                        return Promise.reject(new Error('stream broken'));
-                    }
-                });
-                created.push({
-                    readable: this.readable,
-                    writable: this.writable
-                });
-            }
-        }
+        const created: CreatedStreams[] = [];
 
         const encoded = await encodeReport(
             REPORT,
-            runtimeWith(FailingCompressionStream)
+            runtimeWith(
+                FailingCompressionStream.bind(null, { cancelled, created })
+            )
         );
 
         expect(encoded.format).toBe('json');
@@ -229,44 +280,13 @@ describe('encodeReport', () => {
 
     test('aborts writable stream and releases locks when readable pull fails mid-stream', async () => {
         const aborted = vi.fn<() => void>();
-        const created: {
-            readonly readable: ReadableStream<Uint8Array<ArrayBuffer>>;
-            readonly writable: WritableStream<BufferSource>;
-        }[] = [];
-
-        /**
-         * Fake CompressionStream whose readable side rejects while write resolves asynchronously.
-         */
-        class ReadFailingCompressionStream {
-            public readonly readable: ReadableStream<Uint8Array<ArrayBuffer>>;
-            public readonly writable: WritableStream<BufferSource>;
-
-            public constructor() {
-                this.readable = new ReadableStream<Uint8Array<ArrayBuffer>>({
-                    pull(): Promise<void> {
-                        return Promise.reject(new Error('read broken'));
-                    }
-                });
-                this.writable = new WritableStream<BufferSource>({
-                    abort(): void {
-                        aborted();
-                    },
-                    write(): Promise<void> {
-                        return new Promise((resolve) => {
-                            setTimeout(resolve, 0);
-                        });
-                    }
-                });
-                created.push({
-                    readable: this.readable,
-                    writable: this.writable
-                });
-            }
-        }
+        const created: CreatedStreams[] = [];
 
         const encoded = await encodeReport(
             REPORT,
-            runtimeWith(ReadFailingCompressionStream)
+            runtimeWith(
+                ReadFailingCompressionStream.bind(null, { aborted, created })
+            )
         );
 
         expect(encoded.format).toBe('json');

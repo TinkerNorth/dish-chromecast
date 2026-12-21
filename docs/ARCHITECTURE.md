@@ -112,30 +112,51 @@ docs/
 ├── ARCHITECTURE.md          # Module boundaries, data flows and runtime invariants
 ├── dish-icon.svg            # Cast application icon source (vector)
 └── dish-icon-512.png        # 512x512 Cast Developer Console icon
+scripts/
+├── check_no_suppressions.py # Zero-suppression gate (lint/type/coverage ignores, `as any`, `as unknown as`)
+├── check_version_consistency.py # CHANGELOG.md, package.json and release tag checks
+├── requirements-lint.txt    # Hash-pinned ruff and mypy for the helper-script lint
+└── ci-local.sh              # Local mirror of the CI gates
 src/
-├── main.ts                  # Receiver composition root: CAF adapter, screen, probe runner, timers, pagehide
+├── main.ts                  # Receiver composition root: CAF adapter, screen, lazy probe/stream imports, timers, pagehide
 ├── probe.ts                 # Probe page composition root
 ├── index.html               # Receiver page (CSP, no-referrer, loads CAF v3 SDK)
 ├── probe.html               # Probe page (CSP, no-referrer, loads nothing from other origins)
 ├── public/
 │   └── CNAME                # Custom GitHub Pages host (dish-cast.tinkernorth.com)
+├── __tests__/               # Architecture contract test (CSP, CastOS CSS, assets, type-only modules, CI, docs)
 ├── app/
-│   ├── receiver.ts          # Namespace commands, shared cancellable probe runs, waiter cap, presence & shutdown
+│   ├── receiver.ts          # createReceiver: namespace command dispatch over one ReceiverContext
+│   ├── receiverContext.ts   # Receiver dependencies, the single mutable ReceiverState record, phases and replies
+│   ├── receiverLifecycle.ts # CAF system events, sender presence, leave timer, shutdown and stop
+│   ├── receiverProbe.ts     # Shared cancellable probe runs, cached healthy reports and the waiter cap
+│   ├── receiverStream.ts    # STREAM_START, sender ownership and stream teardown
+│   ├── receiverStreamCommands.ts # STREAM_ANSWER, STREAM_ICE, STREAM_STATS, STREAM_SYNC_DELAY and STREAM_STOP
+│   ├── receiverOverlay.ts   # Generation-guarded HUD refresh loop
+│   ├── lazyProbeRunner.ts   # Probe runner loaded on first demand, shared, retried and cancellable
+│   ├── lazyStreamEngine.ts  # Stream engine loaded on first STREAM_START with start supersession
 │   └── probePage.ts         # Parameters, probe run, on-screen rows, report delivery
 ├── cast/
 │   ├── cafRuntime.ts        # Adapter over cast.framework.CastReceiverContext (skipPlayersLoad, empty-sender guard)
 │   └── types.ts             # CastRuntimePort and CAF structural interfaces
 ├── domain/
-│   ├── dhwc.ts              # 24-byte DHWC video & DHWA audio framing, timed reassembly, 4K60 codec candidates, keyframe gate, 32-byte DHPP clock sync
+│   ├── dhwc.ts              # 24-byte DHWC video framing, chunking and 4K60 codec candidates
+│   ├── dhwcReassembly.ts    # Timed bounded frame reassembler and the keyframe request gate
+│   ├── dhwa.ts              # 24-byte DHWA audio packets, AAC AudioSpecificConfig and Opus TOC durations
+│   ├── dhpp.ts              # 32-byte DHPP clock packets and best-of-N clock sync
+│   ├── rollingStats.ts      # Percentiles, rolling sample and FPS windows, roundOrNull
+│   ├── monotonicTimestamp.ts # Strictly increasing microsecond timestamps from host milliseconds
+│   ├── bytes.ts             # Byte equality, zero-copy views and copies
 │   ├── opusHead.ts          # RFC 7845 OpusHead identification header builder for multichannel Opus WebCodecs
 │   ├── overlay.ts           # Pure on-screen stats HUD phase transitions, resolution labels and frozen view models
-│   ├── protocol.ts          # Namespace, own-property command validation, streaming, keyframe and status message types
+│   ├── protocol.ts          # Namespace, table-driven own-property command validation, streaming, keyframe and status message types
 │   ├── report.ts            # Report schema, section names, deepFreeze, cycle-safe JSON conversion
 │   ├── reportTarget.ts      # Device label, canonical private-IPv4 report policy, ordered report URL
 │   ├── senderPresence.ts    # When the receiver closes
 │   └── webrtcStats.ts       # WebRTC RTCStatsReport extraction (modern + Chrome 90 fallback, media-playout, zero-delta retention) and meta matching
 ├── probe/
 │   ├── types.ts             # ProbeScope and ProbeCancelSignal: browser surface read by the probe
+│   ├── cancel.ts            # ProbeCancelController
 │   ├── guards.ts            # Run-time type guards for elements, canvas/WebGL contexts and media elements
 │   ├── platform.ts          # identity, screen (with HDR/gamut queries), frameRate, webGl, audio, apis
 │   ├── media.ts             # webCodecs, mediaSource, decodingInfo, video
@@ -148,21 +169,43 @@ src/
 │   ├── guards.ts            # Chrome 90 feature-detection type guards, WebGPU adapter probe and latency hints
 │   ├── stage.ts             # Fullscreen #streamStage DOM adapter creating fresh video/canvas and hidden audio per session
 │   ├── renderers.ts         # Auto (MSTG->WebGL2->2D), 2D, WebGL2 (zero-leak resize), WebGPU and MSTG video renderers
-│   ├── audioRenderers.ts    # WebCodecs AudioDecoder DHWA pipeline with MSTG and Web Audio (f32-planar) output sinks
-│   ├── peerControl.ts       # Local ICE forwarding, pre-answer ICE queueing and rAF FPS tracker
-│   ├── webrtcMediaSession.ts # WebRTC Media session (recvonly transceivers, 'meta' DC, optional hybrid 'audio' DC, 0 ms audio hint, opt-in videoSyncDelayMs, rVFC and getStats)
-│   ├── webcodecsDcSession.ts # WebCodecs-over-DataChannel session ('video'/'video-u'/'audio'/'clock', optional 32-frame sync delay FIFO, queue backpressure guard, self-healing decoder, DESC reconfig)
+│   ├── audioRenderers.ts    # createWebCodecsAudioPipeline and audio metrics over the pipeline modules below
+│   ├── audioDecodePipeline.ts # DHWA packet submission, decoder output, pending-config queue and teardown
+│   ├── audioDecoderConfig.ts # DESC caching, synthesized OpusHead/AudioSpecificConfig and frame steps
+│   ├── audioSinks.ts        # Audio sink selection (auto, mstg, webaudio)
+│   ├── audioMstgSink.ts     # MediaStreamTrackGenerator audio sink with backpressure and drift shedding
+│   ├── webAudioSink.ts      # Web Audio (f32-planar) audio sink with bounded jitter scheduling
+│   ├── peerControl.ts       # Local ICE forwarding, pre-answer ICE queueing, rAF FPS tracker and shared teardown helpers
+│   ├── webrtcMediaSession.ts # WebRTC Media session (recvonly transceivers, latency hints, track handling, offer/answer)
+│   ├── webrtcSessionCore.ts # WebRTC session state record, optional DC audio pipeline and idempotent teardown
+│   ├── webrtcDataChannels.ts # 'meta' ping/pong and frame matching plus the hybrid 'audio' DataChannel
+│   ├── webrtcVideoFrames.ts # requestVideoFrameCallback loop feeding E2E and FPS windows
+│   ├── webrtcMediaMetrics.ts # getStats() polling into STREAM_METRICS
+│   ├── webcodecsDcSession.ts # WebCodecs-over-DataChannel session setup, release-on-failure and handle
+│   ├── webcodecsDcContext.ts # DC session state record, keyframe requests and safe decoder close
+│   ├── webcodecsDcChannels.ts # 'video'/'video-u'/'clock'/'audio' DataChannels, reassembly sweep and clock pings
+│   ├── webcodecsDcConfig.ts # DESC handling, codec candidates, isConfigSupported and decoder (re)configuration
+│   ├── webcodecsDcDecoder.ts # VideoDecoder lifecycle, self-healing recovery and backlog-gated chunk submission
+│   ├── webcodecsDcPresent.ts # Immediate/raf presentation, the 32-frame sync delay FIFO and render-failure drops
+│   ├── webcodecsDcMetrics.ts # STREAM_METRICS snapshot for webcodecs-dc
 │   └── streamEngine.ts      # Single-session coordinator with clean restart and cancellation
 ├── ui/
 │   ├── overlay.ts           # Text-only #streamOverlay HUD DOM projector (isolated from src/domain)
 │   └── screen.ts            # Status, rows, visibility and version via textContent, createElement, replaceChildren & append
 ├── css/
 │   └── screen.css           # TV-safe layout shared by both pages
-└── test/                    # Fakes for the browser scope, Cast runtime, screen and timers
+└── test/                    # Fakes for the browser scope, Cast runtime, screen and timers, plus the seeded Mulberry32 fuzz PRNG
 e2e/
 ├── support/server.ts        # Serves dist/, decodes reports, CAF stand-in script
-├── receiver.spec.ts         # Receiver against the CAF stand-in
-└── probe.spec.ts            # Probe page delivering its report by navigation
+├── receiver.helpers.ts      # Shared receiver page helpers and the per-spec dist/ server
+├── receiver.lifecycle.spec.ts # CAF start, PING/PROBE, STOP, presence, SHUTDOWN, pagehide, missing CAF
+├── receiver.webrtc-media.spec.ts # Live WebRTC Media and hybrid DC audio loopback sessions
+├── receiver.webcodecs-dc.spec.ts # Live WebCodecs-over-DataChannel sessions
+├── receiver.audio.spec.ts   # Live WebCodecs Opus audio over DataChannel (mstg and webaudio)
+├── receiver.hud.spec.ts     # Intro overlay HUD lifecycle
+├── receiver.cast-os.spec.ts # Chrome 90 Cast OS profile without WebCodecs or MSTG
+├── probe.spec.ts            # Probe page delivering its report by navigation
+└── bundle.spec.ts           # Gzip budgets (34 KB total, 12 KB cold boot) and lazy chunk contracts
 ```
 
 ## Runtime Invariants
@@ -176,9 +219,27 @@ e2e/
 
 ## Verification
 
-| Layer         | Tooling                                                                                                                                                                                                                                                         |
-| ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Static checks | Prettier, ESLint (`strictTypeChecked`, `stylisticTypeChecked`, `noInlineConfig`, layer/global/sink/cast bans, `--max-warnings=0`), split `tsc --noEmit` (`app`, `test`, `node`), Stylelint (`--max-warnings=0 --report-needless-disables`, camelCase selectors) |
-| Unit tests    | Vitest with injected fakes, 100% V8 statement, branch, function and line coverage on all modules below `src/main.ts` and `src/probe.ts`                                                                                                                         |
-| End-to-end    | Playwright Chromium against the built `dist/`, with a CAF stand-in and a local report server covering both composition roots                                                                                                                                    |
-| Supply chain  | Expanded zero-suppression check, SHA-pinned actions, `npm ci --ignore-scripts`, OSV-Scanner, Gitleaks, CodeQL (`javascript-typescript`, `python`, `actions`), Dependency Review                                                                                 |
+| Layer          | Tooling                                                                                                                                                                                                                                                                                                                                           |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Static checks  | Prettier, ESLint (`strictTypeChecked`, `stylisticTypeChecked`, `noInlineConfig`, strict boolean expressions, size and complexity caps, layer/global/sink/cast bans, `--max-warnings=0`), split `tsc --noEmit` (`app`, `test`, `node`), Stylelint (`--max-warnings=0 --report-needless-disables`, camelCase selectors)                             |
+| Unit tests     | Vitest with injected fakes, 100% V8 statement, branch, function and line coverage on all modules below `src/main.ts` and `src/probe.ts`, plus seeded Mulberry32 fuzz suites for every parser of sender JSON and DataChannel bytes                                                                                                                 |
+| Contracts      | `src/__tests__/architecture.test.ts`: CSP lockstep and origin limits across both pages, CastOS-safe CSS, accounted-for public and docs assets, type-only modules excluded from coverage, no `waitForTimeout`, workflow permissions and `npm ci --ignore-scripts`, CI/local gate parity, `THIRD_PARTY.md` versus `package.json`, and this document |
+| End-to-end     | Playwright Chromium against the built `dist/`, with a CAF stand-in, a local report server, a Chrome 90 Cast OS device profile and gzip bundle budgets                                                                                                                                                                                             |
+| Helper scripts | shellcheck for `scripts/*.sh` and the pre-commit hook, ruff (lint and format) and `mypy --strict` for `scripts/check_*.py`, unittest suites for the Python checkers                                                                                                                                                                               |
+| Supply chain   | Expanded zero-suppression check, SHA-pinned actions, `npm ci --ignore-scripts`, hash-pinned Python lint tools, grouped Dependabot updates with a 7-day cooldown, OSV-Scanner, Gitleaks, CodeQL (`javascript-typescript`, `python`, `actions`), Dependency Review                                                                                  |
+
+### Enforced Gates
+
+The architecture test checks that every rule or option named at the start of an entry below exists in `eslint.config.mjs`, `tsconfig.base.json`, `vitest.config.ts`, `.github/workflows/ci.yml` or `scripts/check_no_suppressions.py`.
+
+- `strict-boolean-expressions` with every `allow*` option off: conditions must be real booleans, so `0`, `''` and nullable values are checked explicitly.
+- `prefer-readonly`, `explicit-member-accessibility` and `method-signature-style` keep class and interface members explicit and immutable by default.
+- `promise-function-async` and `require-array-sort-compare` make promise-returning functions `async` and forbid default (string) sorts of numbers.
+- `no-unnecessary-qualifier`, `no-useless-empty-export`, `no-else-return`, `no-implicit-coercion`, `no-nested-ternary`, `no-unneeded-ternary` and `object-shorthand`, mostly auto-fixed by `eslint --fix`.
+- `no-restricted-syntax` forbids class expressions, classes declared inside functions and anonymous `function` expressions, and in `e2e/` any `waitForTimeout` sleep.
+- `complexity` 15, `max-depth` 4, `max-lines` 700, `max-lines-per-function` 100, `max-nested-callbacks` 3 and `max-params` 6 for runtime modules (tests: `max-lines` 2500, `max-depth` 4, `max-params` 6). The line caps count code only, not blank lines or comments.
+- `noInlineConfig` turns every inline ESLint directive into an error.
+- `allowUnreachableCode` and `allowUnusedLabels` are off on top of `strict`, `exactOptionalPropertyTypes`, `noUncheckedIndexedAccess` and `noPropertyAccessFromIndexSignature`.
+- `branches: 100` (with statements, functions and lines) is the Vitest coverage threshold.
+- `as unknown as` double casts are rejected by the zero-suppression check, next to `as any` and every lint, type and coverage ignore comment.
+- `shellcheck`, `ruff check`, `ruff format --check` and `mypy --strict` lint the helper scripts in CI and `scripts/ci-local.sh`.

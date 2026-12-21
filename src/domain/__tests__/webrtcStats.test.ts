@@ -17,6 +17,17 @@ describe('computeDeltaPerCount', () => {
         expect(computeDeltaPerCount(1, 0, 10, 10, 1000)).toBeNull();
         expect(computeDeltaPerCount(0.5, 1.0, 20, 10, 1000)).toBeNull();
     });
+
+    test('returns null instead of NaN or Infinity for non-finite or overflowing inputs', () => {
+        expect(
+            computeDeltaPerCount(Number.POSITIVE_INFINITY, 0, 2, 1)
+        ).toBeNull();
+        expect(computeDeltaPerCount(1, 0, Number.NaN, 0)).toBeNull();
+        expect(computeDeltaPerCount(1, 0, 2, 1, Number.NaN)).toBeNull();
+        expect(
+            computeDeltaPerCount(Number.MAX_VALUE, -Number.MAX_VALUE, 2, 1)
+        ).toBeNull();
+    });
 });
 
 describe('extractWebRtcStats', () => {
@@ -417,6 +428,79 @@ describe('extractWebRtcStats', () => {
 
         expect(empty.framesDecoded).toBeNull();
         expect(empty.rttMs).toBeNull();
+    });
+
+    test('ignores inbound-rtp reports of unknown kind and non-remote or audio track reports', () => {
+        const stats = new Map<string, unknown>([
+            [
+                'rtp-other',
+                { framesDecoded: 1, kind: 'data', type: 'inbound-rtp' }
+            ],
+            [
+                'track-local',
+                {
+                    framesDecoded: 2,
+                    kind: 'video',
+                    remoteSource: false,
+                    type: 'track'
+                }
+            ],
+            [
+                'track-audio',
+                {
+                    framesDecoded: 3,
+                    kind: 'audio',
+                    remoteSource: true,
+                    type: 'track'
+                }
+            ]
+        ]);
+        const result = extractWebRtcStats(stats, null, 1000);
+
+        expect(result.framesDecoded).toBeNull();
+        expect(result.audioJbDelayMs).toBeNull();
+        expect(result.cursor.audio).toBeNull();
+    });
+
+    test('ignores candidate pairs that are neither nominated nor succeeded', () => {
+        const stats = new Map<string, unknown>([
+            [
+                'pair-ok',
+                {
+                    currentRoundTripTime: 0.004,
+                    nominated: false,
+                    state: 'succeeded',
+                    type: 'candidate-pair'
+                }
+            ],
+            [
+                'pair-probing',
+                {
+                    currentRoundTripTime: 0.5,
+                    nominated: false,
+                    state: 'in-progress',
+                    type: 'candidate-pair'
+                }
+            ]
+        ]);
+
+        expect(extractWebRtcStats(stats, null, 1000).rttMs).toBe(4);
+        expect(
+            extractWebRtcStats(
+                new Map<string, unknown>([
+                    [
+                        'pair-failed',
+                        {
+                            currentRoundTripTime: 0.5,
+                            state: 'failed',
+                            type: 'candidate-pair'
+                        }
+                    ]
+                ]),
+                null,
+                1000
+            ).rttMs
+        ).toBeNull();
     });
 });
 

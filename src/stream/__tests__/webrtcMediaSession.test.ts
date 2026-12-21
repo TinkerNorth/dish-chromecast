@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { DHWA_CODEC_ID, DHWA_FLAG, encodeDhwaPacket } from '../../domain/dhwc';
+import { DHWA_CODEC_ID, DHWA_FLAG, encodeDhwaPacket } from '../../domain/dhwa';
 import {
     createFakeAudioData,
     createFakeDataChannel,
@@ -380,6 +380,36 @@ describe('startWebRtcMediaSession', () => {
             sessionId: 's-1',
             state: 'closed'
         });
+    });
+
+    test('tears down the peer connection, timers and audio sink when createDataChannel throws during setup', async () => {
+        const env = createFakeStreamEnv({
+            pcOptions: {
+                createDataChannelThrows: new Error('too many channels')
+            }
+        });
+        const stage = createFakeStage();
+
+        await expect(
+            startWebRtcMediaSession(env.scope, stage.port, {
+                audio: true,
+                audioRender: 'webaudio',
+                dcAudio: true,
+                hintMs: null,
+                mode: 'webrtc-media',
+                onIceCandidate: () => undefined,
+                onKeyframeRequest: () => undefined,
+                onRendering: () => undefined,
+                present: 'immediate',
+                render: 'video',
+                sessionId: 's-dc-throw',
+                unorderedVideo: false,
+                videoSyncDelayMs: 0
+            })
+        ).rejects.toThrow('too many channels');
+        expect(env.pcs[0]?.closed()).toBe(true);
+        expect(env.audioContexts[0]?.closeCalls()).toBe(1);
+        expect(stage.clearCalls()).toBe(1);
     });
 
     test('cleans up on offer failure, handles no-rVFC devices and guards post-stop callbacks', async () => {

@@ -9,12 +9,54 @@ updates:
       timezone: 'UTC'
     cooldown:
       default-days: 7
+    groups:
+      eslint:
+        patterns:
+          - '@eslint/*'
+          - 'eslint'
+          - 'eslint-*'
+          - 'typescript-eslint'
+          - '@typescript-eslint/*'
+          - 'globals'
+      vitest:
+        patterns:
+          - 'vitest'
+          - '@vitest/*'
+          - 'happy-dom'
+      types:
+        patterns:
+          - '@types/*'
+      playwright:
+        patterns:
+          - '@playwright/*'
+          - 'playwright'
+          - 'playwright-core'
     open-pull-requests-limit: 5
     labels:
       - 'dependencies'
       - 'security'
     commit-message:
       prefix: 'chore(deps)'
+
+  - package-ecosystem: 'pip'
+    directory: '/scripts'
+    schedule:
+      interval: 'weekly'
+      day: 'monday'
+      time: '06:00'
+      timezone: 'UTC'
+    cooldown:
+      default-days: 7
+    groups:
+      python-lint:
+        patterns:
+          - '*'
+    open-pull-requests-limit: 2
+    labels:
+      - 'dependencies'
+      - 'ci'
+    commit-message:
+      prefix: 'chore(ci)'
 
   - package-ecosystem: 'github-actions'
     directory: '/'
@@ -29,6 +71,12 @@ updates:
       codeql-action:
         patterns:
           - 'github/codeql-action/*'
+      github-actions:
+        patterns:
+          - '*'
+        update-types:
+          - 'minor'
+          - 'patch'
     open-pull-requests-limit: 5
     labels:
       - 'dependencies'

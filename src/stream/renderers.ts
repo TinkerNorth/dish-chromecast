@@ -435,7 +435,8 @@ async function closeMstgWriter(writer: StreamMstgWriterLike): Promise<void> {
     try {
         await writer.close();
     } catch {
-        return;
+        // close() rejects once the generator stream has errored or been
+        // stopped; the generator is stopped right after, so nothing leaks.
     }
 }
 

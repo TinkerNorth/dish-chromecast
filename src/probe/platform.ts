@@ -64,7 +64,7 @@ export function roundTo(value: number, decimals: number): number {
  * @param signal - Optional cancellation signal.
  * @returns A promise that settles after the wait or on cancellation.
  */
-function delay(
+async function delay(
     scope: ProbeScope,
     ms: number,
     signal?: ProbeCancelSignal

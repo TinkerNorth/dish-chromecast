@@ -68,6 +68,7 @@ FORBIDDEN_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("@ts-ignore", re.compile(r"@ts-ignore")),
     ("@ts-nocheck", re.compile(r"@ts-nocheck")),
     ("as any", re.compile(r"\bas\s+any\b")),
+    ("as unknown as", re.compile(r"\bas\s+unknown\s+as\b")),
     ("noqa", re.compile(r"\bnoqa\b", re.IGNORECASE)),
     ("type: ignore", re.compile(r"type:\s*ignore")),
     ("pyright: ignore", re.compile(r"pyright:\s*ignore")),

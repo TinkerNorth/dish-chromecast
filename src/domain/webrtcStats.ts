@@ -1,4 +1,4 @@
-import { roundOrNull } from './dhwc';
+import { roundOrNull } from './rollingStats';
 import { expectDefined } from './report';
 
 export interface StatsReportLike {
@@ -154,7 +154,7 @@ function pickNum(
  * @param currCount - Current cumulative denominator.
  * @param prevCount - Previous cumulative denominator.
  * @param scale - Multiplier (for example 1000 to convert seconds to ms).
- * @returns Per-item scaled delta, or null when unavailable or non-monotonic.
+ * @returns Per-item scaled delta, or null when unavailable, non-monotonic or not finite.
  */
 export function computeDeltaPerCount(
     currTotal: number | null,
@@ -179,7 +179,9 @@ export function computeDeltaPerCount(
         return null;
     }
 
-    return (totalDelta / countDelta) * scale;
+    const rate = (totalDelta / countDelta) * scale;
+
+    return Number.isFinite(rate) ? rate : null;
 }
 
 interface CumulativeRateStep {
@@ -193,19 +195,17 @@ interface CumulativeRateStep {
  * the previous counter and last computed rate across cached zero-delta polls.
  * Resets cleanly to null when either counter is missing or moves backwards.
  * @param currTotal - Current cumulative numerator.
- * @param prevTotal - Previous cumulative numerator from cursor.
  * @param currCount - Current cumulative denominator.
- * @param prevCount - Previous cumulative denominator from cursor.
- * @param prevRate - Previously computed non-null rate, or null.
+ * @param previous - Previous counter pair and rate from the cursor.
  * @returns Updated counter pair and rounded rate.
  */
 function stepCumulativeRate(
     currTotal: number | null,
-    prevTotal: number | null,
     currCount: number | null,
-    prevCount: number | null,
-    prevRate: number | null
+    previous: CumulativeRateStep
 ): CumulativeRateStep {
+    const { count: prevCount, rate: prevRate, total: prevTotal } = previous;
+
     if (
         currTotal === null ||
         currCount === null ||
@@ -235,6 +235,364 @@ function stepCumulativeRate(
     };
 }
 
+const NO_PREVIOUS_STEP: CumulativeRateStep = Object.freeze({
+    count: null,
+    rate: null,
+    total: null
+});
+
+type StatsRecord = Readonly<Record<string, unknown>>;
+
+/**
+ * Mutable scratch record filled while walking one RTCStatsReport.
+ */
+interface FoundReports {
+    activePair: StatsRecord | null;
+    inboundAudio: StatsRecord | null;
+    inboundVideo: StatsRecord | null;
+    legacyTrack: StatsRecord | null;
+    mediaPlayout: StatsRecord | null;
+    selectedPairId: string | null;
+}
+
+/**
+ * Record an inbound-rtp report as the video or audio stream by its kind,
+ * falling back to the legacy mediaType field.
+ * @param found - Scratch record being filled.
+ * @param raw - Inbound-rtp stats report.
+ */
+function recordInboundRtp(found: FoundReports, raw: StatsRecord): void {
+    const kind = raw['kind'] ?? raw['mediaType'];
+
+    if (kind === 'video') {
+        found.inboundVideo = raw;
+    } else if (kind === 'audio') {
+        found.inboundAudio = raw;
+    }
+}
+
+/**
+ * Record a Chrome 90 legacy remote video track report.
+ * @param found - Scratch record being filled.
+ * @param raw - Track stats report.
+ */
+function recordLegacyTrack(found: FoundReports, raw: StatsRecord): void {
+    if (raw['kind'] === 'video' && raw['remoteSource'] === true) {
+        found.legacyTrack = raw;
+    }
+}
+
+/**
+ * Record the transport's selected candidate pair id when present.
+ * @param found - Scratch record being filled.
+ * @param raw - Transport stats report.
+ */
+function recordTransport(found: FoundReports, raw: StatsRecord): void {
+    const pairId = readString(raw, 'selectedCandidatePairId');
+
+    if (pairId !== null) {
+        found.selectedPairId = pairId;
+    }
+}
+
+/**
+ * Record a nominated or succeeded candidate pair, preferring nominated pairs
+ * over the first succeeded one.
+ * @param found - Scratch record being filled.
+ * @param raw - Candidate-pair stats report.
+ */
+function recordCandidatePair(found: FoundReports, raw: StatsRecord): void {
+    const nominated = raw['nominated'] === true;
+
+    if (!nominated && raw['state'] !== 'succeeded') {
+        return;
+    }
+
+    if (found.activePair === null || nominated) {
+        found.activePair = raw;
+    }
+}
+
+/**
+ * Classify one RTCStatsReport entry into the scratch record.
+ * @param found - Scratch record being filled.
+ * @param raw - Stats report entry of unknown shape.
+ */
+function classifyStatsEntry(found: FoundReports, raw: unknown): void {
+    if (!isRecord(raw)) {
+        return;
+    }
+
+    const type = raw['type'];
+
+    if (type === 'inbound-rtp') {
+        recordInboundRtp(found, raw);
+    } else if (type === 'track') {
+        recordLegacyTrack(found, raw);
+    } else if (type === 'media-playout') {
+        found.mediaPlayout = raw;
+    } else if (type === 'transport') {
+        recordTransport(found, raw);
+    } else if (type === 'candidate-pair') {
+        recordCandidatePair(found, raw);
+    }
+}
+
+/**
+ * Look up a stats report by id, returning it only when it is a plain record.
+ * @param stats - RTCStatsReport.
+ * @param id - Report id, or null.
+ * @returns The record, or null when the id is null, absent or not a record.
+ */
+function lookupRecord(
+    stats: StatsReportLike,
+    id: string | null
+): StatsRecord | null {
+    if (id === null || !stats.has(id)) {
+        return null;
+    }
+
+    const report = stats.get(id);
+
+    return isRecord(report) ? report : null;
+}
+
+/**
+ * Walk an RTCStatsReport once and pick the reports the extractor needs. The
+ * transport's selected candidate pair wins over any nominated pair.
+ * @param stats - RTCStatsReport.
+ * @returns Scratch record with the reports found.
+ */
+function collectReports(stats: StatsReportLike): FoundReports {
+    const found: FoundReports = {
+        activePair: null,
+        inboundAudio: null,
+        inboundVideo: null,
+        legacyTrack: null,
+        mediaPlayout: null,
+        selectedPairId: null
+    };
+
+    stats.forEach((raw) => {
+        classifyStatsEntry(found, raw);
+    });
+
+    found.activePair =
+        lookupRecord(stats, found.selectedPairId) ?? found.activePair;
+
+    return found;
+}
+
+/**
+ * Derive a frame rate from decoded-frame and timestamp deltas when the stats
+ * report carries no framesPerSecond.
+ * @param prev - Previous stats cursor, or null.
+ * @param timestamp - Current report timestamp in milliseconds.
+ * @param framesDecoded - Current cumulative decoded frame count, or null.
+ * @returns Derived frames per second, or null when it cannot be computed.
+ */
+function deriveFps(
+    prev: WebRtcStatsCursor | null,
+    timestamp: number,
+    framesDecoded: number | null
+): number | null {
+    if (
+        prev !== null &&
+        timestamp > prev.timestamp &&
+        framesDecoded !== null &&
+        prev.framesDecoded !== null &&
+        framesDecoded >= prev.framesDecoded
+    ) {
+        return (
+            (framesDecoded - prev.framesDecoded) /
+            ((timestamp - prev.timestamp) / 1000)
+        );
+    }
+
+    return null;
+}
+
+interface AudioExtraction {
+    readonly audioJbDelayMs: number | null;
+    readonly audioJbMinDelayMs: number | null;
+    readonly audioPlayoutDelayMs: number | null;
+    readonly cursor: WebRtcAudioCursor | null;
+}
+
+const NO_AUDIO: AudioExtraction = Object.freeze({
+    audioJbDelayMs: null,
+    audioJbMinDelayMs: null,
+    audioPlayoutDelayMs: null,
+    cursor: null
+});
+
+interface AudioPreviousSteps {
+    readonly jb: CumulativeRateStep;
+    readonly jbMin: CumulativeRateStep;
+    readonly playout: CumulativeRateStep;
+}
+
+/**
+ * Unpack the previous audio cursor into its three counter steps. Both jitter
+ * buffer counters share the emitted-count denominator.
+ * @param prevAudio - Previous audio cursor, or null.
+ * @returns Previous jitter-buffer, minimum-delay and playout steps.
+ */
+function previousAudioSteps(
+    prevAudio: WebRtcAudioCursor | null
+): AudioPreviousSteps {
+    if (prevAudio === null) {
+        return {
+            jb: NO_PREVIOUS_STEP,
+            jbMin: NO_PREVIOUS_STEP,
+            playout: NO_PREVIOUS_STEP
+        };
+    }
+
+    return {
+        jb: {
+            count: prevAudio.jbEmitted,
+            rate: prevAudio.lastAudioJbDelayMs,
+            total: prevAudio.jbDelay
+        },
+        jbMin: {
+            count: prevAudio.jbEmitted,
+            rate: prevAudio.lastAudioJbMinDelayMs,
+            total: prevAudio.jbMinDelay
+        },
+        playout: {
+            count: prevAudio.playoutSamples,
+            rate: prevAudio.lastAudioPlayoutDelayMs,
+            total: prevAudio.playoutDelay
+        }
+    };
+}
+
+/**
+ * Advance the audio jitter-buffer and playout-delay counters.
+ * @param inboundAudio - Inbound audio stats report, or null.
+ * @param mediaPlayout - Media playout stats report, or null.
+ * @param prevAudio - Previous audio cursor, or null.
+ * @returns Audio delay rates and next audio cursor, all null when no audio report exists.
+ */
+function extractAudio(
+    inboundAudio: StatsRecord | null,
+    mediaPlayout: StatsRecord | null,
+    prevAudio: WebRtcAudioCursor | null
+): AudioExtraction {
+    if (inboundAudio === null && mediaPlayout === null) {
+        return NO_AUDIO;
+    }
+
+    const previous = previousAudioSteps(prevAudio);
+    const audioEmitted = readNumber(inboundAudio, 'jitterBufferEmittedCount');
+    const jbStep = stepCumulativeRate(
+        readNumber(inboundAudio, 'jitterBufferDelay'),
+        audioEmitted,
+        previous.jb
+    );
+    const jbMinStep = stepCumulativeRate(
+        readNumber(inboundAudio, 'jitterBufferMinimumDelay'),
+        audioEmitted,
+        previous.jbMin
+    );
+    const playoutStep = stepCumulativeRate(
+        readNumber(mediaPlayout, 'totalPlayoutDelay'),
+        readNumber(mediaPlayout, 'totalSamplesCount'),
+        previous.playout
+    );
+
+    return {
+        audioJbDelayMs: jbStep.rate,
+        audioJbMinDelayMs: jbMinStep.rate,
+        audioPlayoutDelayMs: playoutStep.rate,
+        cursor: Object.freeze({
+            jbDelay: jbStep.total,
+            jbEmitted: jbStep.count,
+            jbMinDelay: jbMinStep.total,
+            lastAudioJbDelayMs: jbStep.rate,
+            lastAudioJbMinDelayMs: jbMinStep.rate,
+            lastAudioPlayoutDelayMs: playoutStep.rate,
+            playoutDelay: playoutStep.total,
+            playoutSamples: playoutStep.count
+        })
+    };
+}
+
+interface VideoSteps {
+    readonly decode: CumulativeRateStep;
+    readonly jb: CumulativeRateStep;
+    readonly proc: CumulativeRateStep;
+}
+
+/**
+ * Unpack the previous stats cursor into its three video counter steps. Decode
+ * and processing counters share the decoded-frame denominator.
+ * @param prev - Previous stats cursor, or null.
+ * @returns Previous decode, jitter-buffer and processing steps.
+ */
+function previousVideoSteps(prev: WebRtcStatsCursor | null): VideoSteps {
+    if (prev === null) {
+        return {
+            decode: NO_PREVIOUS_STEP,
+            jb: NO_PREVIOUS_STEP,
+            proc: NO_PREVIOUS_STEP
+        };
+    }
+
+    return {
+        decode: {
+            count: prev.framesDecoded,
+            rate: prev.lastDecodeMs,
+            total: prev.totalDecode
+        },
+        jb: {
+            count: prev.jbEmitted,
+            rate: prev.lastJbDelayMs,
+            total: prev.jbDelay
+        },
+        proc: {
+            count: prev.framesDecoded,
+            rate: prev.lastProcessingDelayMs,
+            total: prev.totalProc
+        }
+    };
+}
+
+/**
+ * Advance the video jitter-buffer, decode and processing-delay counters.
+ * @param inboundVideo - Inbound video stats report, or null.
+ * @param legacyTrack - Legacy remote track stats report, or null.
+ * @param prev - Previous stats cursor, or null.
+ * @returns The three counter steps.
+ */
+function stepVideoCounters(
+    inboundVideo: StatsRecord | null,
+    legacyTrack: StatsRecord | null,
+    prev: WebRtcStatsCursor | null
+): VideoSteps {
+    const previous = previousVideoSteps(prev);
+    const framesDecoded = pickNum(inboundVideo, legacyTrack, 'framesDecoded');
+
+    return {
+        decode: stepCumulativeRate(
+            pickNum(inboundVideo, legacyTrack, 'totalDecodeTime'),
+            framesDecoded,
+            previous.decode
+        ),
+        jb: stepCumulativeRate(
+            pickNum(inboundVideo, legacyTrack, 'jitterBufferDelay'),
+            pickNum(inboundVideo, legacyTrack, 'jitterBufferEmittedCount'),
+            previous.jb
+        ),
+        proc: stepCumulativeRate(
+            pickNum(inboundVideo, legacyTrack, 'totalProcessingDelay'),
+            framesDecoded,
+            previous.proc
+        )
+    };
+}
+
 /**
  * Extract inbound video, audio and ICE RTT metrics from an RTCStatsReport,
  * supporting both modern inbound-rtp and Chrome 90 legacy track reports.
@@ -248,220 +606,55 @@ export function extractWebRtcStats(
     prev: WebRtcStatsCursor | null,
     nowMs: number
 ): ExtractedWebRtcStats {
-    const found: {
-        activePair: Readonly<Record<string, unknown>> | null;
-        inboundAudio: Readonly<Record<string, unknown>> | null;
-        inboundVideo: Readonly<Record<string, unknown>> | null;
-        legacyTrack: Readonly<Record<string, unknown>> | null;
-        mediaPlayout: Readonly<Record<string, unknown>> | null;
-        selectedPairId: string | null;
-    } = {
-        activePair: null,
-        inboundAudio: null,
-        inboundVideo: null,
-        legacyTrack: null,
-        mediaPlayout: null,
-        selectedPairId: null
-    };
-
-    stats.forEach((raw) => {
-        if (!isRecord(raw)) {
-            return;
-        }
-
-        const kind = raw['kind'] ?? raw['mediaType'];
-        const type = raw['type'];
-
-        if (type === 'inbound-rtp' && kind === 'video') {
-            found.inboundVideo = raw;
-        } else if (
-            type === 'track' &&
-            raw['kind'] === 'video' &&
-            raw['remoteSource'] === true
-        ) {
-            found.legacyTrack = raw;
-        } else if (type === 'inbound-rtp' && kind === 'audio') {
-            found.inboundAudio = raw;
-        } else if (type === 'media-playout') {
-            found.mediaPlayout = raw;
-        } else if (type === 'transport') {
-            const pairId = readString(raw, 'selectedCandidatePairId');
-
-            if (pairId !== null) {
-                found.selectedPairId = pairId;
-            }
-        } else if (
-            type === 'candidate-pair' &&
-            (raw['nominated'] === true || raw['state'] === 'succeeded')
-        ) {
-            if (found.activePair === null || raw['nominated'] === true) {
-                found.activePair = raw;
-            }
-        }
-    });
-
-    if (found.selectedPairId !== null && stats.has(found.selectedPairId)) {
-        const selected = stats.get(found.selectedPairId);
-
-        if (isRecord(selected)) {
-            found.activePair = selected;
-        }
-    }
-
     const {
         activePair,
         inboundAudio,
         inboundVideo,
         legacyTrack,
         mediaPlayout
-    } = found;
-
+    } = collectReports(stats);
     const timestamp = readNumber(inboundVideo, 'timestamp') ?? nowMs;
-    const jbDelay = pickNum(inboundVideo, legacyTrack, 'jitterBufferDelay');
-    const jbEmitted = pickNum(
-        inboundVideo,
-        legacyTrack,
-        'jitterBufferEmittedCount'
-    );
-    const totalDecode = pickNum(inboundVideo, legacyTrack, 'totalDecodeTime');
-    const totalProc = pickNum(
-        inboundVideo,
-        legacyTrack,
-        'totalProcessingDelay'
-    );
-    const framesReceived = pickNum(inboundVideo, legacyTrack, 'framesReceived');
     const framesDecoded = pickNum(inboundVideo, legacyTrack, 'framesDecoded');
-    const framesDropped = pickNum(inboundVideo, legacyTrack, 'framesDropped');
-    let fps = pickNum(inboundVideo, legacyTrack, 'framesPerSecond');
-
-    if (
-        fps === null &&
-        prev !== null &&
-        timestamp > prev.timestamp &&
-        framesDecoded !== null &&
-        prev.framesDecoded !== null &&
-        framesDecoded >= prev.framesDecoded
-    ) {
-        fps =
-            (framesDecoded - prev.framesDecoded) /
-            ((timestamp - prev.timestamp) / 1000);
-    }
-
-    const jbStep = stepCumulativeRate(
-        jbDelay,
-        prev?.jbDelay ?? null,
-        jbEmitted,
-        prev?.jbEmitted ?? null,
-        prev?.lastJbDelayMs ?? null
+    const fps =
+        pickNum(inboundVideo, legacyTrack, 'framesPerSecond') ??
+        deriveFps(prev, timestamp, framesDecoded);
+    const steps = stepVideoCounters(inboundVideo, legacyTrack, prev);
+    const codecReport = lookupRecord(
+        stats,
+        readString(inboundVideo, 'codecId')
     );
-    const decodeStep = stepCumulativeRate(
-        totalDecode,
-        prev?.totalDecode ?? null,
-        framesDecoded,
-        prev?.framesDecoded ?? null,
-        prev?.lastDecodeMs ?? null
-    );
-    const procStep = stepCumulativeRate(
-        totalProc,
-        prev?.totalProc ?? null,
-        framesDecoded,
-        prev?.framesDecoded ?? null,
-        prev?.lastProcessingDelayMs ?? null
-    );
-    const codecId = readString(inboundVideo, 'codecId');
-    let codec: string | null = null;
-
-    if (codecId !== null && stats.has(codecId)) {
-        const codecReport = stats.get(codecId);
-
-        if (isRecord(codecReport)) {
-            codec = readString(codecReport, 'mimeType');
-        }
-    }
-
-    let audioCursor: WebRtcAudioCursor | null = null;
-    let audioJbDelayMs: number | null = null;
-    let audioJbMinDelayMs: number | null = null;
-    let audioPlayoutDelayMs: number | null = null;
-
-    if (inboundAudio !== null || mediaPlayout !== null) {
-        const audioJb = readNumber(inboundAudio, 'jitterBufferDelay');
-        const audioJbMin = readNumber(inboundAudio, 'jitterBufferMinimumDelay');
-        const audioEmitted = readNumber(
-            inboundAudio,
-            'jitterBufferEmittedCount'
-        );
-        const playoutDelay = readNumber(mediaPlayout, 'totalPlayoutDelay');
-        const playoutSamples = readNumber(mediaPlayout, 'totalSamplesCount');
-        const prevAudio = prev?.audio ?? null;
-        const audioJbStep = stepCumulativeRate(
-            audioJb,
-            prevAudio?.jbDelay ?? null,
-            audioEmitted,
-            prevAudio?.jbEmitted ?? null,
-            prevAudio?.lastAudioJbDelayMs ?? null
-        );
-        const audioJbMinStep = stepCumulativeRate(
-            audioJbMin,
-            prevAudio?.jbMinDelay ?? null,
-            audioEmitted,
-            prevAudio?.jbEmitted ?? null,
-            prevAudio?.lastAudioJbMinDelayMs ?? null
-        );
-        const playoutStep = stepCumulativeRate(
-            playoutDelay,
-            prevAudio?.playoutDelay ?? null,
-            playoutSamples,
-            prevAudio?.playoutSamples ?? null,
-            prevAudio?.lastAudioPlayoutDelayMs ?? null
-        );
-
-        audioJbDelayMs = audioJbStep.rate;
-        audioJbMinDelayMs = audioJbMinStep.rate;
-        audioPlayoutDelayMs = playoutStep.rate;
-        audioCursor = Object.freeze({
-            jbDelay: audioJbStep.total,
-            jbEmitted: audioJbStep.count,
-            jbMinDelay: audioJbMinStep.total,
-            lastAudioJbDelayMs: audioJbDelayMs,
-            lastAudioJbMinDelayMs: audioJbMinDelayMs,
-            lastAudioPlayoutDelayMs: audioPlayoutDelayMs,
-            playoutDelay: playoutStep.total,
-            playoutSamples: playoutStep.count
-        });
-    }
-
+    const audio = extractAudio(inboundAudio, mediaPlayout, prev?.audio ?? null);
     const rttSec = readNumber(activePair, 'currentRoundTripTime');
 
     return Object.freeze({
         audioConcealedSamples: readNumber(inboundAudio, 'concealedSamples'),
-        audioJbDelayMs,
-        audioJbMinDelayMs,
+        audioJbDelayMs: audio.audioJbDelayMs,
+        audioJbMinDelayMs: audio.audioJbMinDelayMs,
         audioPacketsLost: readNumber(inboundAudio, 'packetsLost'),
         audioPacketsReceived: readNumber(inboundAudio, 'packetsReceived'),
-        audioPlayoutDelayMs,
-        codec,
+        audioPlayoutDelayMs: audio.audioPlayoutDelayMs,
+        codec: readString(codecReport, 'mimeType'),
         cursor: Object.freeze({
-            audio: audioCursor,
-            framesDecoded: decodeStep.count,
-            jbDelay: jbStep.total,
-            jbEmitted: jbStep.count,
-            lastDecodeMs: decodeStep.rate,
-            lastJbDelayMs: jbStep.rate,
-            lastProcessingDelayMs: procStep.rate,
+            audio: audio.cursor,
+            framesDecoded: steps.decode.count,
+            jbDelay: steps.jb.total,
+            jbEmitted: steps.jb.count,
+            lastDecodeMs: steps.decode.rate,
+            lastJbDelayMs: steps.jb.rate,
+            lastProcessingDelayMs: steps.proc.rate,
             timestamp,
-            totalDecode: decodeStep.total,
-            totalProc: procStep.total
+            totalDecode: steps.decode.total,
+            totalProc: steps.proc.total
         }),
-        decodeMs: decodeStep.rate,
+        decodeMs: steps.decode.rate,
         fps: roundOrNull(fps, 2),
         frameHeight: pickNum(inboundVideo, legacyTrack, 'frameHeight'),
         framesDecoded,
-        framesDropped,
-        framesReceived,
+        framesDropped: pickNum(inboundVideo, legacyTrack, 'framesDropped'),
+        framesReceived: pickNum(inboundVideo, legacyTrack, 'framesReceived'),
         frameWidth: pickNum(inboundVideo, legacyTrack, 'frameWidth'),
-        jbDelayMs: jbStep.rate,
-        processingDelayMs: procStep.rate,
+        jbDelayMs: steps.jb.rate,
+        processingDelayMs: steps.proc.rate,
         rttMs: rttSec === null ? null : roundOrNull(rttSec * 1000, 3)
     });
 }

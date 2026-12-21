@@ -74,7 +74,8 @@ function wrapVideoElement(video: HTMLVideoElement): StreamVideoHandle {
             try {
                 await video.play();
             } catch {
-                return;
+                // play() rejects on autoplay policy or when a new srcObject
+                // aborts the pending load; autoplay retries on the next track.
             }
         },
         requestVideoFrameCallback: (
@@ -110,7 +111,8 @@ function wrapAudioElement(audio: HTMLAudioElement): StreamAudioHandle {
             try {
                 await audio.play();
             } catch {
-                return;
+                // play() rejects on autoplay policy or when srcObject is
+                // cleared during teardown; the autoplay attribute retries.
             }
         },
         setSrcObject: (stream: unknown): void => {

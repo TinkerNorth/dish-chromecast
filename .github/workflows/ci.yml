@@ -41,6 +41,20 @@ jobs:
       - name: Install dependencies
         run: npm ci --ignore-scripts
 
+      - name: Lint shell scripts
+        run: shellcheck scripts/*.sh .githooks/pre-commit
+
+      - name: Install hash-pinned Python lint tools
+        run: >-
+          python3 -m pip install --quiet --disable-pip-version-check
+          --only-binary :all: --require-hashes -r scripts/requirements-lint.txt
+
+      - name: Lint, format-check and typecheck Python helper scripts
+        run: |
+          python3 -m ruff check scripts/check_*.py
+          python3 -m ruff format --check scripts/check_*.py
+          MYPYPATH=scripts python3 -m mypy --strict --explicit-package-bases scripts/check_*.py
+
       - name: Run helper script tests
         run: python3 -m unittest discover -s scripts -p '*_test.py' -v
 

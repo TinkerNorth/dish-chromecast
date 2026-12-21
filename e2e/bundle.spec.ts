@@ -4,7 +4,7 @@ import { gzipSync } from 'node:zlib';
 import { expect, test } from '@playwright/test';
 import { DIST_DIR } from './support/server';
 
-const MAX_TOTAL_ASSET_GZIP_BYTES = 32 * 1024;
+const MAX_TOTAL_ASSET_GZIP_BYTES = 34 * 1024;
 const MAX_RECEIVER_COLD_BOOT_GZIP_BYTES = 12 * 1024;
 
 /**

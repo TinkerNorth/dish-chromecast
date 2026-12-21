@@ -157,7 +157,7 @@ describe('createWebCodecsRenderer', () => {
         const nullAdapterEnv = createFakeStreamEnv({
             gpu: {
                 getPreferredCanvasFormat: () => 'bgra8unorm',
-                requestAdapter: () => Promise.resolve(null)
+                requestAdapter: async () => Promise.resolve(null)
             }
         });
 
@@ -174,7 +174,7 @@ describe('createWebCodecsRenderer', () => {
         const noCtxEnv = createFakeStreamEnv({
             gpu: {
                 getPreferredCanvasFormat: () => 'bgra8unorm',
-                requestAdapter: () => Promise.resolve(gpuNoCtx.adapter)
+                requestAdapter: async () => Promise.resolve(gpuNoCtx.adapter)
             }
         });
         const noCtxStage = createFakeStage({ canvasContext: () => null });
@@ -194,7 +194,7 @@ describe('createWebCodecsRenderer', () => {
         const validEnv = createFakeStreamEnv({
             gpu: {
                 getPreferredCanvasFormat: () => 'bgra8unorm',
-                requestAdapter: () => Promise.resolve(gpuBundle.adapter)
+                requestAdapter: async () => Promise.resolve(gpuBundle.adapter)
             }
         });
         const validStage = createFakeStage({
@@ -228,7 +228,8 @@ describe('createWebCodecsRenderer', () => {
         const noUnconfigEnv = createFakeStreamEnv({
             gpu: {
                 getPreferredCanvasFormat: () => 'bgra8unorm',
-                requestAdapter: () => Promise.resolve(gpuNoUnconfig.adapter)
+                requestAdapter: async () =>
+                    Promise.resolve(gpuNoUnconfig.adapter)
             }
         });
         const noUnconfigStage = createFakeStage({

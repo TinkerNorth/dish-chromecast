@@ -83,7 +83,7 @@ On Chromecast with Google TV (4K, Chrome 140), hardware HEVC/H.264/VP9 decoding 
 
 ## Development
 
-Requires **Node.js 24+** (see `.nvmrc`), **Python 3.12+**, and **PyYAML** (used by `scripts/security-allowlist.py`) for the repository's verification scripts.
+Requires **Node.js 24+** (see `.nvmrc`), **Python 3.12+**, and **PyYAML** (used by `scripts/security-allowlist.py`) for the repository's verification scripts. The helper-script lint also needs **shellcheck** and the hash-pinned **ruff** and **mypy** from `scripts/requirements-lint.txt`.
 
 ```sh
 npm ci

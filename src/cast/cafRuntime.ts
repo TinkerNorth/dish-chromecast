@@ -1,6 +1,8 @@
 import type { OutgoingMessage } from '../domain/protocol';
 import type { DisconnectKind } from '../domain/senderPresence';
 import type {
+    CafContextLike,
+    CafEventType,
     CafGlobal,
     CafMessageLike,
     CafSenderLike,
@@ -58,6 +60,93 @@ function countRemainingSenders(
 }
 
 /**
+ * Wrap a namespace listener so messages without a sender id are dropped and
+ * the rest reach the listener as frozen CastCustomMessage values.
+ * @param listener - Receiver message listener.
+ * @returns CAF custom message handler.
+ */
+function createMessageHandler(
+    listener: (message: CastCustomMessage) => void
+): (event: CafMessageLike) => void {
+    return (event: CafMessageLike): void => {
+        if (typeof event.senderId !== 'string' || event.senderId.length === 0) {
+            return;
+        }
+
+        listener(Object.freeze({ data: event.data, senderId: event.senderId }));
+    };
+}
+
+/**
+ * Subscribe receiver callbacks to the CAF READY, SENDER_CONNECTED,
+ * SENDER_DISCONNECTED and SHUTDOWN system events.
+ * @param caf - Injected Google Cast CAF global namespace.
+ * @param context - CAF receiver context.
+ * @param callbacks - Receiver system callbacks.
+ * @returns Unsubscribe function removing all four listeners.
+ */
+function subscribeCafSystemEvents(
+    caf: CafGlobal,
+    context: CafContextLike,
+    callbacks: CastSystemCallbacks
+): () => void {
+    const { DisconnectReason, EventType } = caf.framework.system;
+    const listeners: readonly (readonly [
+        CafEventType,
+        (event: object) => void
+    ])[] = [
+        [
+            EventType.READY,
+            (): void => {
+                callbacks.onReady(context.getSenders().length);
+            }
+        ],
+        [
+            EventType.SENDER_CONNECTED,
+            (): void => {
+                callbacks.onSenderConnected();
+            }
+        ],
+        [
+            EventType.SENDER_DISCONNECTED,
+            (event: object): void => {
+                const departedId = readDepartedSenderId(event);
+
+                callbacks.onSenderDisconnected(
+                    Object.freeze({
+                        reason: readDisconnectKind(
+                            event,
+                            DisconnectReason.REQUESTED_BY_SENDER
+                        ),
+                        remainingSenders: countRemainingSenders(
+                            context.getSenders(),
+                            departedId
+                        ),
+                        senderId: departedId
+                    })
+                );
+            }
+        ],
+        [
+            EventType.SHUTDOWN,
+            (): void => {
+                callbacks.onShutdown();
+            }
+        ]
+    ];
+
+    for (const [type, listener] of listeners) {
+        context.addEventListener(type, listener);
+    }
+
+    return (): void => {
+        for (const [type, listener] of listeners) {
+            context.removeEventListener(type, listener);
+        }
+    };
+}
+
+/**
  * Create the live Google Cast CAF v3 runtime adapter. Empty sender ids are
  * rejected before calling CAF so replies never broadcast to every sender, send
  * failures caused by a sender leaving before a reply are swallowed because no
@@ -75,21 +164,7 @@ export function createCafRuntime(caf: CafGlobal): CastRuntimePort {
             namespace: string,
             listener: (message: CastCustomMessage) => void
         ): (() => void) => {
-            const handler = (event: CafMessageLike): void => {
-                if (
-                    typeof event.senderId !== 'string' ||
-                    event.senderId.length === 0
-                ) {
-                    return;
-                }
-
-                listener(
-                    Object.freeze({
-                        data: event.data,
-                        senderId: event.senderId
-                    })
-                );
-            };
+            const handler = createMessageHandler(listener);
 
             context.addCustomMessageListener(namespace, handler);
 
@@ -97,7 +172,8 @@ export function createCafRuntime(caf: CafGlobal): CastRuntimePort {
                 try {
                     context.removeCustomMessageListener(namespace, handler);
                 } catch {
-                    return;
+                    // CAF throws when the system is not ready or the
+                    // namespace is already inactive; nothing is left to remove.
                 }
             };
         },
@@ -113,7 +189,8 @@ export function createCafRuntime(caf: CafGlobal): CastRuntimePort {
             try {
                 context.sendCustomMessage(namespace, senderId, message);
             } catch {
-                return;
+                // CAF throws when the sender left before the reply; no
+                // recipient remains to receive or report the failure.
             }
         },
         start: (namespace: string): void => {
@@ -129,60 +206,7 @@ export function createCafRuntime(caf: CafGlobal): CastRuntimePort {
         stopApplication: (): void => {
             context.stop();
         },
-        subscribeSystemEvents: (
-            callbacks: CastSystemCallbacks
-        ): (() => void) => {
-            const { DisconnectReason, EventType } = caf.framework.system;
-            const onReady = (): void => {
-                callbacks.onReady(context.getSenders().length);
-            };
-            const onSenderConnected = (): void => {
-                callbacks.onSenderConnected();
-            };
-            const onSenderDisconnected = (event: object): void => {
-                const departedId = readDepartedSenderId(event);
-
-                callbacks.onSenderDisconnected(
-                    Object.freeze({
-                        reason: readDisconnectKind(
-                            event,
-                            DisconnectReason.REQUESTED_BY_SENDER
-                        ),
-                        remainingSenders: countRemainingSenders(
-                            context.getSenders(),
-                            departedId
-                        ),
-                        senderId: departedId
-                    })
-                );
-            };
-            const onShutdown = (): void => {
-                callbacks.onShutdown();
-            };
-
-            context.addEventListener(EventType.READY, onReady);
-            context.addEventListener(
-                EventType.SENDER_CONNECTED,
-                onSenderConnected
-            );
-            context.addEventListener(
-                EventType.SENDER_DISCONNECTED,
-                onSenderDisconnected
-            );
-            context.addEventListener(EventType.SHUTDOWN, onShutdown);
-
-            return (): void => {
-                context.removeEventListener(EventType.READY, onReady);
-                context.removeEventListener(
-                    EventType.SENDER_CONNECTED,
-                    onSenderConnected
-                );
-                context.removeEventListener(
-                    EventType.SENDER_DISCONNECTED,
-                    onSenderDisconnected
-                );
-                context.removeEventListener(EventType.SHUTDOWN, onShutdown);
-            };
-        }
+        subscribeSystemEvents: (callbacks: CastSystemCallbacks): (() => void) =>
+            subscribeCafSystemEvents(caf, context, callbacks)
     });
 }

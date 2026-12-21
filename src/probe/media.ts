@@ -387,7 +387,7 @@ async function decodingEntry(
  * @param signal - Optional cancellation signal.
  * @returns Resolved key-value entries in input order.
  */
-function runDecodingBatch(
+async function runDecodingBatch(
     capabilities: MediaCapabilitiesLike,
     cases: readonly DecodingCase[],
     signal?: ProbeCancelSignal

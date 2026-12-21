@@ -158,6 +158,18 @@ describe('toJsonValue', () => {
         expect(Object.isFrozen(view)).toBe(true);
     });
 
+    test('converts an object that only inherits from Date.prototype as a plain object instead of throwing', () => {
+        const impostor: unknown = Object.create(Date.prototype, {
+            value: { enumerable: true, value: 7 }
+        });
+
+        expect(() => toJsonValue(impostor)).not.toThrow();
+        expect(toJsonValue(impostor)).toEqual({ value: 7 });
+        expect(toJsonValue({ nested: [impostor] })).toEqual({
+            nested: [{ value: 7 }]
+        });
+    });
+
     test('converts arrays and objects into frozen JSON and breaks cycles', () => {
         const array = toJsonValue([1, undefined, 'a']);
 

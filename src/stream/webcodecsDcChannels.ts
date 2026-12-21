@@ -1,0 +1,296 @@
+import {
+    decodeClockPacket,
+    DHPP_KIND_PING,
+    DHPP_KIND_PONG,
+    encodeClockPacket
+} from '../domain/dhpp';
+import { decodeDhwaPacket } from '../domain/dhwa';
+import { decodeDhwcChunk } from '../domain/dhwc';
+import { expectDefined } from '../domain/report';
+import { toBinaryBytes } from './guards';
+import { requestKeyframe, type DcContext } from './webcodecsDcContext';
+import { onCompleteFrame } from './webcodecsDcConfig';
+import type { StreamDataChannelLike, StreamPeerConnectionLike } from './types';
+
+const CLOCK_BURST_COUNT = 16;
+const CLOCK_BURST_INTERVAL_MS = 25;
+const CLOCK_REFRESH_INTERVAL_MS = 1000;
+
+/**
+ * Request a keyframe for the most recent frame the reassembler gave up on.
+ * @param ctx - Session context.
+ * @param nowMs - Current client time.
+ */
+function flushReassemblerDrops(ctx: DcContext, nowMs: number): void {
+    const dropped = ctx.reassembler.drainDrops();
+
+    if (dropped.length === 0) {
+        return;
+    }
+
+    const latest = expectDefined(dropped[dropped.length - 1], 'dropped frame');
+
+    requestKeyframe(ctx, latest.reason, latest.frameId, nowMs);
+}
+
+/**
+ * Periodic sweep expiring stale partial frames and requesting a keyframe.
+ * @param ctx - Session context.
+ */
+export function sweepExpiredFrames(ctx: DcContext): void {
+    const nowMs = ctx.scope.performance.now();
+
+    if (ctx.reassembler.pruneExpired(nowMs) > 0) {
+        flushReassemblerDrops(ctx, nowMs);
+    }
+}
+
+/**
+ * Send one DHPP ping on an open clock channel. A throwing send (channel
+ * closing underneath us) is counted and the next interval tick retries.
+ * @param ctx - Session context.
+ * @param channel - Clock DataChannel.
+ */
+function sendClockPing(ctx: DcContext, channel: StreamDataChannelLike): void {
+    if (ctx.state.stopped || channel.readyState !== 'open') {
+        return;
+    }
+
+    ctx.state.pingSeq += 1;
+
+    try {
+        channel.send(
+            encodeClockPacket({
+                clientT0Ms: ctx.scope.performance.now(),
+                hostNowMs: 0,
+                kind: DHPP_KIND_PING,
+                seq: ctx.state.pingSeq
+            })
+        );
+    } catch {
+        ctx.state.clockPingFailures += 1;
+    }
+}
+
+/**
+ * Start the initial fast ping burst plus the steady refresh ping interval.
+ * @param ctx - Session context.
+ * @param channel - Open clock DataChannel.
+ */
+function startClockPings(ctx: DcContext, channel: StreamDataChannelLike): void {
+    if (ctx.state.stopped) {
+        return;
+    }
+
+    let burstSent = 0;
+    const burstId = ctx.scope.setInterval(() => {
+        sendClockPing(ctx, channel);
+        burstSent += 1;
+
+        if (burstSent >= CLOCK_BURST_COUNT) {
+            ctx.scope.clearInterval(burstId);
+        }
+    }, CLOCK_BURST_INTERVAL_MS);
+
+    ctx.intervals.push(burstId);
+    ctx.intervals.push(
+        ctx.scope.setInterval(() => {
+            sendClockPing(ctx, channel);
+        }, CLOCK_REFRESH_INTERVAL_MS)
+    );
+}
+
+/**
+ * Register a channel for shutdown and switch it to ArrayBuffer delivery.
+ * @param ctx - Session context.
+ * @param channel - DataChannel to track.
+ */
+function trackChannel(ctx: DcContext, channel: StreamDataChannelLike): void {
+    ctx.channels.add(channel);
+    channel.binaryType = 'arraybuffer';
+}
+
+/**
+ * Handle one DHWC video message: decode, reassemble and dispatch.
+ * @param ctx - Session context.
+ * @param data - Raw DataChannel payload.
+ */
+function handleVideoMessage(ctx: DcContext, data: unknown): void {
+    if (ctx.state.stopped) {
+        return;
+    }
+
+    const arrivalMs = ctx.scope.performance.now();
+    const bytes = toBinaryBytes(data);
+    const chunk = bytes === null ? null : decodeDhwcChunk(bytes);
+
+    if (chunk === null) {
+        return;
+    }
+
+    const complete = ctx.reassembler.push(chunk, arrivalMs);
+
+    flushReassemblerDrops(ctx, arrivalMs);
+
+    if (complete !== null) {
+        onCompleteFrame(ctx, complete, arrivalMs);
+    }
+}
+
+/**
+ * Handle one DHPP clock message, recording pong samples.
+ * @param ctx - Session context.
+ * @param data - Raw DataChannel payload.
+ */
+function handleClockMessage(ctx: DcContext, data: unknown): void {
+    if (ctx.state.stopped) {
+        return;
+    }
+
+    const clientT1Ms = ctx.scope.performance.now();
+    const bytes = toBinaryBytes(data);
+    const packet = bytes === null ? null : decodeClockPacket(bytes);
+
+    if (packet?.kind === DHPP_KIND_PONG) {
+        ctx.clockSync.recordSample(
+            packet.clientT0Ms,
+            packet.hostNowMs,
+            clientT1Ms
+        );
+    }
+}
+
+/**
+ * Handle one DHWA audio message, forwarding it to the audio pipeline.
+ * @param ctx - Session context.
+ * @param data - Raw DataChannel payload.
+ */
+function handleAudioMessage(ctx: DcContext, data: unknown): void {
+    const pipeline = ctx.audio.pipeline;
+
+    if (ctx.state.stopped || pipeline === null) {
+        return;
+    }
+
+    const arrivalMs = ctx.scope.performance.now();
+    const bytes = toBinaryBytes(data);
+    const packet = bytes === null ? null : decodeDhwaPacket(bytes);
+
+    if (packet !== null) {
+        pipeline.pushPacket(packet, arrivalMs);
+    }
+}
+
+/**
+ * Attach a DHWC video DataChannel ('video' or 'video-u').
+ * @param ctx - Session context.
+ * @param channel - Video DataChannel.
+ */
+function attachVideoChannel(
+    ctx: DcContext,
+    channel: StreamDataChannelLike
+): void {
+    trackChannel(ctx, channel);
+    channel.onmessage = (event): void => {
+        handleVideoMessage(ctx, event.data);
+    };
+}
+
+/**
+ * Attach the DHPP clock DataChannel and start pinging once it is open.
+ * @param ctx - Session context.
+ * @param channel - Clock DataChannel.
+ */
+function attachClockChannel(
+    ctx: DcContext,
+    channel: StreamDataChannelLike
+): void {
+    trackChannel(ctx, channel);
+    channel.onmessage = (event): void => {
+        handleClockMessage(ctx, event.data);
+    };
+
+    if (channel.readyState === 'open') {
+        startClockPings(ctx, channel);
+    } else {
+        channel.onopen = (): void => {
+            startClockPings(ctx, channel);
+        };
+    }
+}
+
+/**
+ * Attach the DHWA audio DataChannel.
+ * @param ctx - Session context.
+ * @param channel - Audio DataChannel.
+ */
+function attachAudioChannel(
+    ctx: DcContext,
+    channel: StreamDataChannelLike
+): void {
+    trackChannel(ctx, channel);
+    channel.onmessage = (event): void => {
+        handleAudioMessage(ctx, event.data);
+    };
+}
+
+/**
+ * Attach a DataChannel announced by the remote peer, by label.
+ * @param ctx - Session context.
+ * @param channel - Remote DataChannel.
+ */
+function attachRemoteChannel(
+    ctx: DcContext,
+    channel: StreamDataChannelLike
+): void {
+    if (ctx.state.stopped) {
+        return;
+    }
+
+    if (channel.label === 'video' || channel.label === 'video-u') {
+        attachVideoChannel(ctx, channel);
+    } else if (channel.label === 'clock') {
+        attachClockChannel(ctx, channel);
+    } else if (channel.label === 'audio' && ctx.request.audio) {
+        attachAudioChannel(ctx, channel);
+    }
+}
+
+/**
+ * Create the local 'video', optional 'video-u', 'clock' and optional 'audio'
+ * DataChannels and accept matching remote channels.
+ * @param ctx - Session context.
+ * @param pc - Session RTCPeerConnection.
+ */
+export function openDcChannels(
+    ctx: DcContext,
+    pc: StreamPeerConnectionLike
+): void {
+    attachVideoChannel(ctx, pc.createDataChannel('video', { ordered: true }));
+
+    if (ctx.request.unorderedVideo) {
+        attachVideoChannel(
+            ctx,
+            pc.createDataChannel('video-u', {
+                maxRetransmits: 0,
+                ordered: false
+            })
+        );
+    }
+
+    attachClockChannel(
+        ctx,
+        pc.createDataChannel('clock', { maxRetransmits: 0, ordered: false })
+    );
+
+    if (ctx.request.audio) {
+        attachAudioChannel(
+            ctx,
+            pc.createDataChannel('audio', { maxRetransmits: 0, ordered: false })
+        );
+    }
+
+    pc.ondatachannel = (event): void => {
+        attachRemoteChannel(ctx, event.channel);
+    };
+}

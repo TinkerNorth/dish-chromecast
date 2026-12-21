@@ -49,11 +49,11 @@ async function run(
     const screen = createFakeRenderer();
     const encode =
         options.encode ??
-        ((): Promise<EncodedReport> =>
+        (async (): Promise<EncodedReport> =>
             Promise.resolve({ data: 'abc', format: 'zlib' }));
 
     await runProbePage({
-        encode: (report) => {
+        encode: async (report) => {
             encodedReports.push(report);
 
             return encode(report);
@@ -69,7 +69,7 @@ async function run(
             search
         },
         renderer: screen.renderer,
-        runProbe: (onSection) => {
+        runProbe: async (onSection) => {
             onSection('apis', { ok: true, value: { webGpu: false } });
             onSection('webCodecs', { error: 'timed out', ok: false });
 
@@ -106,7 +106,8 @@ describe('runProbePage', () => {
         const { encodedReports, navigations, screen } = await run(
             '?device=bad%20name&report=http%3A%2F%2F10.0.0.2%2Fresult',
             {
-                encode: () => Promise.resolve({ data: 'xyz', format: 'json' })
+                encode: async () =>
+                    Promise.resolve({ data: 'xyz', format: 'json' })
             }
         );
 
@@ -147,7 +148,8 @@ describe('runProbePage', () => {
         const errorReject = await run(
             '?report=http%3A%2F%2F10.0.0.2%2Fresult',
             {
-                encode: () => Promise.reject(new Error('compression failed'))
+                encode: async () =>
+                    Promise.reject(new Error('compression failed'))
             }
         );
 
