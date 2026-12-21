@@ -1,8 +1,12 @@
 import type { CapabilityReport } from '../domain/report';
 import type { EncodedReport } from '../domain/reportTarget';
 
+export type CompressionStreamCtor = new (
+    format: CompressionFormat
+) => CompressionStream;
+
 export interface EncodeReportRuntime {
-    readonly CompressionStream: typeof CompressionStream | undefined;
+    readonly CompressionStream: CompressionStreamCtor | undefined;
     readonly encodeUtf8: (text: string) => Uint8Array<ArrayBuffer>;
 }
 
@@ -121,7 +125,7 @@ async function drain(
  * @returns The compressed bytes.
  */
 async function deflate(
-    Compression: typeof CompressionStream,
+    Compression: CompressionStreamCtor,
     bytes: Uint8Array<ArrayBuffer>
 ): Promise<Uint8Array> {
     const stream = new Compression('deflate');

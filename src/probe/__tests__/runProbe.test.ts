@@ -44,6 +44,63 @@ function fastOptions(
     };
 }
 
+/**
+ * Promise executor that never calls its settlers.
+ */
+function keepPending(): void {
+    // Intentionally never settles: models a decoder query that hangs.
+}
+
+/**
+ * AudioContext stand-in whose constructor throws synchronously inside async collectAudio.
+ */
+class ThrowingAudioContext {
+    public readonly destination = { maxChannelCount: 2 };
+    public readonly sampleRate = 48_000;
+    public readonly state = 'suspended';
+
+    public constructor() {
+        throw new Error('audio init rejected');
+    }
+
+    public async close(): Promise<void> {
+        return Promise.resolve();
+    }
+
+    public async resume(): Promise<void> {
+        return Promise.resolve();
+    }
+}
+
+interface TrackingAudioHooks {
+    readonly onConstruct: () => void;
+}
+
+/**
+ * AudioContext stand-in that reports each construction to the test.
+ */
+class TrackingAudioContext {
+    public readonly destination = { maxChannelCount: 6 };
+    public readonly sampleRate = 48_000;
+    public state = 'suspended';
+
+    public constructor(hooks: TrackingAudioHooks) {
+        hooks.onConstruct();
+    }
+
+    public async close(): Promise<void> {
+        this.state = 'closed';
+
+        return Promise.resolve();
+    }
+
+    public async resume(): Promise<void> {
+        this.state = 'running';
+
+        return Promise.resolve();
+    }
+}
+
 describe('createProbeCancelController', () => {
     test('notifies subscribed listeners once, supports unsubscribe and fires immediately after cancel', () => {
         const controller = createProbeCancelController();
@@ -146,27 +203,6 @@ describe('runProbe', () => {
     test('records synchronous throws and async rejections and carries on with zero leaked timers', async () => {
         const seen: [SectionName, SectionOutcome][] = [];
 
-        /**
-         * AudioContext stand-in whose constructor throws synchronously inside async collectAudio.
-         */
-        class ThrowingAudioContext {
-            public readonly destination = { maxChannelCount: 2 };
-            public readonly sampleRate = 48_000;
-            public readonly state = 'suspended';
-
-            public constructor() {
-                throw new Error('audio init rejected');
-            }
-
-            public async close(): Promise<void> {
-                return Promise.resolve();
-            }
-
-            public async resume(): Promise<void> {
-                return Promise.resolve();
-            }
-        }
-
         const scope = createFakeScope({
             AudioContext: ThrowingAudioContext,
             document: {
@@ -240,7 +276,7 @@ describe('runProbe', () => {
                 isConfigSupported: async () => {
                     controller.cancel();
 
-                    return new Promise(() => undefined);
+                    return new Promise(keepPending);
                 }
             }
         });
@@ -299,12 +335,8 @@ describe('runProbe', () => {
         const baseScope = createFakeScope();
         const scope: ProbeScope = {
             ...baseScope,
-            AudioContext: class TrackingAudioContext {
-                public readonly destination = { maxChannelCount: 6 };
-                public readonly sampleRate = 48_000;
-                public state = 'suspended';
-
-                public constructor() {
+            AudioContext: TrackingAudioContext.bind(null, {
+                onConstruct: (): void => {
                     if (frameRateActive) {
                         overlapWithFrameRate = true;
                     }
@@ -316,19 +348,7 @@ describe('runProbe', () => {
                     events.push('audio:start');
                     resolveFirstVideo?.({ supported: true });
                 }
-
-                public async close(): Promise<void> {
-                    this.state = 'closed';
-
-                    return Promise.resolve();
-                }
-
-                public async resume(): Promise<void> {
-                    this.state = 'running';
-
-                    return Promise.resolve();
-                }
-            },
+            }),
             navigator: {
                 ...baseScope.navigator,
                 userAgentData: {
