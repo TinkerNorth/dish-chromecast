@@ -405,3 +405,95 @@ export function inlineCodeSpans(markdown: string): readonly string[] {
         (match) => match[1] ?? ''
     );
 }
+
+/**
+ * Return the source text of a top-level function's body.
+ * @param fileName - File name used for diagnostics.
+ * @param sourceText - TypeScript module text.
+ * @param functionName - Name of a top-level function declaration.
+ * @returns The body text, or null when the module declares no such function.
+ */
+export function functionBodyText(
+    fileName: string,
+    sourceText: string,
+    functionName: string
+): string | null {
+    const source = ts.createSourceFile(
+        fileName,
+        sourceText,
+        ts.ScriptTarget.ES2021,
+        true
+    );
+
+    for (const statement of source.statements) {
+        if (
+            ts.isFunctionDeclaration(statement) &&
+            statement.name?.text === functionName &&
+            statement.body !== undefined
+        ) {
+            return statement.body.getText(source);
+        }
+    }
+
+    return null;
+}
+
+/**
+ * List the string literal members of a top-level union type alias.
+ * @param fileName - File name used for diagnostics.
+ * @param sourceText - TypeScript module text.
+ * @param typeName - Name of a top-level type alias.
+ * @returns Sorted string members, empty when the alias is missing or not a union of strings.
+ */
+export function stringUnionMembers(
+    fileName: string,
+    sourceText: string,
+    typeName: string
+): readonly string[] {
+    const source = ts.createSourceFile(
+        fileName,
+        sourceText,
+        ts.ScriptTarget.ES2021,
+        true
+    );
+    const members: string[] = [];
+
+    for (const statement of source.statements) {
+        if (
+            ts.isTypeAliasDeclaration(statement) &&
+            statement.name.text === typeName &&
+            ts.isUnionTypeNode(statement.type)
+        ) {
+            for (const member of statement.type.types) {
+                if (
+                    ts.isLiteralTypeNode(member) &&
+                    ts.isStringLiteral(member.literal)
+                ) {
+                    members.push(member.literal.text);
+                }
+            }
+        }
+    }
+
+    return members.sort();
+}
+
+/**
+ * Read the rows of a markdown table as cells, skipping its header and rule.
+ * @param markdown - Markdown text containing one table.
+ * @returns One array of trimmed cells per body row.
+ */
+export function markdownTableRows(
+    markdown: string
+): readonly (readonly string[])[] {
+    return markdown
+        .split('\n')
+        .filter((line) => line.startsWith('|'))
+        .slice(2)
+        .map((line) =>
+            line
+                .slice(1, -1)
+                .split('|')
+                .map((cell) => cell.trim())
+        );
+}
