@@ -296,6 +296,7 @@ e2e/
 ├── receiver.audio.spec.ts   # Live WebCodecs Opus audio over DataChannel (mstg and webaudio)
 ├── receiver.hud.spec.ts     # Intro overlay HUD lifecycle
 ├── receiver.cast-os.spec.ts # Chrome 90 Cast OS profile without WebCodecs or MSTG
+├── receiver.robustness.spec.ts # Status broadcasts, the 12 s start bound and a real stall and resume over a WebRTC loopback
 ├── probe.spec.ts            # Probe page delivering its report by navigation
 └── bundle.spec.ts           # Gzip budgets (36 KB total, 12 KB cold boot) and lazy chunk contracts
 ```
