@@ -132,4 +132,27 @@ describe('DHPP clock packets and createClockSync', () => {
         sync.reset();
         expect(sync.bestSample()).toBeNull();
     });
+
+    test('counts every accepted sample for the life of the tracker, past its window and across reset', () => {
+        const sync = createClockSync(2);
+
+        expect(sync.totalSamples()).toBe(0);
+
+        sync.recordSample(100, 50, 90);
+        sync.recordSample(Number.NaN, 50, 110);
+        expect(sync.totalSamples()).toBe(0);
+
+        sync.recordSample(100, 1000, 110);
+        sync.recordSample(200, 1100, 204);
+        sync.recordSample(300, 1200, 320);
+        expect(sync.summary().samples).toBe(2);
+        expect(sync.totalSamples()).toBe(3);
+
+        sync.reset();
+        expect(sync.summary().samples).toBe(0);
+        expect(sync.totalSamples()).toBe(3);
+
+        sync.recordSample(400, 1300, 415);
+        expect(sync.totalSamples()).toBe(4);
+    });
 });

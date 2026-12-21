@@ -143,7 +143,7 @@ src/
 │   ├── dhwc.ts              # 24-byte DHWC video framing, chunking and 4K60 codec candidates
 │   ├── dhwcReassembly.ts    # Timed bounded frame reassembler and the keyframe request gate
 │   ├── dhwa.ts              # 24-byte DHWA audio packets, AAC AudioSpecificConfig and Opus TOC durations
-│   ├── dhpp.ts              # 32-byte DHPP clock packets and best-of-N clock sync
+│   ├── dhpp.ts              # 32-byte DHPP clock packets, best-of-N clock sync and the lifetime pong count
 │   ├── rollingStats.ts      # Percentiles, rolling sample and FPS windows, roundOrNull
 │   ├── monotonicTimestamp.ts # Strictly increasing microsecond timestamps from host milliseconds
 │   ├── bytes.ts             # Byte equality, zero-copy views and copies
@@ -153,6 +153,7 @@ src/
 │   ├── report.ts            # Report schema, section names, deepFreeze, cycle-safe JSON conversion
 │   ├── reportTarget.ts      # Device label, canonical private-IPv4 report policy, ordered report URL
 │   ├── senderPresence.ts    # When the receiver closes
+│   ├── streamLiveness.ts    # Transport liveness monitor: stalled only after 5 s with no clock pong and no frame
 │   └── webrtcStats.ts       # WebRTC RTCStatsReport extraction (modern + Chrome 90 fallback, media-playout, zero-delta retention) and meta matching
 ├── probe/
 │   ├── types.ts             # ProbeScope and ProbeCancelSignal: browser surface read by the probe
