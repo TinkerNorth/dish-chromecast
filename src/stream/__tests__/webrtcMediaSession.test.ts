@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { DHWA_CODEC_ID, DHWA_FLAG, encodeDhwaPacket } from '../../domain/dhwc';
+import { DHWA_CODEC_ID, DHWA_FLAG, encodeDhwaPacket } from '../../domain/dhwa';
 import {
     createFakeAudioData,
     createFakeDataChannel,

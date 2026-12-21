@@ -1,4 +1,4 @@
-import { createFpsWindow } from '../domain/dhwc';
+import { createFpsWindow } from '../domain/rollingStats';
 import type { StreamIceOutgoing } from '../domain/protocol';
 import type {
     StreamIceInput,

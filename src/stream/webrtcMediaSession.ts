@@ -1,9 +1,6 @@
-import {
-    createClockSync,
-    createFpsWindow,
-    createSampleWindow,
-    decodeDhwaPacket
-} from '../domain/dhwc';
+import { createClockSync } from '../domain/dhpp';
+import { decodeDhwaPacket } from '../domain/dhwa';
+import { createFpsWindow, createSampleWindow } from '../domain/rollingStats';
 import type { WebRtcMediaMetrics } from '../domain/protocol';
 import { describeError } from '../domain/report';
 import {

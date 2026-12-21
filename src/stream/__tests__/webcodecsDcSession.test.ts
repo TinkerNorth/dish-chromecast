@@ -1,14 +1,14 @@
 import { describe, expect, test } from 'vitest';
 import {
-    chunkDhwcFrame,
     DHPP_KIND_PING,
     DHPP_KIND_PONG,
-    DHWA_CODEC_ID,
-    DHWA_FLAG,
+    encodeClockPacket
+} from '../../domain/dhpp';
+import { DHWA_CODEC_ID, DHWA_FLAG, encodeDhwaPacket } from '../../domain/dhwa';
+import {
+    chunkDhwcFrame,
     DHWC_CODEC_ID,
     DHWC_FLAG,
-    encodeClockPacket,
-    encodeDhwaPacket,
     encodeDhwcChunk
 } from '../../domain/dhwc';
 import type { StreamKeyframeOutgoing } from '../../domain/protocol';

@@ -1,22 +1,25 @@
+import { bytesEqual } from '../domain/bytes';
 import {
-    bytesEqual,
     createClockSync,
-    createFpsWindow,
-    createFrameReassembler,
-    createKeyframeRequestGate,
-    createMonotonicTimestampAnchor,
-    createSampleWindow,
     decodeClockPacket,
-    decodeDhwaPacket,
-    decodeDhwcChunk,
-    deriveDhwcCodecCandidates,
     DHPP_KIND_PING,
     DHPP_KIND_PONG,
+    encodeClockPacket
+} from '../domain/dhpp';
+import { decodeDhwaPacket } from '../domain/dhwa';
+import {
+    decodeDhwcChunk,
+    deriveDhwcCodecCandidates,
     DHWC_FLAG,
-    encodeClockPacket,
     lookupDhwcCodec,
     type DhwcFrame
 } from '../domain/dhwc';
+import {
+    createFrameReassembler,
+    createKeyframeRequestGate
+} from '../domain/dhwcReassembly';
+import { createMonotonicTimestampAnchor } from '../domain/monotonicTimestamp';
+import { createFpsWindow, createSampleWindow } from '../domain/rollingStats';
 import {
     isWebCodecsRenderRequest,
     type KeyframeReason,

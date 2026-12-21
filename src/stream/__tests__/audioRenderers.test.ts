@@ -1,11 +1,11 @@
 import { describe, expect, test } from 'vitest';
+import { createClockSync } from '../../domain/dhpp';
 import {
-    createClockSync,
     DHWA_CODEC_ID,
     DHWA_FLAG,
     type DhwaChannels,
     type DhwaPacket
-} from '../../domain/dhwc';
+} from '../../domain/dhwa';
 import {
     createFakeAudioData,
     createFakeStage,

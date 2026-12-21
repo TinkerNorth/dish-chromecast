@@ -1,22 +1,16 @@
 import { describe, expect, test } from 'vitest';
+import { bytesEqual } from '../bytes';
 import {
-    buildAacLcAudioSpecificConfig,
-    bytesEqual,
-    chunkDhwcFrame,
-    computePercentiles,
     createClockSync,
-    createFpsWindow,
-    createFrameReassembler,
-    createKeyframeRequestGate,
-    createMonotonicTimestampAnchor,
-    createSampleWindow,
     decodeClockPacket,
-    decodeDhwaPacket,
-    decodeDhwcChunk,
-    deriveDhwcCodecCandidates,
     DHPP_KIND_PING,
     DHPP_KIND_PONG,
     DHPP_PACKET_BYTES,
+    encodeClockPacket
+} from '../dhpp';
+import {
+    buildAacLcAudioSpecificConfig,
+    decodeDhwaPacket,
     DHWA_CODEC_ID,
     DHWA_FLAG,
     DHWA_HEADER_BYTES,
@@ -25,20 +19,34 @@ import {
     DHWA_MAGIC_2,
     DHWA_MAGIC_3,
     DHWA_MAX_PAYLOAD_BYTES,
+    encodeDhwaPacket,
+    isAdtsFrame,
+    lookupDhwaCodec,
+    parseOpusTocFrameDurationUs
+} from '../dhwa';
+import {
+    chunkDhwcFrame,
+    decodeDhwcChunk,
+    deriveDhwcCodecCandidates,
     DHWC_CODEC_ID,
     DHWC_FLAG,
     DHWC_HEADER_BYTES,
     DHWC_MAX_CHUNK_PAYLOAD,
     DHWC_MAX_MESSAGE_BYTES,
-    encodeClockPacket,
-    encodeDhwaPacket,
     encodeDhwcChunk,
-    isAdtsFrame,
-    lookupDhwaCodec,
-    lookupDhwcCodec,
-    parseOpusTocFrameDurationUs,
-    roundOrNull
+    lookupDhwcCodec
 } from '../dhwc';
+import {
+    createFrameReassembler,
+    createKeyframeRequestGate
+} from '../dhwcReassembly';
+import { createMonotonicTimestampAnchor } from '../monotonicTimestamp';
+import {
+    computePercentiles,
+    createFpsWindow,
+    createSampleWindow,
+    roundOrNull
+} from '../rollingStats';
 
 describe('DHWC codec lookup and rounding helpers', () => {
     test('looks up all supported wire codec ids and returns null for unknown ids', () => {

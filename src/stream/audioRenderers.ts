@@ -1,16 +1,15 @@
+import type { ClockSyncTracker } from '../domain/dhpp';
 import {
     buildAacLcAudioSpecificConfig,
-    createMonotonicTimestampAnchor,
-    createSampleWindow,
     DHWA_CODEC_ID,
     DHWA_FLAG,
     isAdtsFrame,
     lookupDhwaCodec,
     parseOpusTocFrameDurationUs,
-    roundOrNull,
-    type ClockSyncTracker,
     type DhwaPacket
-} from '../domain/dhwc';
+} from '../domain/dhwa';
+import { createMonotonicTimestampAnchor } from '../domain/monotonicTimestamp';
+import { createSampleWindow, roundOrNull } from '../domain/rollingStats';
 import { buildOpusHead, OPUS_SURROUND_5_1 } from '../domain/opusHead';
 import type {
     ResolvedAudioRenderMode,
