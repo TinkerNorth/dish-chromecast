@@ -38,7 +38,10 @@ describe('createWebCodecsRenderer', () => {
 
         await expect(
             createWebCodecsRenderer('2d', env.scope, noCtxStage.port, null)
-        ).rejects.toThrow('2D canvas context unavailable');
+        ).rejects.toMatchObject({
+            message: '2D canvas context unavailable',
+            name: 'NotSupportedError'
+        });
         expect(noCtxStage.clearCalls()).toBe(1);
     });
 
@@ -101,7 +104,10 @@ describe('createWebCodecsRenderer', () => {
                 missingStage.port,
                 null
             )
-        ).rejects.toThrow('WebGL2 context unavailable');
+        ).rejects.toMatchObject({
+            message: 'WebGL2 context unavailable',
+            name: 'NotSupportedError'
+        });
 
         const vertFail = createFakeWebGl2({ failVertex: true });
         const vertStage = createFakeStage({ canvasContext: () => vertFail.gl });
@@ -152,7 +158,10 @@ describe('createWebCodecsRenderer', () => {
 
         await expect(
             createWebCodecsRenderer('webgpu', noGpuEnv.scope, stage.port, null)
-        ).rejects.toThrow('navigator.gpu unavailable');
+        ).rejects.toMatchObject({
+            message: 'navigator.gpu unavailable',
+            name: 'NotSupportedError'
+        });
 
         const nullAdapterEnv = createFakeStreamEnv({
             gpu: {
@@ -168,7 +177,10 @@ describe('createWebCodecsRenderer', () => {
                 stage.port,
                 null
             )
-        ).rejects.toThrow('WebGPU adapter unavailable');
+        ).rejects.toMatchObject({
+            message: 'WebGPU adapter unavailable',
+            name: 'NotSupportedError'
+        });
 
         const gpuNoCtx = createFakeWebGpu();
         const noCtxEnv = createFakeStreamEnv({
@@ -186,7 +198,10 @@ describe('createWebCodecsRenderer', () => {
                 noCtxStage.port,
                 null
             )
-        ).rejects.toThrow('WebGPU canvas context unavailable');
+        ).rejects.toMatchObject({
+            message: 'WebGPU canvas context unavailable',
+            name: 'NotSupportedError'
+        });
         expect(gpuNoCtx.destroyedCount()).toBe(1);
         expect(noCtxStage.clearCalls()).toBe(1);
 
@@ -253,7 +268,10 @@ describe('createWebCodecsRenderer', () => {
 
         await expect(
             createWebCodecsRenderer('mstg', noMstg.scope, stage.port, null)
-        ).rejects.toThrow('MediaStreamTrackGenerator unavailable');
+        ).rejects.toMatchObject({
+            message: 'MediaStreamTrackGenerator unavailable',
+            name: 'NotSupportedError'
+        });
         await expect(
             createWebCodecsRenderer(
                 'mstg',
@@ -261,7 +279,10 @@ describe('createWebCodecsRenderer', () => {
                 stage.port,
                 null
             )
-        ).rejects.toThrow('MediaStreamTrackGenerator unavailable');
+        ).rejects.toMatchObject({
+            message: 'MediaStreamTrackGenerator unavailable',
+            name: 'NotSupportedError'
+        });
 
         const env = createFakeStreamEnv({ mstgDeferWrites: true });
         const renderer = await createWebCodecsRenderer(

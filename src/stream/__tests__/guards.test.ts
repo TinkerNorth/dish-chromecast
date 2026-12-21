@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'vitest';
+import { isNotSupportedError } from '../../domain/report';
 import {
     createFakePeerConnection,
     createFakeStreamEnv,
@@ -26,7 +27,8 @@ import {
     readRenderAttachmentUsage,
     readWebGpuAdapterInfo,
     releaseWebGl2Context,
-    toBinaryBytes
+    toBinaryBytes,
+    unsupportedError
 } from '../guards';
 import type { StreamRtpReceiverLike } from '../types';
 
@@ -179,6 +181,15 @@ describe('stream runtime guards', () => {
                 requestDevice: async () => Promise.resolve(gpuBundle.device)
             }).isFallbackAdapter
         ).toBe(true);
+    });
+
+    test('names what this device cannot do the way the platform does, so the receiver reports it as unsupported', () => {
+        const error = unsupportedError('VideoDecoder is not supported');
+
+        expect(error).toBeInstanceOf(Error);
+        expect(error.name).toBe('NotSupportedError');
+        expect(error.message).toBe('VideoDecoder is not supported');
+        expect(isNotSupportedError(error)).toBe(true);
     });
 
     test('applies receiver latency hints, maps peer states and releases WebGL2 contexts safely', () => {

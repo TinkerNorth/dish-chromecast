@@ -9,7 +9,8 @@ import {
     isEncodedVideoChunkCtor,
     isPeerConnectionCtor,
     isVideoDecoderStatic,
-    probeWebGpuAdapter
+    probeWebGpuAdapter,
+    unsupportedError
 } from './guards';
 import {
     closeDataChannels,
@@ -68,18 +69,20 @@ function requireDcCtors(
     request: StreamStartRequest
 ): DcCtors {
     if (!isPeerConnectionCtor(scope.RTCPeerConnection)) {
-        throw new Error('WebRTC is not supported on this device');
+        throw unsupportedError('WebRTC is not supported on this device');
     }
 
     if (
         !isVideoDecoderStatic(scope.VideoDecoder) ||
         !isEncodedVideoChunkCtor(scope.EncodedVideoChunk)
     ) {
-        throw new Error('VideoDecoder is not supported on this device');
+        throw unsupportedError('VideoDecoder is not supported on this device');
     }
 
     if (!isWebCodecsRenderRequest(request.render)) {
-        throw new Error(`Unsupported WebCodecs renderer: ${request.render}`);
+        throw unsupportedError(
+            `Unsupported WebCodecs renderer: ${request.render}`
+        );
     }
 
     return {

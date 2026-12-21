@@ -15,7 +15,11 @@ import {
     createWebCodecsAudioPipeline,
     type WebCodecsAudioPipeline
 } from './audioRenderers';
-import { isMediaStreamCtor, isPeerConnectionCtor } from './guards';
+import {
+    isMediaStreamCtor,
+    isPeerConnectionCtor,
+    unsupportedError
+} from './guards';
 import {
     closeDataChannels,
     closePeerConnection,
@@ -114,7 +118,7 @@ export function createWebRtcSessionCore(
         !isPeerConnectionCtor(scope.RTCPeerConnection) ||
         !isMediaStreamCtor(scope.MediaStream)
     ) {
-        throw new Error('WebRTC is not supported on this device');
+        throw unsupportedError('WebRTC is not supported on this device');
     }
 
     const pc = new scope.RTCPeerConnection({ iceServers: [] });

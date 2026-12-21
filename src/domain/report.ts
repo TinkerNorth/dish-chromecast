@@ -83,6 +83,17 @@ function singleLine(text: string): string {
 }
 
 /**
+ * Tell whether an error means this device cannot do what was asked, so trying
+ * again the same way cannot help. It follows the platform's own vocabulary: a
+ * DOMException or Error named NotSupportedError.
+ * @param error - Thrown value.
+ * @returns True for a NotSupportedError.
+ */
+export function isNotSupportedError(error: unknown): boolean {
+    return error instanceof Error && error.name === 'NotSupportedError';
+}
+
+/**
  * Describe a thrown value in one line without throwing on null-prototype or
  * otherwise unprintable objects.
  * @param error - Value caught from a rejected promise or a throw.

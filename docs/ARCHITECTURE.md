@@ -126,13 +126,14 @@ src/
 │   └── CNAME                # Custom GitHub Pages host (dish-cast.tinkernorth.com)
 ├── __tests__/               # Architecture contract test (CSP, CastOS CSS, assets, type-only modules, CI, docs)
 ├── app/
-│   ├── receiver.ts          # createReceiver: namespace command dispatch over one ReceiverContext
-│   ├── receiverContext.ts   # Receiver dependencies, the single mutable ReceiverState record, phases and replies
-│   ├── receiverLifecycle.ts # CAF system events, sender presence, leave timer, shutdown and stop
-│   ├── receiverProbe.ts     # Shared cancellable probe runs, cached healthy reports and the waiter cap
-│   ├── receiverStream.ts    # STREAM_START, sender ownership and stream teardown
-│   ├── receiverStreamCommands.ts # STREAM_ANSWER, STREAM_ICE, STREAM_STATS, STREAM_SYNC_DELAY and STREAM_STOP
-│   ├── receiverOverlay.ts   # Generation-guarded HUD refresh loop
+│   ├── receiver.ts          # Coordinator: turns Cast messages, system events, timers and engine callbacks into events; the only writer of the state
+│   ├── receiverRuntime.ts   # Receiver dependencies, the coordinator's working record, the run-to-completion event queue and send
+│   ├── receiverProjection.ts # One notify per transition: memoized screen writes, STATUS broadcast and Cast application state
+│   ├── receiverEffects.ts   # Runs the machine's effects: timers, replies, probe run, listeners; passes stream effects on
+│   ├── receiverStreamEffects.ts # Stream engine effects and the snapshot-reading ICE/keyframe relays that never dispatch
+│   ├── streamHud.ts         # Stats HUD refresh loop over the engine's metrics, behind StreamHudPort
+│   ├── lazyStreamHud.ts     # HUD loaded on its first start, with start supersession
+│   ├── streamParts.ts       # The one module the stream bundle is loaded through: engine, HUD and HUD renderer
 │   ├── lazyProbeRunner.ts   # Probe runner loaded on first demand, shared, retried and cancellable
 │   ├── lazyStreamEngine.ts  # Stream engine loaded on first STREAM_START with start supersession
 │   └── probePage.ts         # Parameters, probe run, on-screen rows, report delivery
@@ -150,6 +151,11 @@ src/
 │   ├── opusHead.ts          # RFC 7845 OpusHead identification header builder for multichannel Opus WebCodecs
 │   ├── overlay.ts           # Pure on-screen stats HUD phase transitions, resolution labels and frozen view models
 │   ├── protocol.ts          # Namespace, table-driven own-property command validation, streaming, keyframe and status message types
+│   ├── receiverState.ts     # Receiver life cycle state, events and effects as data, plus the schedule constants
+│   ├── receiverReducer.ts   # reduceReceiver: the pure, total life cycle machine (system, sender and command events)
+│   ├── receiverStreamReducer.ts # Stream transitions: ownership, generations, start and stall bounds, failure reasons
+│   ├── receiverProbeReducer.ts # Probe transitions: shared run, waiter cap, healthy-report cache, rows
+│   ├── receiverView.ts      # Pure projections: status line, idle screen view, STATUS snapshot and message
 │   ├── report.ts            # Report schema, section names, deepFreeze, cycle-safe JSON conversion
 │   ├── reportTarget.ts      # Device label, canonical private-IPv4 report policy, ordered report URL
 │   ├── senderPresence.ts    # When the receiver closes

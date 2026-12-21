@@ -181,6 +181,8 @@ function createFakeCaf(): FakeCaf {
 const STATUS: OutgoingMessage = {
     phase: 'ready',
     requestId: null,
+    stream: null,
+    streamFailure: null,
     type: 'STATUS',
     version: '0.1.0'
 };

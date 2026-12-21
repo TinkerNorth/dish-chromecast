@@ -105,13 +105,34 @@ test('refuses webcodecs-dc cleanly on a Chrome 90 Cast OS profile and still nego
             { timeout: 10_000 }
         )
         .toEqual({
+            code: 'unsupported',
             message: 'VideoDecoder is not supported on this device',
             requestId: 'wc-start',
             type: 'ERROR'
         });
     await expect(page.locator('#screen')).toBeVisible();
     await expect(page.locator('#streamStage')).toBeHidden();
-    await expect(page.locator('#status')).toHaveText('Ready');
+    await expect(page.locator('#status')).toHaveText(
+        'Stream could not start: VideoDecoder is not supported on this device'
+    );
+    expect(
+        (await page.evaluate(() => window.__testCast?.broadcasts() ?? []))
+            .map((entry) => entry.message)
+            .slice(-1)
+    ).toEqual([
+        {
+            phase: 'ready',
+            requestId: null,
+            stream: null,
+            streamFailure: {
+                message: 'VideoDecoder is not supported on this device',
+                reason: 'unsupported',
+                sessionId: 's-1'
+            },
+            type: 'STATUS',
+            version: expect.any(String)
+        }
+    ]);
 
     await page.evaluate((namespace) => {
         window.__testCast?.deliver(namespace, 'sender-1', {

@@ -35,6 +35,7 @@ export interface SentMessage {
 
 export interface FakeCastRuntimeOptions {
     readonly onStart?: ((namespace: string) => void) | undefined;
+    readonly publishThrows?: Error | undefined;
     readonly sendThrows?: Error | undefined;
 }
 
@@ -97,6 +98,7 @@ export interface FakeStreamEngine {
 }
 
 export interface FakeTimers {
+    readonly fire: (ms: number) => void;
     readonly fireAll: () => void;
     readonly pending: () => number;
     readonly pendingDelays: () => number[];
@@ -206,6 +208,10 @@ export function createFakeCastRuntime(
             },
             broadcastCustomMessage: (namespace, message): void => {
                 broadcasts.push({ message, namespace });
+
+                if (options.publishThrows !== undefined) {
+                    throw options.publishThrows;
+                }
             },
             sendCustomMessage: (namespace, senderId, message): void => {
                 const entry: SentMessage = { message, namespace, senderId };
@@ -218,6 +224,10 @@ export function createFakeCastRuntime(
             },
             setApplicationState: (text): void => {
                 applicationStates.push(text);
+
+                if (options.publishThrows !== undefined) {
+                    throw options.publishThrows;
+                }
             },
             start: (namespace): void => {
                 calls.push('start');
@@ -385,6 +395,7 @@ export function createFakeStreamEngine(
 
 /**
  * Create timers that only fire when the test says so and record every delay.
+ * fire(ms) fires only the pending timers armed with that delay.
  * @returns The fake and its port.
  */
 export function createFakeTimers(): FakeTimers {
@@ -396,6 +407,14 @@ export function createFakeTimers(): FakeTimers {
     let nextId = 1;
 
     return {
+        fire: (ms: number): void => {
+            const due = [...timers].filter(([, entry]) => entry.ms === ms);
+
+            for (const [id, entry] of due) {
+                timers.delete(id);
+                entry.callback();
+            }
+        },
         fireAll: (): void => {
             const due = [...timers.values()];
 

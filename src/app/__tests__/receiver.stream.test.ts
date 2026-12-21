@@ -112,6 +112,8 @@ describe('createReceiver streaming', () => {
         expect(cast.sent[3]?.message).toEqual({
             phase: 'streaming',
             requestId: 'p1',
+            stream: { mode: 'webrtc-media', sessionId: 's-1', stage: 'live' },
+            streamFailure: null,
             type: 'STATUS',
             version: '0.1.0'
         });
@@ -176,6 +178,8 @@ describe('createReceiver streaming', () => {
         expect(cast.sent[7]?.message).toEqual({
             phase: 'ready',
             requestId: 'stop-1',
+            stream: null,
+            streamFailure: null,
             type: 'STATUS',
             version: '0.1.0'
         });
@@ -232,21 +236,25 @@ describe('createReceiver streaming', () => {
 
         expect(cast.sent.slice(1).map((entry) => entry.message)).toEqual([
             {
+                code: 'not-owner',
                 message: 'stream is owned by another sender',
                 requestId: 'hijack-start',
                 type: 'ERROR'
             },
             {
+                code: 'not-owner',
                 message: 'stream is owned by another sender',
                 requestId: 'hijack-ans',
                 type: 'ERROR'
             },
             {
+                code: 'not-owner',
                 message: 'stream is owned by another sender',
                 requestId: 'hijack-ice',
                 type: 'ERROR'
             },
             {
+                code: 'not-owner',
                 message: 'stream is owned by another sender',
                 requestId: 'hijack-stop',
                 type: 'ERROR'
@@ -305,7 +313,7 @@ describe('createReceiver streaming', () => {
             senderId: 's1'
         });
         await flush();
-        expect(screen.statuses.slice(-1)).toEqual(['Streaming']);
+        expect(screen.statuses.slice(-1)).toEqual(['Starting stream']);
 
         cast.emitSenderDisconnected({
             reason: 'other',
@@ -367,6 +375,8 @@ describe('createReceiver streaming', () => {
         expect(cast.sent[0]?.message).toEqual({
             phase: 'starting',
             requestId: 'stop-idle',
+            stream: null,
+            streamFailure: null,
             type: 'STATUS',
             version: '0.1.0'
         });
@@ -397,16 +407,19 @@ describe('createReceiver streaming', () => {
 
         expect(cast.sent.slice(1).map((entry) => entry.message)).toEqual([
             {
+                code: 'inactive-session',
                 message: 'unknown or inactive stream session',
                 requestId: 'ans-none',
                 type: 'ERROR'
             },
             {
+                code: 'inactive-session',
                 message: 'unknown or inactive stream session',
                 requestId: 'ice-none',
                 type: 'ERROR'
             },
             {
+                code: 'engine-error',
                 message: 'stats crash',
                 requestId: 'stats-err',
                 type: 'ERROR'
@@ -444,8 +457,18 @@ describe('createReceiver streaming', () => {
         await flush();
 
         expect(cast.sent.slice(-2).map((entry) => entry.message)).toEqual([
-            { message: 'bad answer', requestId: 'ans-fail', type: 'ERROR' },
-            { message: 'bad ice', requestId: 'ice-fail', type: 'ERROR' }
+            {
+                code: 'engine-error',
+                message: 'bad answer',
+                requestId: 'ans-fail',
+                type: 'ERROR'
+            },
+            {
+                code: 'engine-error',
+                message: 'bad ice',
+                requestId: 'ice-fail',
+                type: 'ERROR'
+            }
         ]);
 
         const failingStart = setup({
@@ -468,6 +491,7 @@ describe('createReceiver streaming', () => {
         expect(failingStart.cast.sent).toEqual([
             {
                 message: {
+                    code: 'start-failed',
                     message: 'no decoder',
                     requestId: 'start-fail',
                     type: 'ERROR'
@@ -476,7 +500,9 @@ describe('createReceiver streaming', () => {
                 senderId: 's1'
             }
         ]);
-        expect(failingStart.screen.statuses.slice(-1)).toEqual(['Ready']);
+        expect(failingStart.screen.statuses.slice(-1)).toEqual([
+            'Stream could not start: no decoder'
+        ]);
         expect(screen.statuses.length).toBeGreaterThan(0);
     });
 
@@ -757,6 +783,7 @@ describe('createReceiver streaming', () => {
             senderId: 's1'
         });
         expect(cast.sent.slice(-1)[0]?.message).toEqual({
+            code: 'inactive-session',
             message: 'unknown or inactive stream session',
             requestId: 'sync-idle',
             type: 'ERROR'
@@ -788,6 +815,7 @@ describe('createReceiver streaming', () => {
             senderId: 's2'
         });
         expect(cast.sent.slice(-1)[0]?.message).toEqual({
+            code: 'not-owner',
             message: 'stream is owned by another sender',
             requestId: 'sync-hijack',
             type: 'ERROR'
@@ -820,6 +848,7 @@ describe('createReceiver streaming', () => {
             senderId: 's1'
         });
         expect(cast.sent.slice(-1)[0]?.message).toEqual({
+            code: 'engine-error',
             message: 'sync update failed',
             requestId: 'sync-err',
             type: 'ERROR'

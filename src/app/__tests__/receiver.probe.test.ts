@@ -149,6 +149,8 @@ describe('createReceiver probing', () => {
                 message: {
                     phase: 'probing',
                     requestId: 'p0',
+                    stream: null,
+                    streamFailure: null,
                     type: 'STATUS',
                     version: '0.1.0'
                 },
@@ -169,6 +171,8 @@ describe('createReceiver probing', () => {
                 message: {
                     phase: 'probing',
                     requestId: 'p0',
+                    stream: null,
+                    streamFailure: null,
                     type: 'STATUS',
                     version: '0.1.0'
                 },
@@ -179,6 +183,8 @@ describe('createReceiver probing', () => {
                 message: {
                     phase: 'probing',
                     requestId: 'p1',
+                    stream: null,
+                    streamFailure: null,
                     type: 'STATUS',
                     version: '0.1.0'
                 },
@@ -203,6 +209,8 @@ describe('createReceiver probing', () => {
         expect(cast.sent.slice(-1)[0]?.message).toEqual({
             phase: 'ready',
             requestId: 'p2',
+            stream: null,
+            streamFailure: null,
             type: 'STATUS',
             version: '0.1.0'
         });
@@ -269,17 +277,31 @@ describe('createReceiver probing', () => {
         await flush();
 
         expect(cast.sent.map((sent) => sent.message)).toEqual([
-            { message: 'sync probe crash', requestId: 'r1', type: 'ERROR' },
+            {
+                code: 'probe-failed',
+                message: 'sync probe crash',
+                requestId: 'r1',
+                type: 'ERROR'
+            },
             {
                 phase: 'starting',
                 requestId: 'p1',
+                stream: null,
+                streamFailure: null,
                 type: 'STATUS',
                 version: '0.1.0'
             },
-            { message: 'async probe crash', requestId: 'r2', type: 'ERROR' },
+            {
+                code: 'probe-failed',
+                message: 'async probe crash',
+                requestId: 'r2',
+                type: 'ERROR'
+            },
             {
                 phase: 'ready',
                 requestId: 'p2',
+                stream: null,
+                streamFailure: null,
                 type: 'STATUS',
                 version: '0.1.0'
             },
@@ -337,6 +359,7 @@ describe('createReceiver probing', () => {
         expect(cast.sent).toEqual([
             {
                 message: {
+                    code: 'probe-busy',
                     message: 'too many pending probe requests',
                     requestId: 'overflow',
                     type: 'ERROR'
@@ -376,6 +399,7 @@ describe('createReceiver probing', () => {
         });
 
         expect(cast.sent[afterFirstBatch]?.message).toEqual({
+            code: 'probe-busy',
             message: 'too many pending probe requests',
             requestId: 'overflow-2',
             type: 'ERROR'

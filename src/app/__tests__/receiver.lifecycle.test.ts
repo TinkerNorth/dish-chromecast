@@ -12,6 +12,7 @@ import {
     createFakeTimers
 } from '../../test/fakes';
 import { createReceiver } from '../receiver';
+import { createStreamHud } from '../streamHud';
 import { REPORT, setup } from './receiver.helpers';
 
 describe('createReceiver lifecycle', () => {
@@ -82,6 +83,8 @@ describe('createReceiver lifecycle', () => {
                 message: {
                     phase: 'starting',
                     requestId: 'p1',
+                    stream: null,
+                    streamFailure: null,
                     type: 'STATUS',
                     version: '0.1.0'
                 },
@@ -92,6 +95,8 @@ describe('createReceiver lifecycle', () => {
                 message: {
                     phase: 'ready',
                     requestId: null,
+                    stream: null,
+                    streamFailure: null,
                     type: 'STATUS',
                     version: '0.1.0'
                 },
@@ -100,6 +105,7 @@ describe('createReceiver lifecycle', () => {
             },
             {
                 message: {
+                    code: 'invalid-command',
                     message: 'unknown message type',
                     requestId: 'r9',
                     type: 'ERROR'
@@ -143,9 +149,7 @@ describe('createReceiver lifecycle', () => {
                         throw new Error('remove custom failed');
                     };
                 },
-                broadcastCustomMessage: (_namespace, message): void => {
-                    sent.push(message);
-                },
+                broadcastCustomMessage: (): void => undefined,
                 sendCustomMessage: (_namespace, _senderId, message): void => {
                     sent.push(message);
                 },
@@ -168,8 +172,12 @@ describe('createReceiver lifecycle', () => {
             const overlay = createFakeOverlayRenderer();
             const receiver = createReceiver({
                 castRuntime,
-                now: () => 1000,
-                overlay: overlay.overlay,
+                hud: createStreamHud({
+                    now: () => 1000,
+                    overlay: overlay.overlay,
+                    streamEngine: stream.port,
+                    timers: timers.port
+                }),
                 renderer: screen.renderer,
                 runProbe: async () => Promise.resolve(REPORT),
                 streamEngine: stream.port,

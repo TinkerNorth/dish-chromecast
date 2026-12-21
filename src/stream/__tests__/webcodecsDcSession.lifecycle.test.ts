@@ -21,6 +21,7 @@ describe('startWebCodecsDcSession', () => {
             dcAudio: false,
             hintMs: null,
             mode: 'webcodecs-dc' as const,
+            onHealth: (): void => undefined,
             onIceCandidate: (): void => undefined,
             onKeyframeRequest: (): void => undefined,
             onRendering: (): void => undefined,
@@ -37,7 +38,10 @@ describe('startWebCodecsDcSession', () => {
                 stage.port,
                 baseRequest
             )
-        ).rejects.toThrow('WebRTC is not supported on this device');
+        ).rejects.toMatchObject({
+            message: 'WebRTC is not supported on this device',
+            name: 'NotSupportedError'
+        });
 
         await expect(
             startWebCodecsDcSession(
@@ -45,7 +49,10 @@ describe('startWebCodecsDcSession', () => {
                 stage.port,
                 baseRequest
             )
-        ).rejects.toThrow('VideoDecoder is not supported on this device');
+        ).rejects.toMatchObject({
+            message: 'VideoDecoder is not supported on this device',
+            name: 'NotSupportedError'
+        });
 
         await expect(
             startWebCodecsDcSession(
@@ -53,14 +60,20 @@ describe('startWebCodecsDcSession', () => {
                 stage.port,
                 baseRequest
             )
-        ).rejects.toThrow('VideoDecoder is not supported on this device');
+        ).rejects.toMatchObject({
+            message: 'VideoDecoder is not supported on this device',
+            name: 'NotSupportedError'
+        });
 
         await expect(
             startWebCodecsDcSession(createFakeStreamEnv().scope, stage.port, {
                 ...baseRequest,
                 render: 'video'
             })
-        ).rejects.toThrow('Unsupported WebCodecs renderer: video');
+        ).rejects.toMatchObject({
+            message: 'Unsupported WebCodecs renderer: video',
+            name: 'NotSupportedError'
+        });
     });
 
     test('releases the renderer, audio pipeline and decoder when a setup step throws after the renderer exists', async () => {
@@ -117,6 +130,7 @@ describe('startWebCodecsDcSession', () => {
                 dcAudio: false,
                 hintMs: null,
                 mode: 'webcodecs-dc',
+                onHealth: () => undefined,
                 onIceCandidate: () => undefined,
                 onKeyframeRequest: () => undefined,
                 onRendering: () => undefined,
@@ -147,6 +161,7 @@ describe('startWebCodecsDcSession', () => {
                 dcAudio: false,
                 hintMs: null,
                 mode: 'webcodecs-dc',
+                onHealth: () => undefined,
                 onIceCandidate: () => undefined,
                 onKeyframeRequest: () => undefined,
                 onRendering: () => undefined,
@@ -190,6 +205,7 @@ describe('startWebCodecsDcSession', () => {
                 dcAudio: false,
                 hintMs: null,
                 mode: 'webcodecs-dc',
+                onHealth: () => undefined,
                 onIceCandidate: () => undefined,
                 onKeyframeRequest: () => undefined,
                 onRendering: () => undefined,

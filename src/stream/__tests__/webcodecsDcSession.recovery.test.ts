@@ -22,6 +22,7 @@ describe('startWebCodecsDcSession', () => {
             dcAudio: false,
             hintMs: null,
             mode: 'webcodecs-dc',
+            onHealth: () => undefined,
             onIceCandidate: () => undefined,
             onKeyframeRequest: (req) => {
                 keyframeRequests.push(req);
@@ -258,6 +259,7 @@ describe('startWebCodecsDcSession', () => {
             dcAudio: false,
             hintMs: null,
             mode: 'webcodecs-dc',
+            onHealth: () => undefined,
             onIceCandidate: () => undefined,
             onKeyframeRequest: () => undefined,
             onRendering: () => undefined,
@@ -349,6 +351,7 @@ describe('startWebCodecsDcSession', () => {
             dcAudio: false,
             hintMs: null,
             mode: 'webcodecs-dc',
+            onHealth: () => undefined,
             onIceCandidate: () => undefined,
             onKeyframeRequest: (req) => {
                 keyframeRequests.push(req);
@@ -560,6 +563,7 @@ describe('startWebCodecsDcSession', () => {
             dcAudio: false,
             hintMs: null,
             mode: 'webcodecs-dc',
+            onHealth: () => undefined,
             onIceCandidate: () => undefined,
             onKeyframeRequest: () => undefined,
             onRendering: () => undefined,

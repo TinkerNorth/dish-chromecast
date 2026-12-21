@@ -1,0 +1,495 @@
+import { describe, expect, test } from 'vitest';
+import type { IncomingCommand } from '../protocol';
+import { reduceReceiver } from '../receiverReducer';
+import type { ReceiverEffect } from '../receiverState';
+import {
+    liveState,
+    readyState,
+    received,
+    run,
+    stalledState,
+    START_COMMAND,
+    startingState
+} from './receiverMachine.helpers';
+
+const STOP_STREAM: readonly ReceiverEffect[] = [
+    { type: 'StopOverlay' },
+    { timer: 'start', type: 'ClearTimer' },
+    { timer: 'stall', type: 'ClearTimer' },
+    { type: 'StopStream' }
+];
+
+const ANSWER: IncomingCommand = {
+    requestId: 'ans-1',
+    sdp: 'v=0',
+    sessionId: 's-1',
+    type: 'STREAM_ANSWER'
+};
+
+const ICE: IncomingCommand = {
+    candidate: 'candidate:1 1 UDP 1 192.0.2.1 5000 typ host',
+    requestId: 'ice-1',
+    sdpMid: '0',
+    sdpMLineIndex: 0,
+    sessionId: 's-1',
+    type: 'STREAM_ICE'
+};
+
+const SYNC: IncomingCommand = {
+    requestId: 'sync-1',
+    type: 'STREAM_SYNC_DELAY',
+    videoSyncDelayMs: 90
+};
+
+const STOP: IncomingCommand = { requestId: 'stop-1', type: 'STREAM_STOP' };
+
+/**
+ * Build the ERROR Send effect a refusal produces.
+ * @param senderId - Recipient sender id.
+ * @param requestId - Correlation id.
+ * @param message - Error text.
+ * @param code - Error code.
+ * @returns Send effect.
+ */
+function refusal(
+    senderId: string,
+    requestId: string,
+    message: string,
+    code: 'inactive-session' | 'not-owner'
+): ReceiverEffect {
+    return {
+        message: { code, message, requestId, type: 'ERROR' },
+        senderId,
+        type: 'Send'
+    };
+}
+
+describe('receiver machine: starting a stream', () => {
+    test('STREAM_START opens a generation-scoped session owned by the sender and bounds its start at twelve seconds', () => {
+        const result = reduceReceiver(
+            readyState(),
+            received('s1', START_COMMAND)
+        );
+
+        expect(result.state.generation).toBe(1);
+        expect(result.state.session).toEqual({
+            generation: 1,
+            mode: 'webcodecs-dc',
+            overlay: 'off',
+            ownerId: 's1',
+            sessionId: 's-1',
+            stage: 'starting'
+        });
+        expect(Object.isFrozen(result.state.session)).toBe(true);
+        expect(result.effects).toEqual([
+            { type: 'StopOverlay' },
+            { timer: 'stall', type: 'ClearTimer' },
+            {
+                command: START_COMMAND,
+                generation: 1,
+                senderId: 's1',
+                sessionId: 's-1',
+                type: 'StartStream'
+            },
+            {
+                delayMs: 12_000,
+                event: { generation: 1, type: 'StreamStartTimedOut' },
+                timer: 'start',
+                type: 'ArmTimer'
+            }
+        ]);
+    });
+
+    test('the owner can restart: a new generation, the old one retired, and no engine stop', () => {
+        const result = reduceReceiver(
+            liveState(),
+            received('s1', {
+                ...START_COMMAND,
+                mode: 'webrtc-media',
+                requestId: 'start-2'
+            })
+        );
+
+        expect(result.state.session).toMatchObject({
+            generation: 2,
+            mode: 'webrtc-media',
+            sessionId: 's-2',
+            stage: 'starting'
+        });
+        expect(result.effects.map((effect) => effect.type)).toEqual([
+            'StopOverlay',
+            'ClearTimer',
+            'StartStream',
+            'ArmTimer'
+        ]);
+    });
+
+    test('a second sender is refused with not-owner on every stream command and nothing changes', () => {
+        const state = liveState();
+
+        for (const command of [START_COMMAND, ANSWER, ICE, SYNC, STOP]) {
+            const result = reduceReceiver(state, received('s2', command));
+
+            expect(result.state, command.type).toBe(state);
+            expect(result.effects, command.type).toEqual([
+                refusal(
+                    's2',
+                    command.requestId ?? '',
+                    'stream is owned by another sender',
+                    'not-owner'
+                )
+            ]);
+        }
+    });
+
+    test('starting a stream forgets the last failure', () => {
+        const failed = run(startingState(), [
+            { generation: 1, type: 'StreamStartTimedOut' }
+        ]).state;
+
+        expect(failed.streamFailure?.reason).toBe('start-timeout');
+        expect(
+            reduceReceiver(failed, received('s2', START_COMMAND)).state
+                .streamFailure
+        ).toBeNull();
+    });
+
+    test('a failed start ends the session and answers the STREAM_START, saying whether another mode could work', () => {
+        const state = startingState();
+        const unsupported = reduceReceiver(state, {
+            generation: 1,
+            message: 'VideoDecoder is not supported on this device',
+            requestId: 'start-1',
+            type: 'StreamStartFailed',
+            unsupported: true
+        });
+        const failed = reduceReceiver(state, {
+            generation: 1,
+            message: 'failed to create SDP offer',
+            requestId: 'start-1',
+            type: 'StreamStartFailed',
+            unsupported: false
+        });
+
+        expect(unsupported.state.session).toBeNull();
+        expect(unsupported.state.generation).toBe(2);
+        expect(unsupported.state.streamFailure).toEqual({
+            message: 'VideoDecoder is not supported on this device',
+            reason: 'unsupported',
+            sessionId: 's-1'
+        });
+        expect(unsupported.effects).toEqual([
+            ...STOP_STREAM,
+            {
+                message: {
+                    code: 'unsupported',
+                    message: 'VideoDecoder is not supported on this device',
+                    requestId: 'start-1',
+                    type: 'ERROR'
+                },
+                senderId: 's1',
+                type: 'Send'
+            }
+        ]);
+        expect(failed.state.streamFailure?.reason).toBe('start-failed');
+        expect(failed.effects.slice(-1)).toEqual([
+            {
+                message: {
+                    code: 'start-failed',
+                    message: 'failed to create SDP offer',
+                    requestId: 'start-1',
+                    type: 'ERROR'
+                },
+                senderId: 's1',
+                type: 'Send'
+            }
+        ]);
+    });
+
+    test('a failed start of a retired generation changes nothing', () => {
+        const state = liveState();
+        const result = reduceReceiver(state, {
+            generation: 7,
+            message: 'late',
+            requestId: 'old',
+            type: 'StreamStartFailed',
+            unsupported: false
+        });
+
+        expect(result.state).toBe(state);
+        expect(result.effects).toEqual([]);
+    });
+});
+
+describe('receiver machine: session commands', () => {
+    test('ANSWER, ICE and SYNC_DELAY from the owner become engine effects stamped with the session', () => {
+        const state = startingState();
+
+        expect(reduceReceiver(state, received('s1', ANSWER))).toEqual({
+            effects: [
+                {
+                    generation: 1,
+                    requestId: 'ans-1',
+                    sdp: 'v=0',
+                    senderId: 's1',
+                    sessionId: 's-1',
+                    type: 'ApplyAnswer'
+                }
+            ],
+            state
+        });
+        expect(reduceReceiver(state, received('s1', ICE))).toEqual({
+            effects: [
+                {
+                    candidate: 'candidate:1 1 UDP 1 192.0.2.1 5000 typ host',
+                    generation: 1,
+                    requestId: 'ice-1',
+                    sdpMid: '0',
+                    sdpMLineIndex: 0,
+                    senderId: 's1',
+                    sessionId: 's-1',
+                    type: 'AddIceCandidate'
+                }
+            ],
+            state
+        });
+        expect(reduceReceiver(state, received('s1', SYNC))).toEqual({
+            effects: [
+                {
+                    requestId: 'sync-1',
+                    senderId: 's1',
+                    sessionId: 's-1',
+                    type: 'SetSyncDelay',
+                    videoSyncDelayMs: 90
+                }
+            ],
+            state
+        });
+    });
+
+    test('ANSWER and ICE for another session, and any session command with no session, are refused as inactive', () => {
+        const state = startingState();
+        const idle = readyState();
+        const inactive = 'unknown or inactive stream session';
+
+        expect(
+            reduceReceiver(
+                state,
+                received('s1', { ...ANSWER, sessionId: 's-9' })
+            ).effects
+        ).toEqual([refusal('s1', 'ans-1', inactive, 'inactive-session')]);
+        expect(
+            reduceReceiver(state, received('s1', { ...ICE, sessionId: 's-9' }))
+                .effects
+        ).toEqual([refusal('s1', 'ice-1', inactive, 'inactive-session')]);
+
+        for (const command of [ANSWER, ICE, SYNC]) {
+            const result = reduceReceiver(idle, received('s1', command));
+
+            expect(result.state, command.type).toBe(idle);
+            expect(result.effects, command.type).toEqual([
+                refusal(
+                    's1',
+                    command.requestId ?? '',
+                    inactive,
+                    'inactive-session'
+                )
+            ]);
+        }
+    });
+
+    test('STREAM_STOP ends the stream, forgets the failure notice and answers with the status', () => {
+        const stopped = reduceReceiver(liveState(), received('s1', STOP));
+        const failed = run(startingState(), [
+            { generation: 1, type: 'StreamStartTimedOut' }
+        ]).state;
+        const acknowledged = reduceReceiver(failed, received('s2', STOP));
+
+        expect(stopped.state.session).toBeNull();
+        expect(stopped.state.generation).toBe(2);
+        expect(stopped.effects).toEqual([
+            ...STOP_STREAM,
+            { requestId: 'stop-1', senderId: 's1', type: 'ReplyStatus' }
+        ]);
+        expect(failed.streamFailure).not.toBeNull();
+        expect(acknowledged.state.streamFailure).toBeNull();
+    });
+
+    test('every start and every stop retires a generation, so session ids never repeat', () => {
+        const result = run(readyState(), [
+            received('s1', STOP),
+            received('s1', START_COMMAND),
+            received('s1', STOP),
+            received('s2', START_COMMAND)
+        ]);
+
+        expect(result.state.generation).toBe(4);
+        expect(result.state.session?.sessionId).toBe('s-4');
+        expect(result.state.session?.ownerId).toBe('s2');
+    });
+});
+
+describe('receiver machine: a running stream', () => {
+    test('the first frame makes the stream live, lifts the start bound and starts the HUD only when asked', () => {
+        const plain = reduceReceiver(startingState(), {
+            generation: 1,
+            type: 'StreamRendering'
+        });
+        const pinned = reduceReceiver(startingState({ overlay: 'pinned' }), {
+            generation: 1,
+            type: 'StreamRendering'
+        });
+
+        expect(plain.state.session?.stage).toBe('live');
+        expect(plain.effects).toEqual([{ timer: 'start', type: 'ClearTimer' }]);
+        expect(pinned.effects).toEqual([
+            { timer: 'start', type: 'ClearTimer' },
+            { generation: 1, mode: 'pinned', type: 'StartOverlay' }
+        ]);
+    });
+
+    test('a second first-frame report and one from a retired generation change nothing', () => {
+        const live = liveState();
+        const starting = startingState();
+
+        expect(
+            reduceReceiver(live, { generation: 1, type: 'StreamRendering' })
+        ).toEqual({ effects: [], state: live });
+        expect(
+            reduceReceiver(starting, { generation: 9, type: 'StreamRendering' })
+        ).toEqual({ effects: [], state: starting });
+        expect(
+            reduceReceiver(readyState(), {
+                generation: 1,
+                type: 'StreamRendering'
+            }).effects
+        ).toEqual([]);
+    });
+
+    test('a stall is bounded at fifteen seconds and ends on the next sign of life', () => {
+        const stalled = reduceReceiver(liveState(), {
+            generation: 1,
+            health: 'stalled',
+            type: 'StreamHealthChanged'
+        });
+        const resumed = reduceReceiver(stalled.state, {
+            generation: 1,
+            health: 'live',
+            type: 'StreamHealthChanged'
+        });
+
+        expect(stalled.state.session?.stage).toBe('stalled');
+        expect(stalled.effects).toEqual([
+            {
+                delayMs: 15_000,
+                event: { generation: 1, type: 'StreamStallTimedOut' },
+                timer: 'stall',
+                type: 'ArmTimer'
+            }
+        ]);
+        expect(resumed.state.session?.stage).toBe('live');
+        expect(resumed.effects).toEqual([
+            { timer: 'stall', type: 'ClearTimer' }
+        ]);
+    });
+
+    test('a stall report is ignored while the stream is still starting or already stalled, and a live report unless it is stalled', () => {
+        const starting = startingState();
+        const stalled = stalledState();
+        const live = liveState();
+
+        expect(
+            reduceReceiver(starting, {
+                generation: 1,
+                health: 'stalled',
+                type: 'StreamHealthChanged'
+            })
+        ).toEqual({ effects: [], state: starting });
+        expect(
+            reduceReceiver(stalled, {
+                generation: 1,
+                health: 'stalled',
+                type: 'StreamHealthChanged'
+            })
+        ).toEqual({ effects: [], state: stalled });
+        expect(
+            reduceReceiver(live, {
+                generation: 1,
+                health: 'live',
+                type: 'StreamHealthChanged'
+            })
+        ).toEqual({ effects: [], state: live });
+        expect(
+            reduceReceiver(live, {
+                generation: 5,
+                health: 'connection-failed',
+                type: 'StreamHealthChanged'
+            })
+        ).toEqual({ effects: [], state: live });
+    });
+
+    test('a failed connection or decoder ends the stream with that reason, whatever its stage', () => {
+        for (const state of [startingState(), liveState(), stalledState()]) {
+            for (const health of [
+                'connection-failed',
+                'decoder-failed'
+            ] as const) {
+                const result = reduceReceiver(state, {
+                    generation: 1,
+                    health,
+                    type: 'StreamHealthChanged'
+                });
+
+                expect(result.state.session).toBeNull();
+                expect(result.state.generation).toBe(2);
+                expect(result.state.streamFailure).toEqual({
+                    message: null,
+                    reason: health,
+                    sessionId: 's-1'
+                });
+                expect(Object.isFrozen(result.state.streamFailure)).toBe(true);
+                expect(result.effects).toEqual(STOP_STREAM);
+            }
+        }
+    });
+
+    test('the start bound ends a stream that is still starting and is ignored once it is live', () => {
+        const timedOut = reduceReceiver(startingState(), {
+            generation: 1,
+            type: 'StreamStartTimedOut'
+        });
+        const live = liveState();
+
+        expect(timedOut.state.session).toBeNull();
+        expect(timedOut.state.streamFailure).toEqual({
+            message: null,
+            reason: 'start-timeout',
+            sessionId: 's-1'
+        });
+        expect(timedOut.effects).toEqual(STOP_STREAM);
+        expect(
+            reduceReceiver(live, { generation: 1, type: 'StreamStartTimedOut' })
+        ).toEqual({ effects: [], state: live });
+        expect(
+            reduceReceiver(startingState(), {
+                generation: 4,
+                type: 'StreamStartTimedOut'
+            }).effects
+        ).toEqual([]);
+    });
+
+    test('the stall bound ends a stream that is still stalled and is ignored after it resumed', () => {
+        const timedOut = reduceReceiver(stalledState(), {
+            generation: 1,
+            type: 'StreamStallTimedOut'
+        });
+        const live = liveState();
+
+        expect(timedOut.state.session).toBeNull();
+        expect(timedOut.state.streamFailure?.reason).toBe('stall-timeout');
+        expect(timedOut.effects).toEqual(STOP_STREAM);
+        expect(
+            reduceReceiver(live, { generation: 1, type: 'StreamStallTimedOut' })
+        ).toEqual({ effects: [], state: live });
+    });
+});

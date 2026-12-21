@@ -53,6 +53,21 @@ const WEBGL2_METHODS = Object.freeze([
 ] as const);
 
 /**
+ * Build the error for something this device cannot do. It carries the
+ * platform's own name for that, NotSupportedError, so the receiver can tell a
+ * sender that asking again the same way cannot help.
+ * @param message - What is not supported.
+ * @returns Error named NotSupportedError.
+ */
+export function unsupportedError(message: string): Error {
+    const error = new Error(message);
+
+    error.name = 'NotSupportedError';
+
+    return error;
+}
+
+/**
  * Tell whether an unknown value is a non-null object.
  * @param value - Candidate value.
  * @returns True when value is a non-null object.
