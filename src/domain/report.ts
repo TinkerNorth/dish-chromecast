@@ -164,6 +164,24 @@ function convertContainer(value: object, seen: WeakSet<object>): JsonValue {
 }
 
 /**
+ * Convert a Date to its ISO string. An object that merely inherits from
+ * Date.prototype has no time value (getTime() throws), so it is not a Date.
+ * @param value - Object passing instanceof Date.
+ * @returns ISO string, 'Invalid Date', or null for a non-Date impostor.
+ */
+function convertDate(value: Date): string | null {
+    let time: number;
+
+    try {
+        time = value.getTime();
+    } catch {
+        return null;
+    }
+
+    return Number.isNaN(time) ? 'Invalid Date' : value.toISOString();
+}
+
+/**
  * Convert an object into frozen JSON data: Dates become ISO strings, Errors
  * their description, typed arrays arrays of their items, and any other object
  * a JSON array or object.
@@ -172,10 +190,10 @@ function convertContainer(value: object, seen: WeakSet<object>): JsonValue {
  * @returns Frozen JSON data.
  */
 function convertObject(value: object, seen: WeakSet<object>): JsonValue {
-    if (value instanceof Date) {
-        return Number.isNaN(value.getTime())
-            ? 'Invalid Date'
-            : value.toISOString();
+    const date = value instanceof Date ? convertDate(value) : null;
+
+    if (date !== null) {
+        return date;
     }
 
     if (value instanceof Error) {

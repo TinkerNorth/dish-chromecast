@@ -154,7 +154,7 @@ function pickNum(
  * @param currCount - Current cumulative denominator.
  * @param prevCount - Previous cumulative denominator.
  * @param scale - Multiplier (for example 1000 to convert seconds to ms).
- * @returns Per-item scaled delta, or null when unavailable or non-monotonic.
+ * @returns Per-item scaled delta, or null when unavailable, non-monotonic or not finite.
  */
 export function computeDeltaPerCount(
     currTotal: number | null,
@@ -179,7 +179,9 @@ export function computeDeltaPerCount(
         return null;
     }
 
-    return (totalDelta / countDelta) * scale;
+    const rate = (totalDelta / countDelta) * scale;
+
+    return Number.isFinite(rate) ? rate : null;
 }
 
 interface CumulativeRateStep {

@@ -17,6 +17,17 @@ describe('computeDeltaPerCount', () => {
         expect(computeDeltaPerCount(1, 0, 10, 10, 1000)).toBeNull();
         expect(computeDeltaPerCount(0.5, 1.0, 20, 10, 1000)).toBeNull();
     });
+
+    test('returns null instead of NaN or Infinity for non-finite or overflowing inputs', () => {
+        expect(
+            computeDeltaPerCount(Number.POSITIVE_INFINITY, 0, 2, 1)
+        ).toBeNull();
+        expect(computeDeltaPerCount(1, 0, Number.NaN, 0)).toBeNull();
+        expect(computeDeltaPerCount(1, 0, 2, 1, Number.NaN)).toBeNull();
+        expect(
+            computeDeltaPerCount(Number.MAX_VALUE, -Number.MAX_VALUE, 2, 1)
+        ).toBeNull();
+    });
 });
 
 describe('extractWebRtcStats', () => {
