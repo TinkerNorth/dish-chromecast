@@ -22,6 +22,11 @@ export type FakeCastCall =
     | 'stopApplication'
     | 'subscribeSystemEvents';
 
+export interface BroadcastMessage {
+    readonly message: OutgoingMessage;
+    readonly namespace: string;
+}
+
 export interface SentMessage {
     readonly message: OutgoingMessage;
     readonly namespace: string;
@@ -34,6 +39,8 @@ export interface FakeCastRuntimeOptions {
 }
 
 export interface FakeCastRuntime {
+    readonly applicationStates: string[];
+    readonly broadcasts: BroadcastMessage[];
     readonly calls: FakeCastCall[];
     readonly deliver: (message: CastCustomMessage, namespace?: string) => void;
     readonly emitReady: (senders: number) => void;
@@ -105,6 +112,8 @@ export interface FakeTimers {
 export function createFakeCastRuntime(
     options: FakeCastRuntimeOptions = {}
 ): FakeCastRuntime {
+    const applicationStates: string[] = [];
+    const broadcasts: BroadcastMessage[] = [];
     const calls: FakeCastCall[] = [];
     const sent: SentMessage[] = [];
     const startedWith: string[] = [];
@@ -140,6 +149,8 @@ export function createFakeCastRuntime(
     };
 
     return {
+        applicationStates,
+        broadcasts,
         calls,
         deliver: (message, namespace = DISH_NAMESPACE): void => {
             const listeners = messageListeners.get(namespace);
@@ -193,6 +204,9 @@ export function createFakeCastRuntime(
                     listeners.delete(listener);
                 };
             },
+            broadcastCustomMessage: (namespace, message): void => {
+                broadcasts.push({ message, namespace });
+            },
             sendCustomMessage: (namespace, senderId, message): void => {
                 const entry: SentMessage = { message, namespace, senderId };
 
@@ -201,6 +215,9 @@ export function createFakeCastRuntime(
                 if (sendThrows !== undefined) {
                     throw sendThrows;
                 }
+            },
+            setApplicationState: (text): void => {
+                applicationStates.push(text);
             },
             start: (namespace): void => {
                 calls.push('start');

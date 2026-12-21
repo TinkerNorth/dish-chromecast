@@ -148,11 +148,11 @@ function subscribeCafSystemEvents(
 
 /**
  * Create the live Google Cast CAF v3 runtime adapter. Empty sender ids are
- * rejected before calling CAF so replies never broadcast to every sender, send
- * failures caused by a sender leaving before a reply are swallowed because no
- * recipient remains, and removeCustomMessageListener failures (CAF throws if
- * the system is not ready or the namespace is inactive) are swallowed during
- * cleanup.
+ * rejected before calling CAF so replies never broadcast to every sender (a
+ * broadcast is its own explicit call), send failures caused by a sender
+ * leaving before a reply are swallowed because no recipient remains, and
+ * removeCustomMessageListener failures (CAF throws if the system is not ready
+ * or the namespace is inactive) are swallowed during cleanup.
  * @param caf - Injected Google Cast CAF global namespace.
  * @returns Frozen CastRuntimePort backed by CastReceiverContext.
  */
@@ -177,6 +177,17 @@ export function createCafRuntime(caf: CafGlobal): CastRuntimePort {
                 }
             };
         },
+        broadcastCustomMessage: (
+            namespace: string,
+            message: OutgoingMessage
+        ): void => {
+            try {
+                context.sendCustomMessage(namespace, undefined, message);
+            } catch {
+                // CAF throws with no sender connected or while shutting
+                // down; a status nobody can receive is not an error.
+            }
+        },
         sendCustomMessage: (
             namespace: string,
             senderId: string,
@@ -191,6 +202,14 @@ export function createCafRuntime(caf: CafGlobal): CastRuntimePort {
             } catch {
                 // CAF throws when the sender left before the reply; no
                 // recipient remains to receive or report the failure.
+            }
+        },
+        setApplicationState: (text: string): void => {
+            try {
+                context.setApplicationState(text);
+            } catch {
+                // CAF throws while shutting down; the sender card then keeps
+                // the text it already shows.
             }
         },
         start: (namespace: string): void => {

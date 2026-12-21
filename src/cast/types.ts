@@ -39,9 +39,10 @@ export interface CafContextLike {
     ) => void;
     readonly sendCustomMessage: (
         namespace: string,
-        senderId: string,
+        senderId: string | undefined,
         message: unknown
     ) => void;
+    readonly setApplicationState: (statusText: string) => void;
     readonly start: (options?: CafReceiverOptionsLike) => unknown;
     readonly stop: () => void;
 }
@@ -92,11 +93,16 @@ export interface CastRuntimePort {
         namespace: string,
         listener: (message: CastCustomMessage) => void
     ) => () => void;
+    readonly broadcastCustomMessage: (
+        namespace: string,
+        message: OutgoingMessage
+    ) => void;
     readonly sendCustomMessage: (
         namespace: string,
         senderId: string,
         message: OutgoingMessage
     ) => void;
+    readonly setApplicationState: (text: string) => void;
     readonly start: (namespace: string) => void;
     readonly stopApplication: () => void;
     readonly subscribeSystemEvents: (

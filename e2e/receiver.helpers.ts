@@ -23,6 +23,11 @@ export interface ListenerCounts {
     readonly system: number;
 }
 
+export interface BroadcastMessage {
+    readonly message: Readonly<Record<string, unknown>>;
+    readonly namespace: string;
+}
+
 export interface SentMessage {
     readonly message: Readonly<Record<string, unknown>>;
     readonly namespace: string;
@@ -30,6 +35,8 @@ export interface SentMessage {
 }
 
 export interface TestCast {
+    readonly applicationStates: () => string[];
+    readonly broadcasts: () => BroadcastMessage[];
     readonly deliver: (
         namespace: string,
         senderId: string,

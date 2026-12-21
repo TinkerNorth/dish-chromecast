@@ -33,10 +33,17 @@ interface FakeCaf {
     >;
     readonly sendCustomMessage: ReturnType<
         typeof vi.fn<
-            (namespace: string, senderId: string, message: unknown) => void
+            (
+                namespace: string,
+                senderId: string | undefined,
+                message: unknown
+            ) => void
         >
     >;
     readonly senders: CafSenderLike[];
+    readonly setApplicationState: ReturnType<
+        typeof vi.fn<(statusText: string) => void>
+    >;
     readonly started: (CafReceiverOptionsLike | undefined)[];
     readonly stop: ReturnType<typeof vi.fn<() => void>>;
     readonly systemListeners: Map<CafEventType, Set<(event: object) => void>>;
@@ -59,8 +66,13 @@ function createFakeCaf(): FakeCaf {
     const started: (CafReceiverOptionsLike | undefined)[] = [];
     const sendCustomMessage =
         vi.fn<
-            (namespace: string, senderId: string, message: unknown) => void
+            (
+                namespace: string,
+                senderId: string | undefined,
+                message: unknown
+            ) => void
         >();
+    const setApplicationState = vi.fn<(statusText: string) => void>();
     const stop = vi.fn<() => void>();
 
     const customSet = (
@@ -118,6 +130,7 @@ function createFakeCaf(): FakeCaf {
             systemSet(type).delete(listener);
         },
         sendCustomMessage,
+        setApplicationState,
         start: (options?: CafReceiverOptionsLike): void => {
             started.push(options);
         },
@@ -158,6 +171,7 @@ function createFakeCaf(): FakeCaf {
         removeCustomMessageListener,
         sendCustomMessage,
         senders,
+        setApplicationState,
         started,
         stop,
         systemListeners
@@ -279,6 +293,42 @@ describe('createCafRuntime', () => {
         expect(fake.sendCustomMessage.mock.calls).toEqual([
             ['urn:x-cast:test', 's1', STATUS],
             ['urn:x-cast:test', 's2', STATUS]
+        ]);
+    });
+
+    test('broadcasts to every sender with an undefined sender id and swallows broadcast errors', () => {
+        const fake = createFakeCaf();
+        const runtime = createCafRuntime(fake.caf);
+
+        runtime.broadcastCustomMessage('urn:x-cast:test', STATUS);
+        fake.sendCustomMessage.mockImplementationOnce(() => {
+            throw new Error('system not ready');
+        });
+
+        expect(() => {
+            runtime.broadcastCustomMessage('urn:x-cast:test', STATUS);
+        }).not.toThrow();
+        expect(fake.sendCustomMessage.mock.calls).toEqual([
+            ['urn:x-cast:test', undefined, STATUS],
+            ['urn:x-cast:test', undefined, STATUS]
+        ]);
+    });
+
+    test('sets the application state text and swallows errors from a CAF that is shutting down', () => {
+        const fake = createFakeCaf();
+        const runtime = createCafRuntime(fake.caf);
+
+        runtime.setApplicationState('Streaming');
+        fake.setApplicationState.mockImplementationOnce(() => {
+            throw new Error('system not ready');
+        });
+
+        expect(() => {
+            runtime.setApplicationState('Ready');
+        }).not.toThrow();
+        expect(fake.setApplicationState.mock.calls).toEqual([
+            ['Streaming'],
+            ['Ready']
         ]);
     });
 

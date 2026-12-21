@@ -143,9 +143,13 @@ describe('createReceiver lifecycle', () => {
                         throw new Error('remove custom failed');
                     };
                 },
+                broadcastCustomMessage: (_namespace, message): void => {
+                    sent.push(message);
+                },
                 sendCustomMessage: (_namespace, _senderId, message): void => {
                     sent.push(message);
                 },
+                setApplicationState: (): void => undefined,
                 start: (): void => {
                     onStart?.();
                 },
