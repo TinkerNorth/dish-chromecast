@@ -81,14 +81,14 @@ export interface AudioPipelineRuntime extends AudioPipelineCore {
  * @param scope - Injected browser scope.
  * @param sink - Audio output sink receiving decoded AudioData.
  * @param clockSync - Shared DHPP clock sync tracker.
- * @returns Frozen AudioPipelineCore with a fresh mutable state record.
+ * @returns AudioPipelineCore with a fresh mutable state record.
  */
 export function createAudioPipelineCore(
     scope: StreamScope,
     sink: StreamAudioSink,
     clockSync: ClockSyncTracker
 ): AudioPipelineCore {
-    return Object.freeze({
+    return {
         arrivalE2eWindow: createSampleWindow(AUDIO_METRIC_WINDOW_SIZE),
         clockSync,
         decodeWindow: createSampleWindow(AUDIO_METRIC_WINDOW_SIZE),
@@ -114,7 +114,7 @@ export function createAudioPipelineCore(
             observedFrameStepUs: OPUS_DEFAULT_FRAME_STEP_US
         },
         timestampAnchor: createMonotonicTimestampAnchor()
-    });
+    };
 }
 
 /**
@@ -454,12 +454,12 @@ function recordExplicitDescription(
 ): void {
     const nextDesc = new Uint8Array(packet.payload);
 
-    state.explicitDescription = Object.freeze({
+    state.explicitDescription = {
         channels: packet.channels,
         codec: packet.codec,
         description: nextDesc,
         sampleRate: packet.sampleRate
-    });
+    };
 
     if (
         matchesConfigured(state, packet) &&

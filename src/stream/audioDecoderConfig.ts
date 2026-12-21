@@ -77,7 +77,7 @@ export function defaultFrameStepUs(
  * stereo Opus or ADTS AAC, and an AAC-LC AudioSpecificConfig for raw AAC.
  * @param explicit - Last explicit DESC payload with its stream parameters, or null.
  * @param packet - Packet that triggers configuration.
- * @returns Frozen description resolution; valid is false for unsupported AAC rates.
+ * @returns Description resolution; valid is false for unsupported AAC rates.
  */
 export function resolveAudioDescription(
     explicit: ExplicitAudioDescription | null,
@@ -88,24 +88,24 @@ export function resolveAudioDescription(
         explicit.channels === packet.channels &&
         explicit.sampleRate === packet.sampleRate
     ) {
-        return Object.freeze({
+        return {
             description: explicit.description,
             valid: true
-        });
+        };
     }
 
     if (packet.codec === DHWA_CODEC_ID.OPUS) {
-        return Object.freeze({
+        return {
             description:
                 packet.channels === 6
                     ? buildOpusHead(OPUS_SURROUND_5_1, packet.sampleRate)
                     : null,
             valid: true
-        });
+        };
     }
 
     if (isAdtsFrame(packet.payload)) {
-        return Object.freeze({ description: null, valid: true });
+        return { description: null, valid: true };
     }
 
     const asc = buildAacLcAudioSpecificConfig(
@@ -113,7 +113,7 @@ export function resolveAudioDescription(
         packet.channels
     );
 
-    return Object.freeze({ description: asc, valid: asc !== null });
+    return { description: asc, valid: asc !== null };
 }
 
 /**

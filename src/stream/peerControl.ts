@@ -1,6 +1,7 @@
 import { createFpsWindow } from '../domain/rollingStats';
 import type { StreamIceOutgoing } from '../domain/protocol';
 import type {
+    StreamDataChannelLike,
     StreamIceInput,
     StreamPeerConnectionLike,
     StreamScope
@@ -182,4 +183,38 @@ export function createRafTracker(scope: StreamScope): RafTracker {
             }
         }
     });
+}
+
+/**
+ * Detach handlers from and close every session DataChannel, then forget them.
+ * close() can throw while a channel is already closing; its handlers are
+ * detached first, so teardown continues with the next channel.
+ * @param channels - Session DataChannels.
+ */
+export function closeDataChannels(channels: Set<StreamDataChannelLike>): void {
+    for (const channel of channels) {
+        channel.onopen = null;
+        channel.onmessage = null;
+
+        try {
+            channel.close();
+        } catch {
+            continue;
+        }
+    }
+
+    channels.clear();
+}
+
+/**
+ * Detach every RTCPeerConnection handler and close the connection.
+ * @param pc - Session peer connection.
+ */
+export function closePeerConnection(pc: StreamPeerConnectionLike): void {
+    pc.onicecandidate = null;
+    pc.ondatachannel = null;
+    pc.ontrack = null;
+    pc.onconnectionstatechange = null;
+    pc.oniceconnectionstatechange = null;
+    pc.close();
 }

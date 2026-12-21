@@ -11,7 +11,12 @@ import {
     isVideoDecoderStatic,
     probeWebGpuAdapter
 } from './guards';
-import { createPeerIceControl, type PeerIceControl } from './peerControl';
+import {
+    closeDataChannels,
+    closePeerConnection,
+    createPeerIceControl,
+    type PeerIceControl
+} from './peerControl';
 import { createWebCodecsRenderer } from './renderers';
 import {
     closeDecoderSafely,
@@ -19,11 +24,7 @@ import {
     type DcContext,
     type DcDeps
 } from './webcodecsDcContext';
-import {
-    closeDcChannels,
-    openDcChannels,
-    sweepExpiredFrames
-} from './webcodecsDcChannels';
+import { openDcChannels, sweepExpiredFrames } from './webcodecsDcChannels';
 import { createDcContext } from './webcodecsDcDecoder';
 import { readDcMetricsSnapshot } from './webcodecsDcMetrics';
 import {
@@ -81,12 +82,12 @@ function requireDcCtors(
         throw new Error(`Unsupported WebCodecs renderer: ${request.render}`);
     }
 
-    return Object.freeze({
+    return {
         EncodedVideoChunkCtor: scope.EncodedVideoChunk,
         PeerConnectionCtor: scope.RTCPeerConnection,
         renderRequest: request.render,
         VideoDecoderCtor: scope.VideoDecoder
-    });
+    };
 }
 
 /**
@@ -96,7 +97,7 @@ function requireDcCtors(
  * @param stage - Stage container port.
  * @param request - Normalized stream start parameters.
  * @param clockSync - Shared DHPP clock sync tracker.
- * @returns Frozen audio pipeline handle and init error.
+ * @returns Audio pipeline handle and init error.
  */
 function startDcAudio(
     scope: StreamScope,
@@ -105,11 +106,11 @@ function startDcAudio(
     clockSync: ClockSyncTracker
 ): DcAudio {
     if (!request.audio) {
-        return Object.freeze({ initError: null, pipeline: null });
+        return { initError: null, pipeline: null };
     }
 
     try {
-        return Object.freeze({
+        return {
             initError: null,
             pipeline: createWebCodecsAudioPipeline(
                 request.audioRender,
@@ -117,12 +118,12 @@ function startDcAudio(
                 stage,
                 clockSync
             )
-        });
+        };
     } catch (error) {
-        return Object.freeze({
+        return {
             initError: describeError(error),
             pipeline: null
-        });
+        };
     }
 }
 
@@ -179,13 +180,8 @@ function stopDcSession(ctx: DcContext, pc: StreamPeerConnectionLike): void {
 
     clearDelayedFrames(ctx);
     closePendingRaf(ctx.state);
-    closeDcChannels(ctx);
-    pc.onicecandidate = null;
-    pc.ondatachannel = null;
-    pc.ontrack = null;
-    pc.onconnectionstatechange = null;
-    pc.oniceconnectionstatechange = null;
-    pc.close();
+    closeDataChannels(ctx.channels);
+    closePeerConnection(pc);
     releaseDcContext(ctx);
 }
 
@@ -273,7 +269,7 @@ export async function startWebCodecsDcSession(
         probedAdapter
     );
     const clockSync = createClockSync(CLOCK_SYNC_WINDOW);
-    const deps: DcDeps = Object.freeze({
+    const deps: DcDeps = {
         audio: startDcAudio(scope, stage, request, clockSync),
         clockSync,
         EncodedVideoChunkCtor: ctors.EncodedVideoChunkCtor,
@@ -281,7 +277,7 @@ export async function startWebCodecsDcSession(
         request,
         scope,
         VideoDecoderCtor: ctors.VideoDecoderCtor
-    });
+    };
     const ctx = runOrRelease(
         () => createDcContext(deps),
         () => {

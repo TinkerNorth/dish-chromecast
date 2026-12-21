@@ -16,7 +16,12 @@ import {
     type WebCodecsAudioPipeline
 } from './audioRenderers';
 import { isMediaStreamCtor, isPeerConnectionCtor } from './guards';
-import { createRafTracker, type RafTracker } from './peerControl';
+import {
+    closeDataChannels,
+    closePeerConnection,
+    createRafTracker,
+    type RafTracker
+} from './peerControl';
 import type {
     StreamDataChannelLike,
     StreamMediaStreamLike,
@@ -98,7 +103,7 @@ function createDcAudioPipeline(
  * @param scope - Injected browser scope.
  * @param stage - Stage container port.
  * @param request - Normalized stream start parameters.
- * @returns Frozen WebRtcSessionCore.
+ * @returns WebRtcSessionCore.
  */
 export function createWebRtcSessionCore(
     scope: StreamScope,
@@ -124,7 +129,7 @@ export function createWebRtcSessionCore(
         ? createDcAudioPipeline(scope, stage, request, clockSync)
         : { audioInitError: null, audioPipeline: null };
 
-    return Object.freeze({
+    return {
         channels: new Set<StreamDataChannelLike>(),
         clockSync,
         e2eWindow: createSampleWindow(METRIC_WINDOW_SIZE),
@@ -151,7 +156,7 @@ export function createWebRtcSessionCore(
         },
         useDcAudio,
         video
-    });
+    };
 }
 
 /**
@@ -177,35 +182,6 @@ export function notifyRendering(core: WebRtcSessionCore): void {
 
     core.state.rendered = true;
     core.request.onRendering();
-}
-
-/**
- * Detach and close a DataChannel during teardown.
- * @param channel - Session DataChannel.
- */
-function closeChannel(channel: StreamDataChannelLike): void {
-    channel.onopen = null;
-    channel.onmessage = null;
-
-    try {
-        channel.close();
-    } catch {
-        // close() can throw while the channel is already closing; its
-        // handlers are detached, so teardown continues with the next one.
-    }
-}
-
-/**
- * Detach every peer connection handler and close the connection.
- * @param pc - Session peer connection.
- */
-function closePeerConnection(pc: StreamPeerConnectionLike): void {
-    pc.onicecandidate = null;
-    pc.ondatachannel = null;
-    pc.ontrack = null;
-    pc.onconnectionstatechange = null;
-    pc.oniceconnectionstatechange = null;
-    pc.close();
 }
 
 /**
@@ -236,11 +212,7 @@ export function stopWebRtcSession(core: WebRtcSessionCore): void {
         scope.clearInterval(id);
     }
 
-    for (const channel of core.channels) {
-        closeChannel(channel);
-    }
-
-    core.channels.clear();
+    closeDataChannels(core.channels);
 
     for (const track of core.mediaStream.getTracks()) {
         track.stop?.();

@@ -193,7 +193,7 @@ function handleDecoderError(
  * @returns Session context.
  */
 export function createDcContext(deps: DcDeps): DcContext {
-    const decoderEvents: DcDecoderEvents = Object.freeze({
+    const decoderEvents: DcDecoderEvents = {
         onError: (instance: StreamVideoDecoderLike): void => {
             handleDecoderError(ctx, instance);
         },
@@ -203,8 +203,8 @@ export function createDcContext(deps: DcDeps): DcContext {
         ): void => {
             handleDecoderOutput(ctx, instance, frame);
         }
-    });
-    const ctx: DcContext = Object.freeze({
+    };
+    const ctx: DcContext = {
         ...deps,
         arrivalE2eWindow: createSampleWindow(METRIC_WINDOW_SIZE),
         channels: new Set<StreamDataChannelLike>(),
@@ -228,7 +228,7 @@ export function createDcContext(deps: DcDeps): DcContext {
             spawnDecoder(deps.VideoDecoderCtor, decoderEvents)
         ),
         videoTimestampAnchor: createMonotonicTimestampAnchor()
-    });
+    };
 
     return ctx;
 }

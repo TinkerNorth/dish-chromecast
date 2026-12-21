@@ -42,7 +42,7 @@ interface WebRtcTrackEvent {
  * Add the recvonly video transceiver and, for RTP audio, the recvonly audio
  * transceiver pinned to a 0 ms latency floor.
  * @param core - WebRTC session core.
- * @returns Frozen transceiver pair.
+ * @returns Transceiver pair.
  */
 function addMediaTransceivers(core: WebRtcSessionCore): WebRtcTransceivers {
     const { pc, request } = core;
@@ -59,7 +59,7 @@ function addMediaTransceivers(core: WebRtcSessionCore): WebRtcTransceivers {
         applyReceiverLatencyHint(audio.receiver, 0);
     }
 
-    return Object.freeze({ audio, video });
+    return { audio, video };
 }
 
 /**

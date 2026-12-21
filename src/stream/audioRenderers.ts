@@ -117,12 +117,12 @@ export function createWebCodecsAudioPipeline(
     const decoderCtor = scope.AudioDecoder;
     const sink = createAudioSink(requestedRender, scope, stage);
     const core = createAudioPipelineCore(scope, sink, clockSync);
-    const rt: AudioPipelineRuntime = Object.freeze({
+    const rt: AudioPipelineRuntime = {
         ...core,
         chunkCtor: scope.EncodedAudioChunk,
         decoder: constructAudioDecoder(decoderCtor, core),
         decoderCtor
-    });
+    };
 
     return Object.freeze({
         destroy: (): void => {

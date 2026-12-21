@@ -294,22 +294,3 @@ export function openDcChannels(
         attachRemoteChannel(ctx, event.channel);
     };
 }
-
-/**
- * Detach handlers from and close every tracked DataChannel.
- * @param ctx - Session context.
- */
-export function closeDcChannels(ctx: DcContext): void {
-    for (const channel of ctx.channels) {
-        channel.onopen = null;
-        channel.onmessage = null;
-
-        try {
-            channel.close();
-        } catch {
-            continue;
-        }
-    }
-
-    ctx.channels.clear();
-}
