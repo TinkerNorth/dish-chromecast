@@ -23,12 +23,27 @@ export const OVERLAY_INTRO_HOLD_MS = 8000;
 export const OVERLAY_INTRO_FADE_MS = 1200;
 export const OVERLAY_REFRESH_MS = 500;
 
+const OVERLAY_TITLE = 'Dish';
+
 const HIDDEN_OVERLAY_MODEL: OverlayViewModel = Object.freeze({
     badges: Object.freeze([]),
     lines: Object.freeze([]),
     phase: 'hidden',
-    title: 'Dish'
+    title: OVERLAY_TITLE
 });
+
+const PENDING_MODE_BADGES: Readonly<Record<StreamMode, string>> = Object.freeze(
+    {
+        'webcodecs-dc': 'WC-DC',
+        'webrtc-media': 'WEBRTC'
+    }
+);
+
+const AUDIO_SINK_BADGES: Readonly<Record<ResolvedAudioRenderMode, string>> =
+    Object.freeze({
+        mstg: 'MSTG',
+        webaudio: 'WA'
+    });
 
 export type OverlayPhase = 'fading' | 'hidden' | 'visible';
 
@@ -107,16 +122,10 @@ function formatAudioBadge(metrics: DcAudioMetricsFields): string | null {
 
     const codec = metrics.audioCodec.toUpperCase();
     const layout = metrics.audioChannels === 6 ? '5.1' : '2.0';
-    const sink =
-        metrics.audioRender === 'mstg'
-            ? 'MSTG'
-            : metrics.audioRender === 'webaudio'
-              ? 'WA'
-              : null;
 
-    return sink === null
+    return metrics.audioRender === null
         ? `${codec} ${layout}`
-        : `${codec} ${layout} \u00b7 ${sink}`;
+        : `${codec} ${layout} \u00b7 ${AUDIO_SINK_BADGES[metrics.audioRender]}`;
 }
 
 /**
@@ -227,6 +236,122 @@ export function formatOverlayResolution(
 }
 
 /**
+ * Build the visible view model shown before the first metrics arrive.
+ * @param snapshot - Latest stream metrics snapshot without metrics.
+ * @param phase - Visible or fading HUD phase.
+ * @returns Frozen OverlayViewModel with the mode badge and stream state.
+ */
+function buildPendingViewModel(
+    snapshot: OverlayMetricsSnapshot,
+    phase: OverlayPhase
+): OverlayViewModel {
+    const badge =
+        snapshot.mode === null ? null : PENDING_MODE_BADGES[snapshot.mode];
+
+    return Object.freeze({
+        badges: Object.freeze(badge === null ? [] : [badge]),
+        lines: Object.freeze([`STATE ${snapshot.state.toUpperCase()}`]),
+        phase,
+        title: OVERLAY_TITLE
+    });
+}
+
+/**
+ * Append the codec, resolution and audio badges shared by both stream modes.
+ * @param leading - Mode-specific leading badges.
+ * @param metrics - Active stream metrics.
+ * @returns Frozen badge list.
+ */
+function withMediaBadges(
+    leading: readonly string[],
+    metrics: WebCodecsDcMetrics | WebRtcMediaMetrics
+): readonly string[] {
+    const optional = [
+        metrics.codec === null ? null : formatVideoCodecBadge(metrics.codec),
+        formatOverlayResolution(metrics.frameWidth, metrics.frameHeight),
+        formatAudioBadge(metrics)
+    ].filter((badge): badge is string => badge !== null);
+
+    return Object.freeze([...leading, ...optional]);
+}
+
+/**
+ * Format the WebRTC receiver-side audio jitter buffer line used when no
+ * DataChannel audio is active.
+ * @param metrics - Active WebRTC media metrics.
+ * @returns Formatted audio jitter buffer line, or null when unavailable.
+ */
+function formatWebRtcAudioLine(metrics: WebRtcMediaMetrics): string | null {
+    if (
+        metrics.audioJbDelayMs === null &&
+        metrics.audioPlayoutDelayMs === null
+    ) {
+        return null;
+    }
+
+    const outPart =
+        metrics.audioPlayoutDelayMs === null
+            ? ''
+            : `  OUT ${formatMs(metrics.audioPlayoutDelayMs)}`;
+
+    return `AUD JB ${formatMs(metrics.audioJbDelayMs)}${outPart}`;
+}
+
+/**
+ * Build the visible view model for a WebCodecs DataChannel session.
+ * @param metrics - Active WebCodecs DataChannel metrics.
+ * @param phase - Visible or fading HUD phase.
+ * @returns Frozen OverlayViewModel.
+ */
+function buildDcViewModel(
+    metrics: WebCodecsDcMetrics,
+    phase: OverlayPhase
+): OverlayViewModel {
+    const lines = [
+        `FPS ${formatFps(metrics.fps)}  E2E ${formatMs(metrics.presentE2eP50Ms ?? metrics.arrivalE2eP50Ms)}  RTT ${formatMs(metrics.rttMs)}`,
+        `DEC ${formatMs(metrics.decodeP50Ms)}  DRAW ${formatMs(metrics.drawP50Ms)}  DROP ${metrics.framesDropped}  Q ${metrics.qMax}  IDR ${metrics.keyframeRequests}`,
+        formatDcAudioLine(metrics)
+    ].filter((line): line is string => line !== null);
+
+    return Object.freeze({
+        badges: withMediaBadges(
+            [
+                metrics.unorderedVideo ? 'WC-DC U' : 'WC-DC',
+                metrics.render.toUpperCase()
+            ],
+            metrics
+        ),
+        lines: Object.freeze(lines),
+        phase,
+        title: OVERLAY_TITLE
+    });
+}
+
+/**
+ * Build the visible view model for a WebRTC media session.
+ * @param metrics - Active WebRTC media metrics.
+ * @param phase - Visible or fading HUD phase.
+ * @returns Frozen OverlayViewModel.
+ */
+function buildWebRtcViewModel(
+    metrics: WebRtcMediaMetrics,
+    phase: OverlayPhase
+): OverlayViewModel {
+    const lines = [
+        `FPS ${formatFps(metrics.fps ?? metrics.rvfcFps)}  E2E ${formatMs(metrics.e2eP50Ms)}  RTT ${formatMs(metrics.rttMs)}`,
+        `DEC ${formatMs(metrics.decodeMs)}  JB ${formatMs(metrics.jbDelayMs)}  DROP ${metrics.framesDropped ?? 0}`,
+        formatDcAudioLine(metrics) ?? formatWebRtcAudioLine(metrics)
+    ].filter((line): line is string => line !== null);
+
+    return Object.freeze({
+        badges: withMediaBadges(['WEBRTC', 'VIDEO'], metrics),
+        lines: Object.freeze(lines),
+        phase,
+        title: OVERLAY_TITLE
+    });
+}
+
+/**
  * Build a deeply frozen view model for the on-screen stream stats HUD.
  * @param mode - Requested overlay display mode.
  * @param snapshot - Latest stream metrics snapshot.
@@ -239,120 +364,17 @@ export function buildOverlayViewModel(
     elapsedSinceRenderMs: number | null
 ): OverlayViewModel {
     const phase = computeOverlayPhase(mode, elapsedSinceRenderMs);
-    const title = 'Dish';
+    const { metrics } = snapshot;
 
     if (phase === 'hidden') {
         return HIDDEN_OVERLAY_MODEL;
     }
 
-    const { metrics } = snapshot;
-
     if (metrics === null) {
-        const badges: string[] = [];
-
-        if (snapshot.mode === 'webcodecs-dc') {
-            badges.push('WC-DC');
-        } else if (snapshot.mode === 'webrtc-media') {
-            badges.push('WEBRTC');
-        }
-
-        return Object.freeze({
-            badges: Object.freeze(badges),
-            lines: Object.freeze([`STATE ${snapshot.state.toUpperCase()}`]),
-            phase,
-            title
-        });
+        return buildPendingViewModel(snapshot, phase);
     }
 
-    if (isWebCodecsDcMetrics(metrics)) {
-        const badges: string[] = [
-            metrics.unorderedVideo ? 'WC-DC U' : 'WC-DC',
-            metrics.render.toUpperCase()
-        ];
-
-        if (metrics.codec !== null) {
-            badges.push(formatVideoCodecBadge(metrics.codec));
-        }
-
-        const resolution = formatOverlayResolution(
-            metrics.frameWidth,
-            metrics.frameHeight
-        );
-
-        if (resolution !== null) {
-            badges.push(resolution);
-        }
-
-        const audioBadge = formatAudioBadge(metrics);
-
-        if (audioBadge !== null) {
-            badges.push(audioBadge);
-        }
-
-        const lines: string[] = [
-            `FPS ${formatFps(metrics.fps)}  E2E ${formatMs(metrics.presentE2eP50Ms ?? metrics.arrivalE2eP50Ms)}  RTT ${formatMs(metrics.rttMs)}`,
-            `DEC ${formatMs(metrics.decodeP50Ms)}  DRAW ${formatMs(metrics.drawP50Ms)}  DROP ${metrics.framesDropped}  Q ${metrics.qMax}  IDR ${metrics.keyframeRequests}`
-        ];
-
-        const dcAudioLine = formatDcAudioLine(metrics);
-
-        if (dcAudioLine !== null) {
-            lines.push(dcAudioLine);
-        }
-
-        return Object.freeze({
-            badges: Object.freeze(badges),
-            lines: Object.freeze(lines),
-            phase,
-            title
-        });
-    }
-
-    const badges: string[] = ['WEBRTC', 'VIDEO'];
-
-    if (metrics.codec !== null) {
-        badges.push(formatVideoCodecBadge(metrics.codec));
-    }
-
-    const resolution = formatOverlayResolution(
-        metrics.frameWidth,
-        metrics.frameHeight
-    );
-
-    if (resolution !== null) {
-        badges.push(resolution);
-    }
-
-    const audioBadge = formatAudioBadge(metrics);
-
-    if (audioBadge !== null) {
-        badges.push(audioBadge);
-    }
-
-    const lines: string[] = [
-        `FPS ${formatFps(metrics.fps ?? metrics.rvfcFps)}  E2E ${formatMs(metrics.e2eP50Ms)}  RTT ${formatMs(metrics.rttMs)}`,
-        `DEC ${formatMs(metrics.decodeMs)}  JB ${formatMs(metrics.jbDelayMs)}  DROP ${metrics.framesDropped ?? 0}`
-    ];
-    const dcAudioLine = formatDcAudioLine(metrics);
-
-    if (dcAudioLine !== null) {
-        lines.push(dcAudioLine);
-    } else if (
-        metrics.audioJbDelayMs !== null ||
-        metrics.audioPlayoutDelayMs !== null
-    ) {
-        const outPart =
-            metrics.audioPlayoutDelayMs === null
-                ? ''
-                : `  OUT ${formatMs(metrics.audioPlayoutDelayMs)}`;
-
-        lines.push(`AUD JB ${formatMs(metrics.audioJbDelayMs)}${outPart}`);
-    }
-
-    return Object.freeze({
-        badges: Object.freeze(badges),
-        lines: Object.freeze(lines),
-        phase,
-        title
-    });
+    return isWebCodecsDcMetrics(metrics)
+        ? buildDcViewModel(metrics, phase)
+        : buildWebRtcViewModel(metrics, phase);
 }

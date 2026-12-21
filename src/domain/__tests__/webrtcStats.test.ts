@@ -418,6 +418,79 @@ describe('extractWebRtcStats', () => {
         expect(empty.framesDecoded).toBeNull();
         expect(empty.rttMs).toBeNull();
     });
+
+    test('ignores inbound-rtp reports of unknown kind and non-remote or audio track reports', () => {
+        const stats = new Map<string, unknown>([
+            [
+                'rtp-other',
+                { framesDecoded: 1, kind: 'data', type: 'inbound-rtp' }
+            ],
+            [
+                'track-local',
+                {
+                    framesDecoded: 2,
+                    kind: 'video',
+                    remoteSource: false,
+                    type: 'track'
+                }
+            ],
+            [
+                'track-audio',
+                {
+                    framesDecoded: 3,
+                    kind: 'audio',
+                    remoteSource: true,
+                    type: 'track'
+                }
+            ]
+        ]);
+        const result = extractWebRtcStats(stats, null, 1000);
+
+        expect(result.framesDecoded).toBeNull();
+        expect(result.audioJbDelayMs).toBeNull();
+        expect(result.cursor.audio).toBeNull();
+    });
+
+    test('ignores candidate pairs that are neither nominated nor succeeded', () => {
+        const stats = new Map<string, unknown>([
+            [
+                'pair-ok',
+                {
+                    currentRoundTripTime: 0.004,
+                    nominated: false,
+                    state: 'succeeded',
+                    type: 'candidate-pair'
+                }
+            ],
+            [
+                'pair-probing',
+                {
+                    currentRoundTripTime: 0.5,
+                    nominated: false,
+                    state: 'in-progress',
+                    type: 'candidate-pair'
+                }
+            ]
+        ]);
+
+        expect(extractWebRtcStats(stats, null, 1000).rttMs).toBe(4);
+        expect(
+            extractWebRtcStats(
+                new Map<string, unknown>([
+                    [
+                        'pair-failed',
+                        {
+                            currentRoundTripTime: 0.5,
+                            state: 'failed',
+                            type: 'candidate-pair'
+                        }
+                    ]
+                ]),
+                null,
+                1000
+            ).rttMs
+        ).toBeNull();
+    });
 });
 
 describe('parseMetaChannelMessage', () => {

@@ -126,6 +126,74 @@ function isTypedArray(
 }
 
 /**
+ * Convert a container object (array or plain object) into frozen JSON data,
+ * tracking it on the active recursion stack so reference cycles become
+ * '[Circular]'.
+ * @param value - Array or plain object.
+ * @param seen - Active ancestor objects on the current recursion path.
+ * @returns Frozen JSON array or object, or '[Circular]'.
+ */
+function convertContainer(value: object, seen: WeakSet<object>): JsonValue {
+    if (seen.has(value)) {
+        return '[Circular]';
+    }
+
+    seen.add(value);
+
+    try {
+        if (Array.isArray(value)) {
+            return Object.freeze(
+                Array.from(value, (item: unknown): JsonValue =>
+                    item === undefined ? null : convertToJson(item, seen)
+                )
+            );
+        }
+
+        const fields: [string, JsonValue][] = [];
+
+        for (const [key, field] of Object.entries(value)) {
+            if (field !== undefined) {
+                fields.push([key, convertToJson(field, seen)]);
+            }
+        }
+
+        return Object.freeze(Object.fromEntries(fields));
+    } finally {
+        seen.delete(value);
+    }
+}
+
+/**
+ * Convert an object into frozen JSON data: Dates become ISO strings, Errors
+ * their description, typed arrays arrays of their items, and any other object
+ * a JSON array or object.
+ * @param value - Non-null object.
+ * @param seen - Active ancestor objects on the current recursion path.
+ * @returns Frozen JSON data.
+ */
+function convertObject(value: object, seen: WeakSet<object>): JsonValue {
+    if (value instanceof Date) {
+        return Number.isNaN(value.getTime())
+            ? 'Invalid Date'
+            : value.toISOString();
+    }
+
+    if (value instanceof Error) {
+        return describeError(value);
+    }
+
+    if (isTypedArray(value)) {
+        return Object.freeze(
+            Array.from(value, (item: unknown): JsonValue =>
+                convertToJson(item, seen)
+            )
+        );
+    }
+
+    return convertContainer(value, seen);
+}
+
+/**
  * Recursively convert an unknown value into frozen plain JSON data while
  * breaking reference cycles on the active recursion stack.
  * @param value - Value of unknown shape.
@@ -146,53 +214,7 @@ function convertToJson(value: unknown, seen: WeakSet<object>): JsonValue {
     }
 
     if (typeof value === 'object') {
-        if (value instanceof Date) {
-            return Number.isNaN(value.getTime())
-                ? 'Invalid Date'
-                : value.toISOString();
-        }
-
-        if (value instanceof Error) {
-            return describeError(value);
-        }
-
-        if (isTypedArray(value)) {
-            const items: JsonValue[] = [];
-
-            for (const item of value) {
-                items.push(convertToJson(item, seen));
-            }
-
-            return Object.freeze(items);
-        }
-
-        if (seen.has(value)) {
-            return '[Circular]';
-        }
-
-        seen.add(value);
-
-        try {
-            if (Array.isArray(value)) {
-                return Object.freeze(
-                    Array.from(value, (item: unknown): JsonValue =>
-                        item === undefined ? null : convertToJson(item, seen)
-                    )
-                );
-            }
-
-            const fields: [string, JsonValue][] = [];
-
-            for (const [key, field] of Object.entries(value)) {
-                if (field !== undefined) {
-                    fields.push([key, convertToJson(field, seen)]);
-                }
-            }
-
-            return Object.freeze(Object.fromEntries(fields));
-        } finally {
-            seen.delete(value);
-        }
+        return convertObject(value, seen);
     }
 
     return typeof value === 'bigint' ? value.toString() : typeof value;

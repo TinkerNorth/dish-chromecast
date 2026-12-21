@@ -9,6 +9,7 @@ const MAX_SDP_CHARS = 65_536;
 const MAX_SDP_MID_CHARS = 256;
 const MAX_SDP_MLINE_INDEX = 65_535;
 const MAX_VIDEO_SYNC_DELAY_MS = 500;
+const SESSION_ID_ERROR = 'sessionId must be 1-64 letters, digits or _.:-';
 
 export type CommandType =
     | 'PING'
@@ -391,6 +392,255 @@ function isValidVideoSyncDelayMs(value: unknown): value is number {
 }
 
 /**
+ * Tell whether a value is a boolean.
+ * @param value - Candidate field value.
+ * @returns True for true or false.
+ */
+function isBoolean(value: unknown): value is boolean {
+    return typeof value === 'boolean';
+}
+
+/**
+ * Tell whether a value is a valid latency hint in [0, 4000] milliseconds.
+ * @param value - Candidate hintMs field.
+ * @returns True for finite numbers between 0 and 4000 inclusive.
+ */
+function isValidHintMs(value: unknown): value is number {
+    return (
+        typeof value === 'number' &&
+        Number.isFinite(value) &&
+        value >= 0 &&
+        value <= MAX_HINT_MS
+    );
+}
+
+/**
+ * Tell whether a value is a valid ICE sdpMid string.
+ * @param value - Candidate sdpMid field.
+ * @returns True for strings of at most 256 characters.
+ */
+function isValidSdpMid(value: unknown): value is string {
+    return typeof value === 'string' && value.length <= MAX_SDP_MID_CHARS;
+}
+
+/**
+ * Tell whether a value is a valid ICE sdpMLineIndex integer in [0, 65535].
+ * @param value - Candidate sdpMLineIndex field.
+ * @returns True for integers between 0 and 65535 inclusive.
+ */
+function isValidSdpMLineIndex(value: unknown): value is number {
+    return (
+        typeof value === 'number' &&
+        Number.isInteger(value) &&
+        value >= 0 &&
+        value <= MAX_SDP_MLINE_INDEX
+    );
+}
+
+/**
+ * Validation rule for an optional command field: absent (undefined or null)
+ * takes the fallback, a valid value passes through, anything else is refused
+ * with the rule's error.
+ */
+interface OptionalField<T> {
+    readonly error: string;
+    readonly fallback: T;
+    readonly isValid: (value: unknown) => value is T;
+    readonly key: string;
+}
+
+const PRESENT_FIELD: OptionalField<StreamPresentMode> = Object.freeze({
+    error: 'present must be immediate or raf',
+    fallback: 'immediate',
+    isValid: isStreamPresentMode,
+    key: 'present'
+});
+
+const AUDIO_FIELD: OptionalField<boolean> = Object.freeze({
+    error: 'audio must be a boolean',
+    fallback: false,
+    isValid: isBoolean,
+    key: 'audio'
+});
+
+const AUDIO_RENDER_FIELD: OptionalField<WebCodecsAudioRenderMode> =
+    Object.freeze({
+        error: 'audioRender must be auto, mstg or webaudio',
+        fallback: 'auto',
+        isValid: isWebCodecsAudioRenderMode,
+        key: 'audioRender'
+    });
+
+const OVERLAY_FIELD: OptionalField<StreamOverlayMode> = Object.freeze({
+    error: 'overlay must be off, intro or pinned',
+    fallback: 'off',
+    isValid: isStreamOverlayMode,
+    key: 'overlay'
+});
+
+const UNORDERED_VIDEO_FIELD: OptionalField<boolean> = Object.freeze({
+    error: 'unorderedVideo must be a boolean',
+    fallback: false,
+    isValid: isBoolean,
+    key: 'unorderedVideo'
+});
+
+const DC_AUDIO_FIELD: OptionalField<boolean> = Object.freeze({
+    error: 'dcAudio must be a boolean',
+    fallback: false,
+    isValid: isBoolean,
+    key: 'dcAudio'
+});
+
+const HINT_MS_FIELD: OptionalField<number | null> = Object.freeze({
+    error: 'hintMs must be a finite number between 0 and 4000',
+    fallback: null,
+    isValid: isValidHintMs,
+    key: 'hintMs'
+});
+
+const VIDEO_SYNC_DELAY_FIELD: OptionalField<number> = Object.freeze({
+    error: 'videoSyncDelayMs must be an integer between 0 and 500',
+    fallback: 0,
+    isValid: isValidVideoSyncDelayMs,
+    key: 'videoSyncDelayMs'
+});
+
+const SDP_MID_FIELD: OptionalField<string | null> = Object.freeze({
+    error: 'sdpMid must be a string or null',
+    fallback: null,
+    isValid: isValidSdpMid,
+    key: 'sdpMid'
+});
+
+const SDP_MLINE_INDEX_FIELD: OptionalField<number | null> = Object.freeze({
+    error: 'sdpMLineIndex must be an integer between 0 and 65535',
+    fallback: null,
+    isValid: isValidSdpMLineIndex,
+    key: 'sdpMLineIndex'
+});
+
+const RENDER_ERRORS: Readonly<Record<StreamMode, string>> = Object.freeze({
+    'webcodecs-dc':
+        'render must be auto, 2d, webgl2, webgpu or mstg for webcodecs-dc',
+    'webrtc-media': 'render must be auto or video for webrtc-media'
+});
+
+/**
+ * Read an optional command field through its validation rule.
+ * @param data - Plain command record.
+ * @param field - Validation rule for the field.
+ * @returns The fallback when absent, the value when valid, or undefined when malformed.
+ */
+function readOptional<T>(
+    data: Readonly<Record<string, unknown>>,
+    field: OptionalField<T>
+): T | undefined {
+    const raw = readOwn(data, field.key);
+
+    if (raw === undefined || raw === null) {
+        return field.fallback;
+    }
+
+    return field.isValid(raw) ? raw : undefined;
+}
+
+/**
+ * Resolve the requested render mode for a stream mode. WebRTC media always
+ * renders through a video element; WebCodecs accepts auto or a concrete mode.
+ * @param mode - Validated stream mode.
+ * @param raw - The command's render field.
+ * @returns Resolved render mode, or null when it is not valid for the mode.
+ */
+function readRender(mode: StreamMode, raw: unknown): StreamRenderMode | null {
+    const absent = raw === undefined || raw === null || raw === 'auto';
+
+    if (mode === 'webrtc-media') {
+        return absent || raw === 'video' ? 'video' : null;
+    }
+
+    if (absent) {
+        return 'auto';
+    }
+
+    return isWebCodecsRenderMode(raw) ? raw : null;
+}
+
+type StreamStartOptions = Omit<
+    StreamStartCommand,
+    'mode' | 'render' | 'requestId' | 'type'
+>;
+
+/**
+ * Read the optional STREAM_START fields in their documented validation order,
+ * stopping at the first malformed one.
+ * @param data - Plain command record.
+ * @returns The resolved options, or the error of the first malformed field.
+ */
+function readStreamStartOptions(
+    data: Readonly<Record<string, unknown>>
+): StreamStartOptions | string {
+    const present = readOptional(data, PRESENT_FIELD);
+
+    if (present === undefined) {
+        return PRESENT_FIELD.error;
+    }
+
+    const audio = readOptional(data, AUDIO_FIELD);
+
+    if (audio === undefined) {
+        return AUDIO_FIELD.error;
+    }
+
+    const audioRender = readOptional(data, AUDIO_RENDER_FIELD);
+
+    if (audioRender === undefined) {
+        return AUDIO_RENDER_FIELD.error;
+    }
+
+    const overlay = readOptional(data, OVERLAY_FIELD);
+
+    if (overlay === undefined) {
+        return OVERLAY_FIELD.error;
+    }
+
+    const unorderedVideo = readOptional(data, UNORDERED_VIDEO_FIELD);
+
+    if (unorderedVideo === undefined) {
+        return UNORDERED_VIDEO_FIELD.error;
+    }
+
+    const dcAudio = readOptional(data, DC_AUDIO_FIELD);
+
+    if (dcAudio === undefined) {
+        return DC_AUDIO_FIELD.error;
+    }
+
+    const hintMs = readOptional(data, HINT_MS_FIELD);
+
+    if (hintMs === undefined) {
+        return HINT_MS_FIELD.error;
+    }
+
+    const videoSyncDelayMs = readOptional(data, VIDEO_SYNC_DELAY_FIELD);
+
+    if (videoSyncDelayMs === undefined) {
+        return VIDEO_SYNC_DELAY_FIELD.error;
+    }
+
+    return {
+        audio,
+        audioRender,
+        dcAudio,
+        hintMs,
+        overlay,
+        present,
+        unorderedVideo,
+        videoSyncDelayMs
+    };
+}
+
+/**
  * Parse and validate a STREAM_START command payload.
  * @param data - Plain command record.
  * @param requestId - Validated requestId.
@@ -406,151 +656,32 @@ function parseStreamStart(
         return refuse('mode must be webrtc-media or webcodecs-dc', requestId);
     }
 
-    const renderRaw = readOwn(data, 'render');
-    let render: StreamRenderMode;
+    const render = readRender(mode, readOwn(data, 'render'));
 
-    if (mode === 'webrtc-media') {
-        if (
-            renderRaw === undefined ||
-            renderRaw === null ||
-            renderRaw === 'auto' ||
-            renderRaw === 'video'
-        ) {
-            render = 'video';
-        } else {
-            return refuse(
-                'render must be auto or video for webrtc-media',
-                requestId
-            );
-        }
-    } else if (
-        renderRaw === undefined ||
-        renderRaw === null ||
-        renderRaw === 'auto'
-    ) {
-        render = 'auto';
-    } else if (isWebCodecsRenderMode(renderRaw)) {
-        render = renderRaw;
-    } else {
-        return refuse(
-            'render must be auto, 2d, webgl2, webgpu or mstg for webcodecs-dc',
-            requestId
-        );
+    if (render === null) {
+        return refuse(RENDER_ERRORS[mode], requestId);
     }
 
-    const presentRaw = readOwn(data, 'present');
-    let present: StreamPresentMode;
+    const options = readStreamStartOptions(data);
 
-    if (presentRaw === undefined || presentRaw === null) {
-        present = 'immediate';
-    } else if (isStreamPresentMode(presentRaw)) {
-        present = presentRaw;
-    } else {
-        return refuse('present must be immediate or raf', requestId);
-    }
-
-    const audioRaw = readOwn(data, 'audio');
-    let audio: boolean;
-
-    if (audioRaw === undefined || audioRaw === null) {
-        audio = false;
-    } else if (typeof audioRaw === 'boolean') {
-        audio = audioRaw;
-    } else {
-        return refuse('audio must be a boolean', requestId);
-    }
-
-    const audioRenderRaw = readOwn(data, 'audioRender');
-    let audioRender: WebCodecsAudioRenderMode;
-
-    if (audioRenderRaw === undefined || audioRenderRaw === null) {
-        audioRender = 'auto';
-    } else if (isWebCodecsAudioRenderMode(audioRenderRaw)) {
-        audioRender = audioRenderRaw;
-    } else {
-        return refuse('audioRender must be auto, mstg or webaudio', requestId);
-    }
-
-    const overlayRaw = readOwn(data, 'overlay');
-    let overlay: StreamOverlayMode;
-
-    if (overlayRaw === undefined || overlayRaw === null) {
-        overlay = 'off';
-    } else if (isStreamOverlayMode(overlayRaw)) {
-        overlay = overlayRaw;
-    } else {
-        return refuse('overlay must be off, intro or pinned', requestId);
-    }
-
-    const unorderedVideoRaw = readOwn(data, 'unorderedVideo');
-    let unorderedVideo: boolean;
-
-    if (unorderedVideoRaw === undefined || unorderedVideoRaw === null) {
-        unorderedVideo = false;
-    } else if (typeof unorderedVideoRaw === 'boolean') {
-        unorderedVideo = unorderedVideoRaw;
-    } else {
-        return refuse('unorderedVideo must be a boolean', requestId);
-    }
-
-    const dcAudioRaw = readOwn(data, 'dcAudio');
-    let dcAudio: boolean;
-
-    if (dcAudioRaw === undefined || dcAudioRaw === null) {
-        dcAudio = false;
-    } else if (typeof dcAudioRaw === 'boolean') {
-        dcAudio = dcAudioRaw;
-    } else {
-        return refuse('dcAudio must be a boolean', requestId);
-    }
-
-    const hintRaw = readOwn(data, 'hintMs');
-    let hintMs: number | null;
-
-    if (hintRaw === undefined || hintRaw === null) {
-        hintMs = null;
-    } else if (
-        typeof hintRaw === 'number' &&
-        Number.isFinite(hintRaw) &&
-        hintRaw >= 0 &&
-        hintRaw <= MAX_HINT_MS
-    ) {
-        hintMs = hintRaw;
-    } else {
-        return refuse(
-            'hintMs must be a finite number between 0 and 4000',
-            requestId
-        );
-    }
-
-    const videoSyncDelayRaw = readOwn(data, 'videoSyncDelayMs');
-    let videoSyncDelayMs: number;
-
-    if (videoSyncDelayRaw === undefined || videoSyncDelayRaw === null) {
-        videoSyncDelayMs = 0;
-    } else if (isValidVideoSyncDelayMs(videoSyncDelayRaw)) {
-        videoSyncDelayMs = videoSyncDelayRaw;
-    } else {
-        return refuse(
-            'videoSyncDelayMs must be an integer between 0 and 500',
-            requestId
-        );
+    if (typeof options === 'string') {
+        return refuse(options, requestId);
     }
 
     return Object.freeze({
         command: Object.freeze({
-            audio,
-            audioRender,
-            dcAudio,
-            hintMs,
+            audio: options.audio,
+            audioRender: options.audioRender,
+            dcAudio: options.dcAudio,
+            hintMs: options.hintMs,
             mode,
-            overlay,
-            present,
+            overlay: options.overlay,
+            present: options.present,
             render,
             requestId,
             type: 'STREAM_START',
-            unorderedVideo,
-            videoSyncDelayMs
+            unorderedVideo: options.unorderedVideo,
+            videoSyncDelayMs: options.videoSyncDelayMs
         }),
         ok: true
     });
@@ -569,10 +700,7 @@ function parseStreamSyncDelay(
     const videoSyncDelayRaw = readOwn(data, 'videoSyncDelayMs');
 
     if (!isValidVideoSyncDelayMs(videoSyncDelayRaw)) {
-        return refuse(
-            'videoSyncDelayMs must be an integer between 0 and 500',
-            requestId
-        );
+        return refuse(VIDEO_SYNC_DELAY_FIELD.error, requestId);
     }
 
     return Object.freeze({
@@ -598,10 +726,7 @@ function parseStreamAnswer(
     const sessionId = readSessionId(readOwn(data, 'sessionId'));
 
     if (sessionId === null) {
-        return refuse(
-            'sessionId must be 1-64 letters, digits or _.:-',
-            requestId
-        );
+        return refuse(SESSION_ID_ERROR, requestId);
     }
 
     const sdp = readOwn(data, 'sdp');
@@ -626,6 +751,22 @@ function parseStreamAnswer(
 }
 
 /**
+ * Read a required ICE candidate field. Null and the empty string both signal
+ * end-of-candidates; an absent field is malformed.
+ * @param raw - The command's candidate field.
+ * @returns The candidate, null for end-of-candidates, or undefined when malformed.
+ */
+function readCandidate(raw: unknown): string | null | undefined {
+    if (raw === null || raw === '') {
+        return null;
+    }
+
+    return typeof raw === 'string' && raw.length <= MAX_CANDIDATE_CHARS
+        ? raw
+        : undefined;
+}
+
+/**
  * Parse and validate a STREAM_ICE command payload.
  * @param data - Plain command record.
  * @param requestId - Validated requestId.
@@ -638,57 +779,25 @@ function parseStreamIce(
     const sessionId = readSessionId(readOwn(data, 'sessionId'));
 
     if (sessionId === null) {
-        return refuse(
-            'sessionId must be 1-64 letters, digits or _.:-',
-            requestId
-        );
+        return refuse(SESSION_ID_ERROR, requestId);
     }
 
-    const candidateRaw = readOwn(data, 'candidate');
-    let candidate: string | null;
+    const candidate = readCandidate(readOwn(data, 'candidate'));
 
-    if (candidateRaw === null || candidateRaw === '') {
-        candidate = null;
-    } else if (
-        typeof candidateRaw === 'string' &&
-        candidateRaw.length <= MAX_CANDIDATE_CHARS
-    ) {
-        candidate = candidateRaw;
-    } else {
+    if (candidate === undefined) {
         return refuse('candidate must be a string or null', requestId);
     }
 
-    const sdpMidRaw = readOwn(data, 'sdpMid');
-    let sdpMid: string | null;
+    const sdpMid = readOptional(data, SDP_MID_FIELD);
 
-    if (sdpMidRaw === undefined || sdpMidRaw === null) {
-        sdpMid = null;
-    } else if (
-        typeof sdpMidRaw === 'string' &&
-        sdpMidRaw.length <= MAX_SDP_MID_CHARS
-    ) {
-        sdpMid = sdpMidRaw;
-    } else {
-        return refuse('sdpMid must be a string or null', requestId);
+    if (sdpMid === undefined) {
+        return refuse(SDP_MID_FIELD.error, requestId);
     }
 
-    const sdpMLineIndexRaw = readOwn(data, 'sdpMLineIndex');
-    let sdpMLineIndex: number | null;
+    const sdpMLineIndex = readOptional(data, SDP_MLINE_INDEX_FIELD);
 
-    if (sdpMLineIndexRaw === undefined || sdpMLineIndexRaw === null) {
-        sdpMLineIndex = null;
-    } else if (
-        typeof sdpMLineIndexRaw === 'number' &&
-        Number.isInteger(sdpMLineIndexRaw) &&
-        sdpMLineIndexRaw >= 0 &&
-        sdpMLineIndexRaw <= MAX_SDP_MLINE_INDEX
-    ) {
-        sdpMLineIndex = sdpMLineIndexRaw;
-    } else {
-        return refuse(
-            'sdpMLineIndex must be an integer between 0 and 65535',
-            requestId
-        );
+    if (sdpMLineIndex === undefined) {
+        return refuse(SDP_MLINE_INDEX_FIELD.error, requestId);
     }
 
     return Object.freeze({
