@@ -79,6 +79,11 @@ export interface FakeAudioOptions {
     readonly resumeHangs?: boolean | undefined;
 }
 
+interface FakeAudioBinding {
+    readonly made: FakeAudioRecord[];
+    readonly options: FakeAudioOptions;
+}
+
 export type FakeScopeOverrides = {
     readonly [K in keyof ProbeScope]?: ProbeScope[K] | undefined;
 };
@@ -228,6 +233,91 @@ export function createFakeCanvas(options: FakeCanvasOptions): FakeCanvas {
 }
 
 /**
+ * Stand-in for AudioContext bound to one createFakeAudioContext call.
+ */
+class FakeProbeAudioContext implements AudioContextLike {
+    public readonly audioWorklet?: unknown;
+    public readonly baseLatency?: number;
+    public readonly destination = { maxChannelCount: 6 };
+    public readonly outputLatency?: number;
+    public readonly sampleRate = 48_000;
+    public state = 'suspended';
+    private readonly options: FakeAudioOptions;
+    private readonly record: FakeAudioRecord;
+
+    public constructor(
+        binding: FakeAudioBinding,
+        contextOptions: AudioContextOptions
+    ) {
+        const { made, options } = binding;
+
+        this.options = options;
+
+        if (options.audioWorklet !== undefined) {
+            this.audioWorklet = options.audioWorklet;
+        }
+
+        if (options.baseLatency !== undefined) {
+            this.baseLatency = options.baseLatency;
+        }
+
+        if (options.outputLatency !== undefined) {
+            this.outputLatency = options.outputLatency;
+        }
+
+        this.record = {
+            closed: false,
+            latencyHint: contextOptions.latencyHint,
+            state: this.state
+        };
+        made.push(this.record);
+    }
+
+    public async close(): Promise<void> {
+        this.record.closed = true;
+
+        if (this.options.closeHangs === true) {
+            return neverSettles();
+        }
+
+        if (this.options.closeError !== undefined) {
+            throw this.options.closeError;
+        }
+
+        this.state = 'closed';
+        this.record.state = 'closed';
+    }
+
+    public async resume(): Promise<void> {
+        if (this.options.resumeHangs === true) {
+            return neverSettles();
+        }
+
+        if (this.options.resumeError !== undefined) {
+            throw this.options.resumeError;
+        }
+
+        this.state = 'running';
+        this.record.state = 'running';
+    }
+}
+
+/**
+ * Promise executor that never calls its settlers.
+ */
+function keepPending(): void {
+    // Intentionally never settles: models a browser call that hangs.
+}
+
+/**
+ * Create a promise that never settles, standing in for a hung browser call.
+ * @returns A forever-pending promise.
+ */
+async function neverSettles(): Promise<void> {
+    return new Promise<void>(keepPending);
+}
+
+/**
  * Create a fake AudioContext class that transitions to closed on close().
  * @param options - Latencies, worklet and whether resume or close fails or hangs.
  * @returns The class and the contexts it made.
@@ -238,73 +328,10 @@ export function createFakeAudioContext(options: FakeAudioOptions): {
 } {
     const made: FakeAudioRecord[] = [];
 
-    /**
-     * Stand-in for AudioContext.
-     */
-    class FakeAudioContext implements AudioContextLike {
-        public readonly audioWorklet?: unknown;
-        public readonly baseLatency?: number;
-        public readonly destination = { maxChannelCount: 6 };
-        public readonly outputLatency?: number;
-        public readonly sampleRate = 48_000;
-        public state = 'suspended';
-        private readonly record: FakeAudioRecord;
-
-        public constructor(contextOptions: AudioContextOptions) {
-            if (options.audioWorklet !== undefined) {
-                this.audioWorklet = options.audioWorklet;
-            }
-
-            if (options.baseLatency !== undefined) {
-                this.baseLatency = options.baseLatency;
-            }
-
-            if (options.outputLatency !== undefined) {
-                this.outputLatency = options.outputLatency;
-            }
-
-            this.record = {
-                closed: false,
-                latencyHint: contextOptions.latencyHint,
-                state: this.state
-            };
-            made.push(this.record);
-        }
-
-        public async close(): Promise<void> {
-            this.record.closed = true;
-
-            if (options.closeHangs === true) {
-                return new Promise(() => undefined);
-            }
-
-            if (options.closeError !== undefined) {
-                return Promise.reject(options.closeError);
-            }
-
-            this.state = 'closed';
-            this.record.state = 'closed';
-
-            return Promise.resolve();
-        }
-
-        public async resume(): Promise<void> {
-            if (options.resumeHangs === true) {
-                return new Promise(() => undefined);
-            }
-
-            if (options.resumeError !== undefined) {
-                return Promise.reject(options.resumeError);
-            }
-
-            this.state = 'running';
-            this.record.state = 'running';
-
-            return Promise.resolve();
-        }
-    }
-
-    return { Context: FakeAudioContext, made };
+    return {
+        Context: FakeProbeAudioContext.bind(null, { made, options }),
+        made
+    };
 }
 
 /**
