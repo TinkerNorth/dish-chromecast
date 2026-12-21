@@ -189,7 +189,8 @@ function stopDcSession(ctx: DcContext, pc: StreamPeerConnectionLike): void {
 }
 
 /**
- * Wire DataChannels, the reassembly sweep, the rAF presenter and ICE control.
+ * Wire connection health, DataChannels, the reassembly sweep, the rAF
+ * presenter and ICE control.
  * @param ctx - Session context.
  * @param pc - Session RTCPeerConnection.
  * @returns ICE and SDP control for the peer connection.
@@ -198,6 +199,7 @@ function wireDcSession(
     ctx: DcContext,
     pc: StreamPeerConnectionLike
 ): PeerIceControl {
+    ctx.health.watchPeer(pc);
     openDcChannels(ctx, pc);
     ctx.intervals.push(
         ctx.scope.setInterval(() => {

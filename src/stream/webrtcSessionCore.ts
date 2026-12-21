@@ -26,6 +26,7 @@ import {
     createRafTracker,
     type RafTracker
 } from './peerControl';
+import { createSessionHealth, type SessionHealth } from './sessionHealth';
 import type {
     StreamDataChannelLike,
     StreamMediaStreamLike,
@@ -54,6 +55,7 @@ export interface WebRtcSessionCore {
     readonly channels: Set<StreamDataChannelLike>;
     readonly clockSync: ClockSyncTracker;
     readonly e2eWindow: SampleWindow;
+    readonly health: SessionHealth;
     readonly mediaStream: StreamMediaStreamLike;
     readonly metaTable: MetaFrameTable;
     readonly pc: StreamPeerConnectionLike;
@@ -132,11 +134,21 @@ export function createWebRtcSessionCore(
     const audio = useDcAudio
         ? createDcAudioPipeline(scope, stage, request, clockSync)
         : { audioInitError: null, audioPipeline: null };
+    const state: WebRtcSessionState = {
+        ...audio,
+        pingSeq: 0,
+        prevStats: null,
+        rendered: false,
+        rvfcHandle: null,
+        stopped: false,
+        videoSyncDelayMs: request.videoSyncDelayMs
+    };
 
     return {
         channels: new Set<StreamDataChannelLike>(),
         clockSync,
         e2eWindow: createSampleWindow(METRIC_WINDOW_SIZE),
+        health: createSessionHealth(request.onHealth, () => state.stopped),
         mediaStream,
         metaTable: createMetaFrameTable(METRIC_WINDOW_SIZE),
         pc,
@@ -149,15 +161,7 @@ export function createWebRtcSessionCore(
         rxInternalWindow: createSampleWindow(METRIC_WINDOW_SIZE),
         scope,
         stage,
-        state: {
-            ...audio,
-            pingSeq: 0,
-            prevStats: null,
-            rendered: false,
-            rvfcHandle: null,
-            stopped: false,
-            videoSyncDelayMs: request.videoSyncDelayMs
-        },
+        state,
         useDcAudio,
         video
     };

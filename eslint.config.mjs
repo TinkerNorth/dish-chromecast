@@ -71,6 +71,12 @@ const LAYER_ZONES = [
         target: './src/stream'
     },
     {
+        from: './src/domain/receiver*.ts',
+        message:
+            'The frame path must not import the receiver life cycle machine: it reports through its request callbacks and never dispatches.',
+        target: './src/stream'
+    },
+    {
         from: ['./src/main.ts', './src/probe.ts'],
         message: 'src/app must not import composition roots.',
         target: './src/app'

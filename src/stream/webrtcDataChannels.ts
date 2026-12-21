@@ -39,7 +39,32 @@ function sendMetaPing(
 }
 
 /**
- * Schedule the initial ping burst plus the steady ping interval for a channel.
+ * Feed the liveness check from the steady meta ping tick: the frames the
+ * video element has taken so far and the pings the sender has answered. It
+ * reads counters that already exist, a couple of times a second, away from
+ * the frame path. Only an open meta channel can tell that the sender went
+ * quiet.
+ * @param core - WebRTC session core.
+ * @param channel - Meta DataChannel.
+ */
+function observeLink(
+    core: WebRtcSessionCore,
+    channel: StreamDataChannelLike
+): void {
+    if (core.state.stopped || channel.readyState !== 'open') {
+        return;
+    }
+
+    core.health.observeLiveness(
+        core.video.getPlaybackQuality()?.totalVideoFrames ?? 0,
+        core.clockSync.totalSamples(),
+        core.scope.performance.now()
+    );
+}
+
+/**
+ * Schedule the initial ping burst plus the steady ping interval for a
+ * channel; the steady interval also runs the liveness check.
  * @param core - WebRTC session core.
  * @param channel - Open meta DataChannel.
  */
@@ -64,6 +89,7 @@ function startMetaPings(
     core.pingIntervals.push(
         scope.setInterval(() => {
             sendMetaPing(core, channel);
+            observeLink(core, channel);
         }, META_PING_INTERVAL_MS)
     );
 }

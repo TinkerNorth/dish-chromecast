@@ -183,6 +183,7 @@ src/
 │   ├── audioMstgSink.ts     # MediaStreamTrackGenerator audio sink with backpressure and drift shedding
 │   ├── webAudioSink.ts      # Web Audio (f32-planar) audio sink with bounded jitter scheduling
 │   ├── peerControl.ts       # Local ICE forwarding, pre-answer ICE queueing, rAF FPS tracker and shared teardown helpers
+│   ├── sessionHealth.ts     # Session health from the ping-tick liveness check, peer state events and decoder failure; reports changes only
 │   ├── webrtcMediaSession.ts # WebRTC Media session (recvonly transceivers, latency hints, track handling, offer/answer)
 │   ├── webrtcSessionCore.ts # WebRTC session state record, optional DC audio pipeline and idempotent teardown
 │   ├── webrtcDataChannels.ts # 'meta' ping/pong and frame matching plus the hybrid 'audio' DataChannel

@@ -8,6 +8,7 @@ import type { KeyframeReason } from '../domain/protocol';
 import type { FpsWindow, SampleWindow } from '../domain/rollingStats';
 import type { WebCodecsAudioPipeline } from './audioRenderers';
 import type { RafTracker } from './peerControl';
+import type { SessionHealth } from './sessionHealth';
 import type {
     StreamDataChannelLike,
     StreamEncodedVideoChunkCtor,
@@ -99,6 +100,7 @@ export interface DcContext extends DcDeps {
     readonly decodeWindow: SampleWindow;
     readonly delayedFrames: DelayedVideoFrame[];
     readonly drawWindow: SampleWindow;
+    readonly health: SessionHealth;
     readonly inFlightDecode: Map<number, InFlightDecodeMeta>;
     readonly intervals: number[];
     readonly keyframeGate: KeyframeRequestGate;

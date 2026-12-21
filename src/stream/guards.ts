@@ -402,6 +402,25 @@ export function mapPeerState(pc: StreamPeerConnectionLike): StreamState {
     return 'connecting';
 }
 
+export type PeerLink = 'failed' | 'interrupted' | 'up';
+
+/**
+ * Classify a peer connection for the session health: failed for good,
+ * interrupted (ICE lost contact and may regain it) or up. The connection
+ * state wins; browsers without one fall back to the ICE connection state.
+ * @param pc - Active RTCPeerConnection.
+ * @returns The state of the link.
+ */
+export function classifyPeerLink(pc: StreamPeerConnectionLike): PeerLink {
+    const state = pc.connectionState ?? pc.iceConnectionState;
+
+    if (state === 'failed') {
+        return 'failed';
+    }
+
+    return state === 'disconnected' ? 'interrupted' : 'up';
+}
+
 /**
  * Release a WebGL2 context explicitly via WEBGL_lose_context when supported.
  * @param gl - Active WebGL2 context.
