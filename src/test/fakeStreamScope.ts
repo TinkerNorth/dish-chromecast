@@ -139,6 +139,7 @@ export interface FakePeerConnection extends StreamPeerConnectionLike {
 }
 
 export interface FakePeerConnectionOptions {
+    readonly createDataChannelThrows?: Error | undefined;
     readonly offerSdp?: string | undefined;
     readonly offerThrows?: Error | undefined;
     readonly receiver?: StreamRtpReceiverLike | undefined;
@@ -197,6 +198,10 @@ export function createFakePeerConnection(
             return connectionState;
         },
         createDataChannel: (label, init): StreamDataChannelLike => {
+            if (options.createDataChannelThrows !== undefined) {
+                throw options.createDataChannelThrows;
+            }
+
             const channel = createFakeDataChannel(label, 'connecting', init);
 
             channels.push(channel);

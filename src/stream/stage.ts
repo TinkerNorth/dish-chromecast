@@ -73,7 +73,10 @@ function wrapVideoElement(video: HTMLVideoElement): StreamVideoHandle {
         play: async (): Promise<void> => {
             try {
                 await video.play();
-            } catch {}
+            } catch {
+                // play() rejects on autoplay policy or when a new srcObject
+                // aborts the pending load; autoplay retries on the next track.
+            }
         },
         requestVideoFrameCallback: (
             onFrame: (now: number, metadata: VideoFrameMetadataLike) => void
@@ -107,7 +110,10 @@ function wrapAudioElement(audio: HTMLAudioElement): StreamAudioHandle {
         play: async (): Promise<void> => {
             try {
                 await audio.play();
-            } catch {}
+            } catch {
+                // play() rejects on autoplay policy or when srcObject is
+                // cleared during teardown; the autoplay attribute retries.
+            }
         },
         setSrcObject: (stream: unknown): void => {
             Reflect.set(audio, 'srcObject', stream);

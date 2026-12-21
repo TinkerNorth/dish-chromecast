@@ -434,7 +434,10 @@ async function createWebGpuRenderer(
 async function closeMstgWriter(writer: StreamMstgWriterLike): Promise<void> {
     try {
         await writer.close();
-    } catch {}
+    } catch {
+        // close() rejects once the generator stream has errored or been
+        // stopped; the generator is stopped right after, so nothing leaks.
+    }
 }
 
 /**

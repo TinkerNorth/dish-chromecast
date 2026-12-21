@@ -1,399 +1,56 @@
 import { describe, expect, test } from 'vitest';
 import { createClockSync } from '../../domain/dhpp';
-import {
-    DHWA_CODEC_ID,
-    DHWA_FLAG,
-    type DhwaChannels,
-    type DhwaPacket
-} from '../../domain/dhwa';
+import { DHWA_CODEC_ID, DHWA_FLAG } from '../../domain/dhwa';
 import {
     createFakeAudioData,
     createFakeStage,
     createFakeStreamEnv
 } from '../../test/fakeStreamScope';
-import {
-    createAudioSink,
-    createMstgAudioSink,
-    createWebAudioSink,
-    createWebCodecsAudioPipeline
-} from '../audioRenderers';
+import { createWebCodecsAudioPipeline } from '../audioRenderers';
+import { flush, makePacket } from './audio.helpers';
 
 /**
- * Flush queued microtasks and one macrotask tick.
- * @returns Promise resolving on the next tick.
+ * AudioDecoder stand-in whose constructor always throws.
+ * @throws {Error} Always, standing in for a failed AudioDecoder construction.
  */
-async function flush(): Promise<void> {
-    await new Promise((resolve) => {
-        setTimeout(resolve, 0);
-    });
+function ThrowingAudioDecoder(): never {
+    throw new Error('AudioDecoder construction failed');
 }
 
-/**
- * Build a minimal frozen DhwaPacket for pipeline tests.
- * @param overrides - Partial field overrides.
- * @returns Frozen DhwaPacket.
- */
-function makePacket(
-    overrides: Partial<{
-        readonly channels: DhwaChannels;
-        readonly codec: number;
-        readonly flags: number;
-        readonly frameId: number;
-        readonly hostCaptureMs: number;
-        readonly payload: Uint8Array;
-        readonly sampleRate: number;
-    }> = {}
-): DhwaPacket {
-    const payload = overrides.payload ?? new Uint8Array([0x01, 0x02, 0x03]);
-
-    return Object.freeze({
-        channels: overrides.channels ?? 2,
-        codec: overrides.codec ?? DHWA_CODEC_ID.OPUS,
-        flags: overrides.flags ?? 0,
-        frameId: overrides.frameId ?? 0,
-        hostCaptureMs: overrides.hostCaptureMs ?? 5000,
-        payload,
-        payloadLen: payload.byteLength,
-        sampleRate: overrides.sampleRate ?? 48_000
-    });
-}
-
-describe('createMstgAudioSink', () => {
-    test('rejects when MediaStreamTrackGenerator or MediaStream is unavailable', () => {
-        const stage = createFakeStage();
-
-        expect(() =>
-            createMstgAudioSink(
-                createFakeStreamEnv({ noMstg: true }).scope,
-                stage.port
-            )
-        ).toThrow('Audio MediaStreamTrackGenerator unavailable');
-        expect(() =>
-            createMstgAudioSink(
-                createFakeStreamEnv({ noMediaStream: true }).scope,
-                stage.port
-            )
-        ).toThrow('Audio MediaStreamTrackGenerator unavailable');
-    });
-
-    test('streams AudioData clones to MSTG, enforces in-flight/desiredSize backpressure, wall-clock drift shedding and cleans up on destroy', async () => {
-        const env = createFakeStreamEnv({ mstgDeferWrites: true });
-        const stage = createFakeStage();
-        const sink = createMstgAudioSink(env.scope, stage.port);
-        const gen = env.mstgGenerators[0];
-
-        expect(Object.isFrozen(sink)).toBe(true);
-        expect(sink.mode).toBe('mstg');
-        expect(sink.outputLatencyMs()).toBeNull();
-        expect(gen?.kind).toBe('audio');
-        expect(stage.audioHandles).toHaveLength(1);
-        expect(stage.audioHandles[0]?.playCalls()).toBe(1);
-
-        // MAX_MSTG_IN_FLIGHT_WRITES = 2: 3rd concurrent play drops cleanly.
-        sink.play(createFakeAudioData(0, { duration: 20_000 }));
-        sink.play(createFakeAudioData(20_000, { duration: 20_000 }));
-        sink.play(createFakeAudioData(40_000, { duration: 20_000 }));
-
-        expect(gen?.written).toHaveLength(2);
-        expect(sink.droppedCount()).toBe(1);
-
-        gen?.resolveWrites();
-        await flush();
-
-        // Lead cap (45 ms): writtenDurationMs=40, elapsed=0 -> +20ms exceeds 45ms so it drops.
-        sink.play(createFakeAudioData(60_000, { duration: 20_000 }));
-        expect(gen?.written).toHaveLength(2);
-        expect(sink.droppedCount()).toBe(2);
-
-        // Advance wall clock 20 ms (elapsed=20, max=65): +20ms fits (60 <= 65).
-        // Also exercise duration=0 fallback to numberOfFrames / sampleRate.
-        env.advanceTime(20);
-        sink.play(
-            createFakeAudioData(80_000, {
-                duration: 0,
-                numberOfFrames: 960,
-                sampleRate: 48_000
-            })
-        );
-        expect(gen?.written).toHaveLength(3);
-        gen?.resolveWrites();
-        await flush();
-
-        // desiredSize <= 0 drops cleanly; null, NaN and > 0 allow writes.
-        gen?.setDesiredSize(0);
-        sink.play(createFakeAudioData(100_000, { duration: 10_000 }));
-        gen?.setDesiredSize(-1);
-        sink.play(createFakeAudioData(110_000, { duration: 10_000 }));
-        expect(gen?.written).toHaveLength(3);
-        expect(sink.droppedCount()).toBe(4);
-
-        gen?.setDesiredSize(null);
-        sink.play(
-            createFakeAudioData(120_000, {
-                duration: 0,
-                numberOfFrames: 0,
-                sampleRate: 48_000
-            })
-        );
-        gen?.setDesiredSize(Number.NaN);
-        sink.play(
-            createFakeAudioData(120_000, {
-                duration: Number.NaN,
-                numberOfFrames: 0,
-                sampleRate: 0
-            })
-        );
-        expect(gen?.written).toHaveLength(5);
-        gen?.resolveWrites();
-        await flush();
-
-        // Idle/underflow gap (> 40 ms): elapsed=150, written=60 < 150-40=110 -> re-anchors!
-        // A burst right after the gap is still capped at 45 ms (only 2x 20ms frames fit).
-        gen?.setDesiredSize(1);
-        env.advanceTime(130);
-        sink.play(createFakeAudioData(200_000, { duration: 20_000 }));
-        sink.play(createFakeAudioData(220_000, { duration: 20_000 }));
-        gen?.resolveWrites();
-        await flush();
-        sink.play(createFakeAudioData(240_000, { duration: 20_000 }));
-
-        expect(gen?.written).toHaveLength(7);
-        expect(sink.droppedCount()).toBe(5);
-
-        sink.destroy();
-        sink.destroy();
-        sink.play(createFakeAudioData(260_000));
-        expect(gen?.written).toHaveLength(7);
-        expect(gen?.stopped()).toBe(true);
-        expect(gen?.writerClosed()).toBe(true);
-        expect(stage.audioHandles[0]?.pauseCalls()).toBe(1);
-        expect(stage.audioHandles[0]?.unmounted()).toBe(true);
-    });
-
-    test('closes cloned AudioData on write failure and swallows writer close rejections', async () => {
-        const env = createFakeStreamEnv({
-            mstgCloseThrows: true,
-            mstgWriteThrows: true
-        });
-        const stage = createFakeStage();
-        const sink = createMstgAudioSink(env.scope, stage.port);
-        const audioData = createFakeAudioData(0);
-
-        sink.play(audioData);
-        await flush();
-
-        expect(audioData.clones[0]?.closedCount()).toBe(1);
-        expect(sink.droppedCount()).toBe(1);
-
-        sink.destroy();
-        await flush();
-        expect(stage.audioHandles[0]?.unmounted()).toBe(true);
-    });
-});
-
-describe('createWebAudioSink', () => {
-    test('rejects when AudioContext is unavailable', () => {
-        expect(() =>
-            createWebAudioSink(
-                createFakeStreamEnv({ noAudioContext: true }).scope
-            )
-        ).toThrow('AudioContext unavailable');
-    });
-
-    test('schedules stereo and 5.1 PCM via f32-planar copyTo, clamps maxChannelCount and reports outputLatencyMs', async () => {
-        const env = createFakeStreamEnv({
-            audioContextInitialState: 'suspended',
-            audioContextMaxChannels: 2,
-            audioContextOutputLatency: 0.0425
-        });
-        const sink = createWebAudioSink(env.scope);
-        const ctx = env.audioContexts[0];
-
-        expect(Object.isFrozen(sink)).toBe(true);
-        expect(sink.mode).toBe('webaudio');
-        expect(sink.outputLatencyMs()).toBe(42.5);
-
-        ctx?.setOutputLatency(undefined);
-        expect(sink.outputLatencyMs()).toBeNull();
-        ctx?.setOutputLatency(Number.NaN);
-        expect(sink.outputLatencyMs()).toBeNull();
-        ctx?.setOutputLatency(0.12345);
-        expect(sink.outputLatencyMs()).toBe(123.45);
-
-        const badChannels = createFakeAudioData(0, { numberOfChannels: 0 });
-        const badFrames = createFakeAudioData(0, { numberOfFrames: 0 });
-        const badRate = createFakeAudioData(0, { sampleRate: 0 });
-
-        sink.play(badChannels);
-        sink.play(badFrames);
-        sink.play(badRate);
-        expect(sink.droppedCount()).toBe(3);
-
-        const surround = createFakeAudioData(20_000, {
-            numberOfChannels: 6,
-            numberOfFrames: 960,
-            sampleRate: 48_000
-        });
-
-        ctx?.setCurrentTime(1.0);
-        sink.play(surround);
-        await flush();
-
-        expect(ctx?.resumeCalls()).toBe(1);
-        expect(ctx?.destination.channelCount).toBe(2);
-        expect(ctx?.createdBuffers).toHaveLength(1);
-        expect(ctx?.createdBuffers[0]?.channels).toBe(6);
-        expect(surround.copiedPlanes).toEqual([
-            { format: 'f32-planar', planeIndex: 0 },
-            { format: 'f32-planar', planeIndex: 1 },
-            { format: 'f32-planar', planeIndex: 2 },
-            { format: 'f32-planar', planeIndex: 3 },
-            { format: 'f32-planar', planeIndex: 4 },
-            { format: 'f32-planar', planeIndex: 5 }
-        ]);
-        expect(ctx?.sources[0]?.startedAt[0]).toBeCloseTo(1.025, 6);
-
-        const second = createFakeAudioData(40_000, {
-            numberOfChannels: 6,
-            numberOfFrames: 960,
-            sampleRate: 48_000
-        });
-
-        sink.play(second);
-        expect(ctx?.sources[1]?.startedAt[0]).toBeCloseTo(1.045, 6);
-
-        ctx?.sources[0]?.emitEnded();
-        expect(ctx?.sources[0]?.disconnectCalls()).toBe(1);
-
-        ctx?.setCurrentTime(2.0);
-
-        const afterUnderrun = createFakeAudioData(60_000, {
-            numberOfChannels: 2,
-            numberOfFrames: 960,
-            sampleRate: 48_000
-        });
-
-        sink.play(afterUnderrun);
-        expect(ctx?.sources[2]?.startedAt[0]).toBeCloseTo(2.025, 6);
-
-        sink.destroy();
-        sink.destroy();
-        sink.play(createFakeAudioData(80_000));
-        expect(ctx?.closeCalls()).toBe(1);
-        expect(ctx?.sources[1]?.stopCalls()).toBe(1);
-        expect(ctx?.sources[2]?.stopCalls()).toBe(1);
-    });
-
-    test('enforces drift ceiling, activeSources cap and swallows resume, channelCount, stop, disconnect and close errors', async () => {
-        const env = createFakeStreamEnv({
-            audioContextCloseThrows: true,
-            audioContextDestinationThrows: true,
-            audioContextInitialState: 'suspended',
-            audioContextResumeThrows: true,
-            audioSourceDisconnectThrows: true,
-            audioSourceStopThrows: true
-        });
-        const sink = createWebAudioSink(env.scope);
-        const ctx = env.audioContexts[0];
-
-        ctx?.setCurrentTime(0);
-
-        for (let idx = 0; idx < 7; idx += 1) {
-            sink.play(
-                createFakeAudioData(idx * 20_000, {
-                    numberOfFrames: 960,
-                    sampleRate: 48_000
-                })
-            );
-        }
-
-        expect(sink.droppedCount()).toBe(1);
-
-        const capEnv = createFakeStreamEnv();
-        const capSink = createWebAudioSink(capEnv.scope);
-        const capCtx = capEnv.audioContexts[0];
-
-        capCtx?.setCurrentTime(0);
-
-        for (let idx = 0; idx < 17; idx += 1) {
-            capSink.play(
-                createFakeAudioData(idx * 5000, {
-                    numberOfFrames: 240,
-                    sampleRate: 48_000
-                })
-            );
-        }
-
-        expect(capCtx?.sources).toHaveLength(16);
-        expect(capSink.droppedCount()).toBe(1);
-
-        ctx?.sources[0]?.emitEnded();
-        sink.destroy();
-        capSink.destroy();
-        await flush();
-
-        expect(ctx?.closeCalls()).toBe(1);
-    });
-});
-
-describe('createAudioSink', () => {
-    test('selects explicit backends and handles auto preference with fallback to Web Audio', () => {
-        const stage = createFakeStage();
-        const fullEnv = createFakeStreamEnv();
-
-        const autoSink = createAudioSink('auto', fullEnv.scope, stage.port);
-
-        expect(autoSink.mode).toBe('mstg');
-        autoSink.destroy();
-
-        const explicitMstg = createAudioSink('mstg', fullEnv.scope, stage.port);
-
-        expect(explicitMstg.mode).toBe('mstg');
-        explicitMstg.destroy();
-
-        const explicitWebAudio = createAudioSink(
-            'webaudio',
-            fullEnv.scope,
-            stage.port
-        );
-
-        expect(explicitWebAudio.mode).toBe('webaudio');
-        explicitWebAudio.destroy();
-
-        const noMstgEnv = createFakeStreamEnv({ noMstg: true });
-        const fallbackMissing = createAudioSink(
-            'auto',
-            noMstgEnv.scope,
-            stage.port
-        );
-
-        expect(fallbackMissing.mode).toBe('webaudio');
-        fallbackMissing.destroy();
-
-        const throwingMstgEnv = createFakeStreamEnv({
-            audioMstgCtorThrows: true
-        });
-        const fallbackThrowing = createAudioSink(
-            'auto',
-            throwingMstgEnv.scope,
-            stage.port
-        );
-
-        expect(fallbackThrowing.mode).toBe('webaudio');
-        fallbackThrowing.destroy();
-
-        const neitherEnv = createFakeStreamEnv({
-            noAudioContext: true,
-            noMstg: true
-        });
-
-        expect(() =>
-            createAudioSink('auto', neitherEnv.scope, stage.port)
-        ).toThrow('AudioContext unavailable');
-    });
-});
+ThrowingAudioDecoder.isConfigSupported = async (): Promise<{
+    readonly supported: boolean;
+}> => Promise.resolve({ supported: true });
 
 describe('createWebCodecsAudioPipeline', () => {
+    test('destroys the audio sink when the AudioDecoder constructor throws', () => {
+        const webAudioEnv = createFakeStreamEnv();
+        const webAudioStage = createFakeStage();
+
+        expect(() =>
+            createWebCodecsAudioPipeline(
+                'webaudio',
+                { ...webAudioEnv.scope, AudioDecoder: ThrowingAudioDecoder },
+                webAudioStage.port,
+                createClockSync()
+            )
+        ).toThrow('AudioDecoder construction failed');
+        expect(webAudioEnv.audioContexts[0]?.closeCalls()).toBe(1);
+
+        const mstgEnv = createFakeStreamEnv();
+        const mstgStage = createFakeStage();
+
+        expect(() =>
+            createWebCodecsAudioPipeline(
+                'mstg',
+                { ...mstgEnv.scope, AudioDecoder: ThrowingAudioDecoder },
+                mstgStage.port,
+                createClockSync()
+            )
+        ).toThrow('AudioDecoder construction failed');
+        expect(mstgEnv.mstgGenerators[0]?.stopped()).toBe(true);
+        expect(mstgStage.audioHandles[0]?.unmounted()).toBe(true);
+    });
+
     test('rejects when AudioDecoder or EncodedAudioChunk is unavailable', () => {
         const stage = createFakeStage();
         const clockSync = createClockSync();
