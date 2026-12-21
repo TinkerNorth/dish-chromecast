@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Stream setup failures release what they acquired (`src/stream/audioRenderers.ts`, `src/stream/webrtcMediaSession.ts`, `src/stream/webcodecsDcSession.ts`)**: Destroyed the audio sink (AudioContext or MSTG generator plus the hidden audio element) when the `AudioDecoder` constructor throws, tore down the `RTCPeerConnection`, timers and DataChannel audio pipeline when `addTransceiver` or `createDataChannel` throws during WebRTC Media setup, and released the renderer, audio pipeline and decoder when a `VideoDecoder`, `RTCPeerConnection` or `createDataChannel` step fails after the WebCodecs DC renderer exists.
+- **Renderer exceptions no longer freeze `present: 'raf'` video (`src/stream/webcodecsDcPresent.ts`)**: Counted a frame whose `render()` throws as dropped, and still closed it, instead of letting the exception escape into the `VideoDecoder` output callback or the `requestAnimationFrame` tick, where it skipped re-scheduling and stopped presentation for the rest of the session.
+- **Fuzz-found input hardening (`src/domain/report.ts`, `src/domain/webrtcStats.ts`)**: Converted an object that only inherits from `Date.prototype` as a plain object in `toJsonValue` instead of throwing `TypeError`, and returned `null` from `computeDeltaPerCount` instead of `NaN` or `Infinity` for non-finite or overflowing counters.
+
+### Changed
+
+- **Strict lint gates and smaller modules (`eslint.config.mjs`, `tsconfig.base.json`, `src/`)**: Enabled `strict-boolean-expressions` with every `allow*` option off, `prefer-readonly`, `explicit-member-accessibility`, `method-signature-style`, `promise-function-async`, `require-array-sort-compare` and other auto-fixable rules, size and complexity caps (`complexity` 15, `max-lines` 700, `max-lines-per-function` 100) and `allowUnreachableCode`/`allowUnusedLabels: false`, then split `dhwc.ts`, `webcodecsDcSession.ts`, `audioRenderers.ts`, `webrtcMediaSession.ts` and `receiver.ts` into focused modules. Wire formats, replies, error strings and phases are unchanged.
+- **Total gzip budget 32 KB -> 34 KB (`e2e/bundle.spec.ts`)**: Module-level helpers over explicit state records keep property names that closure locals let the minifier shorten, so the lazily loaded `streamEngine` chunk grew from 14,270 to 16,225 gzip bytes and the receiver `index` chunk from 6,037 to 6,453 (`protocol` 1,422 -> 1,567, `report` 724 -> 747, `runProbe` 4,577 -> 4,590, `probe` 1,758 -> 1,761, the rest unchanged). The total went from 30,697 to 33,252 bytes. The 12 KB cold-boot cap is unchanged (9,683 -> 10,267 bytes).
+
+### Added
+
+- **Seeded fuzz suites and an architecture contract test (`src/test/prng.ts`, `src/*/__tests__/*.fuzz.test.ts`, `src/__tests__/architecture.test.ts`)**: Fixed-seed Mulberry32 fuzzing of every parser of sender JSON and DataChannel bytes (`parseCommand` with prototype-pollution payloads, DHWC/DHWA/DHPP decoding and reassembly, Opus/AAC helpers, report-target URLs, `toJsonValue`, WebRTC stats, stream and probe guards), and a contract test for CSP lockstep across both pages, CastOS-safe CSS, accounted-for assets, type-only coverage exclusions, workflow permissions, CI/local gate parity, `THIRD_PARTY.md` and `docs/ARCHITECTURE.md`.
+- **Helper-script lint and grouped updates (`.github/workflows/ci.yml`, `scripts/ci-local.sh`, `scripts/requirements-lint.txt`, `scripts/check_no_suppressions.py`, `.github/dependabot.yml`)**: Ran shellcheck, ruff and `mypy --strict` with hash-pinned tools in CI and locally, rejected `as unknown as` double casts, and grouped Dependabot updates with a 7-day cooldown.
+- **Chrome 90 Cast OS end-to-end profile (`e2e/receiver.cast-os.spec.ts`)**: Verified that without WebCodecs, MSTG or WebGPU the receiver refuses `webcodecs-dc` with a clear error, still negotiates `webrtc-media`, and reports WebCodecs as not offered in a PROBE.
+
 ## [0.10.0] - 2026-12-20
 
 ### Fixed
