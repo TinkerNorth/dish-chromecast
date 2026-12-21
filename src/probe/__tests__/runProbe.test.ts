@@ -158,11 +158,11 @@ describe('runProbe', () => {
                 throw new Error('audio init rejected');
             }
 
-            public close(): Promise<void> {
+            public async close(): Promise<void> {
                 return Promise.resolve();
             }
 
-            public resume(): Promise<void> {
+            public async resume(): Promise<void> {
                 return Promise.resolve();
             }
         }
@@ -237,7 +237,7 @@ describe('runProbe', () => {
         const controller = createProbeCancelController();
         const scope = createFakeScope({
             VideoDecoder: {
-                isConfigSupported: () => {
+                isConfigSupported: async () => {
                     controller.cancel();
 
                     return new Promise(() => undefined);
@@ -317,13 +317,13 @@ describe('runProbe', () => {
                     resolveFirstVideo?.({ supported: true });
                 }
 
-                public close(): Promise<void> {
+                public async close(): Promise<void> {
                     this.state = 'closed';
 
                     return Promise.resolve();
                 }
 
-                public resume(): Promise<void> {
+                public async resume(): Promise<void> {
                     this.state = 'running';
 
                     return Promise.resolve();
@@ -354,7 +354,7 @@ describe('runProbe', () => {
                 });
             },
             VideoDecoder: {
-                isConfigSupported: (config) => {
+                isConfigSupported: async (config) => {
                     if (frameRateActive) {
                         overlapWithFrameRate = true;
                     }

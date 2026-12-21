@@ -10,7 +10,7 @@ const renderer = createScreenRenderer(document);
 
 try {
     await runProbePage({
-        encode: (report) =>
+        encode: async (report) =>
             encodeReport(report, {
                 CompressionStream: window.CompressionStream,
                 encodeUtf8: (text: string): Uint8Array<ArrayBuffer> =>

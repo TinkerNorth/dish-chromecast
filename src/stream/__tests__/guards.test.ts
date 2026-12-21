@@ -51,7 +51,7 @@ describe('stream runtime guards', () => {
         expect(isAudioMstgCtor({})).toBe(false);
 
         const fakeDecoderStatic = Object.assign((): void => undefined, {
-            isConfigSupported: () => Promise.resolve({ supported: true })
+            isConfigSupported: async () => Promise.resolve({ supported: true })
         });
 
         expect(isVideoDecoderStatic(fakeDecoderStatic)).toBe(true);
@@ -75,7 +75,7 @@ describe('stream runtime guards', () => {
         expect(
             isGpuLike({
                 getPreferredCanvasFormat: () => 'bgra8unorm',
-                requestAdapter: () => Promise.resolve(gpuBundle.adapter)
+                requestAdapter: async () => Promise.resolve(gpuBundle.adapter)
             })
         ).toBe(true);
         expect(isGpuLike({})).toBe(false);
@@ -114,7 +114,7 @@ describe('stream runtime guards', () => {
         const nullAdapter = createFakeStreamEnv({
             gpu: {
                 getPreferredCanvasFormat: () => 'bgra8unorm',
-                requestAdapter: () => Promise.resolve(null)
+                requestAdapter: async () => Promise.resolve(null)
             }
         });
 
@@ -131,7 +131,8 @@ describe('stream runtime guards', () => {
         const throwingGpu = createFakeStreamEnv({
             gpu: {
                 getPreferredCanvasFormat: () => 'bgra8unorm',
-                requestAdapter: () => Promise.reject(new Error('gpu blocked'))
+                requestAdapter: async () =>
+                    Promise.reject(new Error('gpu blocked'))
             }
         });
 
@@ -143,7 +144,7 @@ describe('stream runtime guards', () => {
         const validGpu = createFakeStreamEnv({
             gpu: {
                 getPreferredCanvasFormat: () => 'bgra8unorm',
-                requestAdapter: () => Promise.resolve(gpuBundle.adapter)
+                requestAdapter: async () => Promise.resolve(gpuBundle.adapter)
             }
         });
 
@@ -160,7 +161,7 @@ describe('stream runtime guards', () => {
         expect(
             readWebGpuAdapterInfo({
                 isFallbackAdapter: true,
-                requestDevice: () => Promise.resolve(gpuBundle.device)
+                requestDevice: async () => Promise.resolve(gpuBundle.device)
             })
         ).toEqual({
             architecture: '',
@@ -175,7 +176,7 @@ describe('stream runtime guards', () => {
         expect(
             readWebGpuAdapterInfo({
                 info: { isFallbackAdapter: true },
-                requestDevice: () => Promise.resolve(gpuBundle.device)
+                requestDevice: async () => Promise.resolve(gpuBundle.device)
             }).isFallbackAdapter
         ).toBe(true);
     });

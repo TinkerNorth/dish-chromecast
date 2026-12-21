@@ -15,6 +15,8 @@
         "noImplicitOverride": true,
         "forceConsistentCasingInFileNames": true,
         "erasableSyntaxOnly": true,
+        "allowUnreachableCode": false,
+        "allowUnusedLabels": false,
         "noUnusedLocals": true,
         "noUnusedParameters": true,
         "noImplicitReturns": true,

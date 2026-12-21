@@ -799,7 +799,7 @@ describe('createWebCodecsAudioPipeline', () => {
         const unsyncedClock = createClockSync();
         let step = 0;
         const env = createFakeStreamEnv({
-            audioIsConfigSupported: () => {
+            audioIsConfigSupported: async () => {
                 step += 1;
 
                 if (step === 1) {
@@ -889,7 +889,7 @@ describe('createWebCodecsAudioPipeline', () => {
             resolve: ((v: { supported: boolean }) => void) | null;
         } = { resolve: null };
         const midResolveEnv = createFakeStreamEnv({
-            audioIsConfigSupported: () =>
+            audioIsConfigSupported: async () =>
                 new Promise((resolve) => {
                     resolveHolder.resolve = resolve;
                 })
@@ -911,7 +911,7 @@ describe('createWebCodecsAudioPipeline', () => {
             reject: ((reason: unknown) => void) | null;
         } = { reject: null };
         const midRejectEnv = createFakeStreamEnv({
-            audioIsConfigSupported: () =>
+            audioIsConfigSupported: async () =>
                 new Promise((_resolve, reject) => {
                     rejectHolder.reject = reject;
                 })

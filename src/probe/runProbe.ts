@@ -89,7 +89,7 @@ function collectorsFor(
 ): Record<SectionName, Collector> {
     return {
         apis: (): JsonValue => collectApis(scope),
-        audio: (signal): Promise<JsonValue> =>
+        audio: async (signal): Promise<JsonValue> =>
             collectAudio(
                 scope,
                 {
@@ -98,15 +98,15 @@ function collectorsFor(
                 },
                 signal
             ),
-        decodingInfo: (signal): Promise<JsonValue> =>
+        decodingInfo: async (signal): Promise<JsonValue> =>
             collectDecodingInfo(scope, signal),
-        frameRate: (signal): Promise<JsonValue> =>
+        frameRate: async (signal): Promise<JsonValue> =>
             measureFrameRate(scope, options.frameRateMs, signal),
-        identity: (): Promise<JsonValue> => collectIdentity(scope),
+        identity: async (): Promise<JsonValue> => collectIdentity(scope),
         mediaSource: (): JsonValue => collectMediaSource(scope),
         screen: (): JsonValue => collectScreen(scope),
         video: (): JsonValue => collectVideo(scope),
-        webCodecs: (signal): Promise<JsonValue> =>
+        webCodecs: async (signal): Promise<JsonValue> =>
             collectWebCodecs(scope, signal),
         webGl: (): JsonValue => collectWebGl(scope),
         webRtc: (): JsonValue => collectWebRtc(scope)
@@ -303,7 +303,7 @@ export function createBrowserProbeRunner(
     receiverVersion: string,
     now: () => string = (): string => new Date().toISOString()
 ): ProbeRunner {
-    return (onSection, signal): Promise<CapabilityReport> =>
+    return async (onSection, signal): Promise<CapabilityReport> =>
         runProbe(scope, {
             ...DEFAULT_PROBE_TIMING,
             now,

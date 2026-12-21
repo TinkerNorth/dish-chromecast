@@ -271,7 +271,7 @@ export function createFakeAudioContext(options: FakeAudioOptions): {
             made.push(this.record);
         }
 
-        public close(): Promise<void> {
+        public async close(): Promise<void> {
             this.record.closed = true;
 
             if (options.closeHangs === true) {
@@ -288,7 +288,7 @@ export function createFakeAudioContext(options: FakeAudioOptions): {
             return Promise.resolve();
         }
 
-        public resume(): Promise<void> {
+        public async resume(): Promise<void> {
             if (options.resumeHangs === true) {
                 return new Promise(() => undefined);
             }
@@ -354,7 +354,7 @@ export function createFakeScope(overrides: FakeScopeOverrides = {}): FakeScope {
         }).Context
     );
     const audioDecoder = pickOverride(overrides, 'AudioDecoder', {
-        isConfigSupported: (config) =>
+        isConfigSupported: async (config) =>
             Promise.resolve({ supported: config.codec === 'opus' })
     });
     const compressionStream = pickOverride(
@@ -429,7 +429,7 @@ export function createFakeScope(overrides: FakeScopeOverrides = {}): FakeScope {
         }
     });
     const videoDecoder = pickOverride(overrides, 'VideoDecoder', {
-        isConfigSupported: (config) =>
+        isConfigSupported: async (config) =>
             Promise.resolve({ supported: config.codec.startsWith('avc1') })
     });
     const videoFrame = pickOverride(overrides, 'VideoFrame', undefined);
@@ -508,7 +508,7 @@ export function createFakeScope(overrides: FakeScopeOverrides = {}): FakeScope {
             deviceMemory: 2,
             hardwareConcurrency: 4,
             mediaCapabilities: {
-                decodingInfo: (configuration) =>
+                decodingInfo: async (configuration) =>
                     Promise.resolve({
                         powerEfficient: configuration.type === 'media-source',
                         smooth: true,
@@ -517,7 +517,7 @@ export function createFakeScope(overrides: FakeScopeOverrides = {}): FakeScope {
             },
             userAgent: 'Mozilla/5.0 (Fuchsia) CrKey/1.56.500000',
             userAgentData: {
-                getHighEntropyValues: (hints: string[]) =>
+                getHighEntropyValues: async (hints: string[]) =>
                     Promise.resolve({ asked: hints.length, model: 'Fake TV' })
             }
         },

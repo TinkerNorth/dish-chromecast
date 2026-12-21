@@ -182,9 +182,7 @@ export async function startWebRtcMediaSession(
                     t0: scope.performance.now()
                 })
             );
-        } catch {
-            return;
-        }
+        } catch {}
     };
     const attachMetaChannel = (channel: StreamDataChannelLike): void => {
         channels.add(channel);

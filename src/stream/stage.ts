@@ -73,9 +73,7 @@ function wrapVideoElement(video: HTMLVideoElement): StreamVideoHandle {
         play: async (): Promise<void> => {
             try {
                 await video.play();
-            } catch {
-                return;
-            }
+            } catch {}
         },
         requestVideoFrameCallback: (
             onFrame: (now: number, metadata: VideoFrameMetadataLike) => void
@@ -109,9 +107,7 @@ function wrapAudioElement(audio: HTMLAudioElement): StreamAudioHandle {
         play: async (): Promise<void> => {
             try {
                 await audio.play();
-            } catch {
-                return;
-            }
+            } catch {}
         },
         setSrcObject: (stream: unknown): void => {
             Reflect.set(audio, 'srcObject', stream);

@@ -46,7 +46,7 @@ describe('collectIdentity', () => {
                 hardwareConcurrency: 4,
                 userAgent: 'Mozilla/5.0 (Fuchsia) CrKey/1.56.500000',
                 userAgentData: {
-                    getHighEntropyValues: (hints: string[]) => {
+                    getHighEntropyValues: async (hints: string[]) => {
                         receivedHints = hints;
 
                         return Promise.resolve({
@@ -82,7 +82,7 @@ describe('collectIdentity', () => {
                 hardwareConcurrency: 8,
                 userAgent: 'CrKey/1.60',
                 userAgentData: {
-                    getHighEntropyValues: () =>
+                    getHighEntropyValues: async () =>
                         Promise.reject(new Error('permission denied'))
                 }
             }

@@ -348,9 +348,9 @@ describe('startWebCodecsDcSession', () => {
         const env = createFakeStreamEnv({
             gpu: {
                 getPreferredCanvasFormat: () => 'bgra8unorm',
-                requestAdapter: () => Promise.resolve(gpuBundle.adapter)
+                requestAdapter: async () => Promise.resolve(gpuBundle.adapter)
             },
-            isConfigSupported: (_config) => {
+            isConfigSupported: async (_config) => {
                 configStep += 1;
 
                 if (configStep === 1) {
@@ -553,7 +553,7 @@ describe('startWebCodecsDcSession', () => {
             resolve: ((v: { supported: boolean }) => void) | null;
         } = { resolve: null };
         const stopMidConfigEnv = createFakeStreamEnv({
-            isConfigSupported: () =>
+            isConfigSupported: async () =>
                 new Promise((resolve) => {
                     supportHolder.resolve = resolve;
                 })
@@ -599,7 +599,7 @@ describe('startWebCodecsDcSession', () => {
         await flush();
 
         const unsupportedEnv = createFakeStreamEnv({
-            isConfigSupported: () => Promise.resolve({ supported: false })
+            isConfigSupported: async () => Promise.resolve({ supported: false })
         });
         const unsup = await startWebCodecsDcSession(
             unsupportedEnv.scope,
@@ -1039,7 +1039,7 @@ describe('startWebCodecsDcSession', () => {
     test('aborts stale in-flight isConfigSupported when a newer DESC supersedes it', async () => {
         const resolvers: ((v: { supported: boolean }) => void)[] = [];
         const env = createFakeStreamEnv({
-            isConfigSupported: () =>
+            isConfigSupported: async () =>
                 new Promise((resolve) => {
                     resolvers.push(resolve);
                 })
@@ -1341,7 +1341,7 @@ describe('startWebCodecsDcSession', () => {
             resolve: ((v: { supported: boolean }) => void) | null;
         } = { resolve: null };
         const env = createFakeStreamEnv({
-            isConfigSupported: () =>
+            isConfigSupported: async () =>
                 new Promise((resolve) => {
                     supportHolder.resolve = resolve;
                 })

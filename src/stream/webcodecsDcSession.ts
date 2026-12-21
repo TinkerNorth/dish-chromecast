@@ -761,9 +761,7 @@ export async function startWebCodecsDcSession(
                     seq: pingSeq
                 })
             );
-        } catch {
-            return;
-        }
+        } catch {}
     };
 
     const attachVideoChannel = (channel: StreamDataChannelLike): void => {
@@ -954,7 +952,7 @@ export async function startWebCodecsDcSession(
         applyAnswer: async (answerSdp: string): Promise<void> => {
             await peerControl.applyAnswer(answerSdp);
         },
-        getMetrics: (): Promise<StreamMetricsSnapshot> => {
+        getMetrics: async (): Promise<StreamMetricsSnapshot> => {
             if (stopped) {
                 return Promise.resolve(
                     Object.freeze({

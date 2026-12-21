@@ -122,6 +122,28 @@ const MODULE_BANNED_GLOBALS = [
     'XMLHttpRequest'
 ];
 
+const RESTRICTED_SYNTAX = [
+    {
+        message:
+            'Anonymous class expressions are forbidden; declare a named top-level class or factory function.',
+        selector: 'ClassExpression'
+    },
+    {
+        message:
+            'Inner class declarations inside functions are forbidden; move them to module scope.',
+        selector:
+            ':matches(FunctionDeclaration, FunctionExpression, ArrowFunctionExpression, MethodDefinition) ClassDeclaration'
+    },
+    {
+        message:
+            'Anonymous function expressions are forbidden; use a named function declaration or an arrow function.',
+        selector:
+            ':not(MethodDefinition, Property[method=true], Property[kind="get"], Property[kind="set"]) > FunctionExpression:not([id])'
+    }
+];
+
+const SIZE_CAP_SKIPS = { skipBlankLines: true, skipComments: true };
+
 export default [
     {
         ignores: [
@@ -176,33 +198,87 @@ export default [
                 'error',
                 { assertionStyle: 'never' }
             ],
+            '@typescript-eslint/consistent-type-exports': 'error',
             '@typescript-eslint/consistent-type-imports': 'error',
+            '@typescript-eslint/default-param-last': 'error',
             '@typescript-eslint/explicit-function-return-type': 'error',
+            '@typescript-eslint/explicit-member-accessibility': 'error',
+            '@typescript-eslint/method-signature-style': ['error', 'property'],
             '@typescript-eslint/no-explicit-any': 'error',
+            '@typescript-eslint/no-import-type-side-effects': 'error',
+            '@typescript-eslint/no-loop-func': 'error',
             '@typescript-eslint/no-shadow': 'error',
+            '@typescript-eslint/no-unnecessary-qualifier': 'error',
             '@typescript-eslint/no-unnecessary-type-assertion': 'error',
             '@typescript-eslint/no-unused-expressions': 'error',
             '@typescript-eslint/no-unused-vars': [
                 'error',
                 { argsIgnorePattern: '^_' }
             ],
+            '@typescript-eslint/no-useless-empty-export': 'error',
+            '@typescript-eslint/prefer-readonly': 'error',
+            '@typescript-eslint/promise-function-async': 'error',
+            '@typescript-eslint/require-array-sort-compare': 'error',
             '@typescript-eslint/restrict-template-expressions': [
                 'error',
                 { allowBoolean: true, allowNumber: true }
             ],
+            '@typescript-eslint/strict-boolean-expressions': [
+                'error',
+                {
+                    allowAny: false,
+                    allowNullableBoolean: false,
+                    allowNullableEnum: false,
+                    allowNullableNumber: false,
+                    allowNullableObject: false,
+                    allowNullableString: false,
+                    allowNumber: false,
+                    allowString: false
+                }
+            ],
             '@typescript-eslint/switch-exhaustiveness-check': 'error',
+            'array-callback-return': 'error',
             curly: 'error',
             eqeqeq: ['error', 'always'],
+            'import-x/first': 'error',
             'import-x/newline-after-import': 'error',
             'import-x/no-cycle': 'error',
+            'import-x/no-mutable-exports': 'error',
+            'import-x/no-self-import': 'error',
+            'import-x/no-useless-path-segments': 'error',
             'import-x/order': 'error',
             'jsdoc/check-indentation': 'error',
             'jsdoc/check-syntax': 'error',
             'jsdoc/require-description': 'error',
             'jsdoc/require-hyphen-before-param-description': 'error',
+            'logical-assignment-operators': ['error', 'always'],
             'no-console': 'error',
+            'no-else-return': ['error', { allowElseIf: false }],
             'no-eval': 'error',
+            'no-implicit-coercion': 'error',
+            'no-lonely-if': 'error',
+            'no-nested-ternary': 'error',
+            'no-new': 'error',
             'no-param-reassign': 'error',
+            'no-promise-executor-return': 'error',
+            'no-return-assign': 'error',
+            'no-self-compare': 'error',
+            'no-sequences': 'error',
+            'no-template-curly-in-string': 'error',
+            'no-unmodified-loop-condition': 'error',
+            'no-unneeded-ternary': ['error', { defaultAssignment: false }],
+            'no-useless-call': 'error',
+            'no-useless-computed-key': 'error',
+            'no-useless-concat': 'error',
+            'no-useless-rename': 'error',
+            'no-useless-return': 'error',
+            'object-shorthand': ['error', 'always'],
+            'operator-assignment': ['error', 'always'],
+            'prefer-exponentiation-operator': 'error',
+            'prefer-object-spread': 'error',
+            'promise/no-multiple-resolved': 'error',
+            radix: 'error',
+            yoda: 'error',
             'no-restricted-properties': [
                 'error',
                 {
@@ -276,6 +352,7 @@ export default [
                 },
                 { blankLine: 'always', next: 'return', prev: '*' }
             ],
+            'no-restricted-syntax': ['error', ...RESTRICTED_SYNTAX],
             'prefer-template': 'error',
             'promise/no-nesting': 'error',
             'promise/no-return-in-finally': 'error',
@@ -305,6 +382,15 @@ export default [
         files: ['src/**/*.ts'],
         ignores: ['**/__tests__/**', 'src/test/**'],
         rules: {
+            complexity: ['error', 15],
+            'max-depth': ['error', 4],
+            'max-lines': ['error', { max: 700, ...SIZE_CAP_SKIPS }],
+            'max-lines-per-function': [
+                'error',
+                { max: 100, ...SIZE_CAP_SKIPS }
+            ],
+            'max-nested-callbacks': ['error', 3],
+            'max-params': ['error', 6],
             'import-x/no-extraneous-dependencies': [
                 'error',
                 { devDependencies: false }
@@ -336,6 +422,29 @@ export default [
         ],
         rules: {
             'no-restricted-globals': ['error', ...MODULE_BANNED_GLOBALS]
+        }
+    },
+    {
+        files: ['src/**/__tests__/**/*.ts', 'src/test/**/*.ts', 'e2e/**/*.ts'],
+        rules: {
+            'max-depth': ['error', 4],
+            'max-lines': ['error', { max: 2500, ...SIZE_CAP_SKIPS }],
+            'max-params': ['error', 6]
+        }
+    },
+    {
+        files: ['e2e/**/*.ts'],
+        rules: {
+            'no-restricted-syntax': [
+                'error',
+                ...RESTRICTED_SYNTAX,
+                {
+                    message:
+                        'Use deterministic Playwright waits (expect.poll, waitForFunction, toBeVisible) instead of waitForTimeout sleeps.',
+                    selector:
+                        'CallExpression[callee.property.name="waitForTimeout"]'
+                }
+            ]
         }
     },
     {

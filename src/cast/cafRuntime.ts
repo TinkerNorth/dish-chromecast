@@ -96,9 +96,7 @@ export function createCafRuntime(caf: CafGlobal): CastRuntimePort {
             return (): void => {
                 try {
                     context.removeCustomMessageListener(namespace, handler);
-                } catch {
-                    return;
-                }
+                } catch {}
             };
         },
         sendCustomMessage: (
@@ -112,9 +110,7 @@ export function createCafRuntime(caf: CafGlobal): CastRuntimePort {
 
             try {
                 context.sendCustomMessage(namespace, senderId, message);
-            } catch {
-                return;
-            }
+            } catch {}
         },
         start: (namespace: string): void => {
             const options = new caf.framework.CastReceiverOptions();

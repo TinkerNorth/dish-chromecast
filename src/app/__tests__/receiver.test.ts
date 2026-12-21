@@ -82,7 +82,7 @@ function createDeferredProbe(): DeferredProbe {
         resolve: (report): void => {
             resolveRef?.(report);
         },
-        runner: (onSection, signal): Promise<CapabilityReport> => {
+        runner: async (onSection, signal): Promise<CapabilityReport> => {
             onSectionRef = onSection;
             signals.push(signal);
 
@@ -126,7 +126,7 @@ function setup(options: SetupOptions = {}): {
     const timers = createFakeTimers();
     const runProbe: ProbeRunner =
         options.runProbe ??
-        ((onSection): Promise<CapabilityReport> => {
+        (async (onSection): Promise<CapabilityReport> => {
             onSection('screen', { ok: true, value: { screen: [1920, 1080] } });
 
             return Promise.resolve(REPORT);
@@ -271,7 +271,7 @@ describe('createReceiver', () => {
     test('shares one probe across overlapping requests, caches the completed report for the session and restores phase accurately', async () => {
         let calls = 0;
         const { cast, screen } = setup({
-            runProbe: (onSection) => {
+            runProbe: async (onSection) => {
                 calls += 1;
                 onSection('screen', {
                     error: `run-${String(calls)}`,
@@ -344,7 +344,7 @@ describe('createReceiver', () => {
         };
         let calls = 0;
         const { cast } = setup({
-            runProbe: () => {
+            runProbe: async () => {
                 calls += 1;
 
                 return Promise.resolve(calls === 1 ? partialReport : REPORT);
@@ -474,7 +474,7 @@ describe('createReceiver', () => {
     test('recovers cleanly from synchronous throw and async rejection in runProbe', async () => {
         let attempt = 0;
         const { cast, screen } = setup({
-            runProbe: () => {
+            runProbe: async () => {
                 attempt += 1;
 
                 if (attempt === 1) {
@@ -572,7 +572,7 @@ describe('createReceiver', () => {
         const batches = [createDeferredProbe(), createDeferredProbe()];
         let batchIndex = 0;
         const { cast } = setup({
-            runProbe: (onSection, signal) => {
+            runProbe: async (onSection, signal) => {
                 const current = batches[batchIndex];
 
                 batchIndex += 1;
@@ -717,7 +717,7 @@ describe('createReceiver', () => {
 
         let syncStopProbeCalls = 0;
         const syncStopCase = setup({
-            runProbe: () => {
+            runProbe: async () => {
                 syncStopProbeCalls += 1;
 
                 return Promise.resolve(REPORT);
@@ -835,7 +835,7 @@ describe('createReceiver', () => {
                 now: () => 1000,
                 overlay: overlay.overlay,
                 renderer: screen.renderer,
-                runProbe: () => Promise.resolve(REPORT),
+                runProbe: async () => Promise.resolve(REPORT),
                 streamEngine: stream.port,
                 timers: timers.port,
                 version: '0.1.0'
@@ -995,7 +995,7 @@ describe('createReceiver', () => {
     test('coordinates STREAM_START, ICE trickle, ANSWER, rendering visibility, STATS and STREAM_STOP', async () => {
         const { cast, screen, stream } = setup({
             streamOptions: {
-                onGetMetrics: () =>
+                onGetMetrics: async () =>
                     Promise.resolve(
                         Object.freeze({
                             metrics: {
@@ -1338,9 +1338,11 @@ describe('createReceiver', () => {
     test('handles inactive sessions, stream engine failures, throwing stop and pre-ready STREAM_STOP', async () => {
         const { cast, screen } = setup({
             streamOptions: {
-                onAddIce: () => Promise.reject(new Error('bad ice')),
-                onApplyAnswer: () => Promise.reject(new Error('bad answer')),
-                onGetMetrics: () => Promise.reject(new Error('stats crash')),
+                onAddIce: async () => Promise.reject(new Error('bad ice')),
+                onApplyAnswer: async () =>
+                    Promise.reject(new Error('bad answer')),
+                onGetMetrics: async () =>
+                    Promise.reject(new Error('stats crash')),
                 onStop: () => {
                     throw new Error('stop crash');
                 }
@@ -1437,7 +1439,7 @@ describe('createReceiver', () => {
 
         const failingStart = setup({
             streamOptions: {
-                onStart: () => Promise.reject(new Error('no decoder'))
+                onStart: async () => Promise.reject(new Error('no decoder'))
             }
         });
 
@@ -1491,7 +1493,7 @@ describe('createReceiver', () => {
 
         const first = setup({
             streamOptions: {
-                onStart: () =>
+                onStart: async () =>
                     new Promise((resolve) => {
                         hooks.resolveStart = resolve;
                     })
@@ -1524,7 +1526,7 @@ describe('createReceiver', () => {
 
         const second = setup({
             streamOptions: {
-                onStart: () =>
+                onStart: async () =>
                     new Promise((_resolve, reject) => {
                         hooks.rejectStart = reject;
                     })
@@ -1546,15 +1548,15 @@ describe('createReceiver', () => {
 
         const third = setup({
             streamOptions: {
-                onAddIce: () =>
+                onAddIce: async () =>
                     new Promise((resolve) => {
                         hooks.resolveIce = resolve;
                     }),
-                onApplyAnswer: () =>
+                onApplyAnswer: async () =>
                     new Promise((resolve) => {
                         hooks.resolveAnswer = resolve;
                     }),
-                onGetMetrics: () =>
+                onGetMetrics: async () =>
                     new Promise((resolve) => {
                         hooks.resolveStats = (): void => {
                             resolve({
@@ -1608,15 +1610,15 @@ describe('createReceiver', () => {
 
         const fourth = setup({
             streamOptions: {
-                onAddIce: () =>
+                onAddIce: async () =>
                     new Promise((_resolve, reject) => {
                         hooks.rejectIce = reject;
                     }),
-                onApplyAnswer: () =>
+                onApplyAnswer: async () =>
                     new Promise((_resolve, reject) => {
                         hooks.rejectAnswer = reject;
                     }),
-                onGetMetrics: () =>
+                onGetMetrics: async () =>
                     new Promise((_resolve, reject) => {
                         hooks.rejectStats = reject;
                     })
@@ -1724,7 +1726,7 @@ describe('createReceiver', () => {
         let shouldRejectMetrics = false;
         const { advanceNow, cast, overlay, receiver, stream, timers } = setup({
             streamOptions: {
-                onGetMetrics: () => {
+                onGetMetrics: async () => {
                     if (shouldRejectMetrics) {
                         return Promise.reject(new Error('metrics transient'));
                     }
@@ -1838,7 +1840,7 @@ describe('createReceiver', () => {
         };
         const lateCase = setup({
             streamOptions: {
-                onGetMetrics: () =>
+                onGetMetrics: async () =>
                     new Promise((resolve) => {
                         deferredMetrics.resolve = (): void => {
                             resolve({

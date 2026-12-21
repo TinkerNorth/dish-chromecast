@@ -56,7 +56,7 @@ async function loadProbeRunner(): Promise<ProbeRunner> {
  * first demand so Cast cold launch never parses the probe bundle.
  * @returns Browser probe runner promise.
  */
-function getProbeRunner(): Promise<ProbeRunner> {
+async function getProbeRunner(): Promise<ProbeRunner> {
     if (probeRunner !== null) {
         return probeRunner;
     }
@@ -150,7 +150,7 @@ function createLazyStreamEngine(stage: StreamStagePort): StreamEnginePort {
 
         return createStreamEngine(window, stage);
     };
-    const getEngine = (): Promise<StreamEnginePort> => {
+    const getEngine = async (): Promise<StreamEnginePort> => {
         if (enginePromise !== null) {
             return enginePromise;
         }
@@ -193,7 +193,7 @@ function createLazyStreamEngine(stage: StreamStagePort): StreamEnginePort {
 
             await loadedEngine.applyAnswer(sessionId, sdp);
         },
-        getMetrics: (): Promise<StreamMetricsSnapshot> => {
+        getMetrics: async (): Promise<StreamMetricsSnapshot> => {
             if (loadedEngine === null) {
                 return Promise.resolve(IDLE_STREAM_METRICS);
             }
@@ -207,7 +207,9 @@ function createLazyStreamEngine(stage: StreamStagePort): StreamEnginePort {
 
             loadedEngine.setSyncDelay(videoSyncDelayMs);
         },
-        start: (request: StreamStartRequest): Promise<StreamOfferResult> => {
+        start: async (
+            request: StreamStartRequest
+        ): Promise<StreamOfferResult> => {
             startToken += 1;
 
             if (loadedEngine !== null) {

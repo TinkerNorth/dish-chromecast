@@ -103,9 +103,7 @@ export function createReceiver(deps: ReceiverDependencies): Receiver {
                 senderId,
                 deepFreeze(message)
             );
-        } catch {
-            return;
-        }
+        } catch {}
     };
     const cancelLeave = (): void => {
         if (leaveTimer !== null) {
@@ -228,7 +226,7 @@ export function createReceiver(deps: ReceiverDependencies): Receiver {
             leaveTimer = deps.timers.schedule(stopApplication, SENDER_GRACE_MS);
         }
     };
-    const startProbe = (): Promise<CapabilityReport> => {
+    const startProbe = async (): Promise<CapabilityReport> => {
         const controller = createProbeCancelController();
 
         probeCancel = controller;

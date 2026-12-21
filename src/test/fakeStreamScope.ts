@@ -172,7 +172,7 @@ export function createFakePeerConnection(
 
     const pc: FakePeerConnection = {
         addedIce,
-        addIceCandidate: (candidate): Promise<void> => {
+        addIceCandidate: async (candidate): Promise<void> => {
             addedIce.push(candidate);
 
             return Promise.resolve();
@@ -203,7 +203,7 @@ export function createFakePeerConnection(
 
             return channel;
         },
-        createOffer: (): Promise<{ readonly sdp?: string }> => {
+        createOffer: async (): Promise<{ readonly sdp?: string }> => {
             if (options.offerThrows !== undefined) {
                 return Promise.reject(options.offerThrows);
             }
@@ -221,7 +221,7 @@ export function createFakePeerConnection(
                 receiver === undefined ? { track } : { receiver, track }
             );
         },
-        getStats: (): Promise<StatsReportLike> => Promise.resolve(stats),
+        getStats: async (): Promise<StatsReportLike> => Promise.resolve(stats),
         get iceConnectionState(): string | undefined {
             return iceConnectionState;
         },
@@ -237,11 +237,11 @@ export function createFakePeerConnection(
         setIceConnectionState: (state): void => {
             iceConnectionState = state;
         },
-        setLocalDescription: (): Promise<void> => Promise.resolve(),
+        setLocalDescription: async (): Promise<void> => Promise.resolve(),
         setOfferResult: (result): void => {
             offerResult = result;
         },
-        setRemoteDescription: (description): Promise<void> => {
+        setRemoteDescription: async (description): Promise<void> => {
             remoteAnswers.push(description);
 
             return Promise.resolve();
@@ -590,7 +590,7 @@ export function createFakeWebGpu(withUnconfigure = true): FakeWebGpuBundle {
             vendor: 'tinkernorth'
         },
         isFallbackAdapter: false,
-        requestDevice: (): Promise<StreamGpuDeviceLike> =>
+        requestDevice: async (): Promise<StreamGpuDeviceLike> =>
             Promise.resolve(device)
     };
     const context: StreamWebGpuContextLike = {
@@ -699,7 +699,7 @@ export function createFakeStage(
         pause: (): void => {
             pauses += 1;
         },
-        play: (): Promise<void> => {
+        play: async (): Promise<void> => {
             plays += 1;
 
             return Promise.resolve();
@@ -744,7 +744,7 @@ export function createFakeStage(
                         audioPauses += 1;
                     },
                     pauseCalls: (): number => audioPauses,
-                    play: (): Promise<void> => {
+                    play: async (): Promise<void> => {
                         audioPlays += 1;
 
                         return Promise.resolve();
@@ -989,7 +989,7 @@ export function createFakeStreamEnv(
      * In-memory VideoDecoder stand-in.
      */
     class FakeVideoDecoder implements StreamVideoDecoderLike {
-        public static isConfigSupported(
+        public static async isConfigSupported(
             config: StreamVideoDecoderConfigLike
         ): Promise<{
             readonly config?: StreamVideoDecoderConfigLike;
@@ -1114,7 +1114,7 @@ export function createFakeStreamEnv(
      * In-memory AudioDecoder stand-in.
      */
     class FakeAudioDecoder implements StreamAudioDecoderLike {
-        public static isConfigSupported(
+        public static async isConfigSupported(
             config: StreamAudioDecoderConfigLike
         ): Promise<{
             readonly config?: StreamAudioDecoderConfigLike;
@@ -1133,7 +1133,7 @@ export function createFakeStreamEnv(
         private currentState = 'unconfigured';
         private readonly decodedChunks: unknown[] = [];
         private decodeThrows = false;
-        private queueSize = 0;
+        private readonly queueSize = 0;
 
         public constructor(init: {
             readonly error: (error: unknown) => void;
@@ -1258,7 +1258,7 @@ export function createFakeStreamEnv(
             return this.currentState;
         }
 
-        public close(): Promise<void> {
+        public async close(): Promise<void> {
             this.closeCount += 1;
             this.currentState = 'closed';
 
@@ -1341,7 +1341,7 @@ export function createFakeStreamEnv(
             return node;
         }
 
-        public resume(): Promise<void> {
+        public async resume(): Promise<void> {
             this.resumeCount += 1;
 
             if (options.audioContextResumeThrows === true) {
@@ -1386,7 +1386,7 @@ export function createFakeStreamEnv(
 
             this.writable = {
                 getWriter: (): StreamMstgWriterLike => ({
-                    close: (): Promise<void> => {
+                    close: async (): Promise<void> => {
                         this.isWriterClosed = true;
 
                         if (options.mstgCloseThrows === true) {
@@ -1398,7 +1398,9 @@ export function createFakeStreamEnv(
                     get desiredSize(): number | null | undefined {
                         return readDesiredSize();
                     },
-                    write: (frame: StreamVideoFrameLike): Promise<void> => {
+                    write: async (
+                        frame: StreamVideoFrameLike
+                    ): Promise<void> => {
                         this.written.push(frame);
 
                         if (options.mstgWriteThrows === true) {

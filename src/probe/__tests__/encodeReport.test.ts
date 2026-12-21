@@ -121,9 +121,7 @@ describe('encodeReport', () => {
                     }
                 });
                 this.writable = new WritableStream<BufferSource>({
-                    write(): void {
-                        return;
-                    }
+                    write(): void {}
                 });
             }
         }
@@ -196,12 +194,12 @@ describe('encodeReport', () => {
                     cancel(): void {
                         cancelled();
                     },
-                    pull(): Promise<void> {
+                    async pull(): Promise<void> {
                         return new Promise(() => undefined);
                     }
                 });
                 this.writable = new WritableStream<BufferSource>({
-                    write(): Promise<void> {
+                    async write(): Promise<void> {
                         return Promise.reject(new Error('stream broken'));
                     }
                 });
@@ -243,7 +241,7 @@ describe('encodeReport', () => {
 
             public constructor() {
                 this.readable = new ReadableStream<Uint8Array<ArrayBuffer>>({
-                    pull(): Promise<void> {
+                    async pull(): Promise<void> {
                         return Promise.reject(new Error('read broken'));
                     }
                 });
@@ -251,7 +249,7 @@ describe('encodeReport', () => {
                     abort(): void {
                         aborted();
                     },
-                    write(): Promise<void> {
+                    async write(): Promise<void> {
                         return new Promise((resolve) => {
                             setTimeout(resolve, 0);
                         });

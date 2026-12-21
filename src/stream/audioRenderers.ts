@@ -112,9 +112,7 @@ async function closeAudioMstgWriter(
 ): Promise<void> {
     try {
         await writer.close();
-    } catch {
-        return;
-    }
+    } catch {}
 }
 
 /**
@@ -279,16 +277,12 @@ export function createWebAudioSink(scope: StreamScope): StreamAudioSink {
     const resumeContext = async (): Promise<void> => {
         try {
             await ctx.resume();
-        } catch {
-            return;
-        }
+        } catch {}
     };
     const closeContext = async (): Promise<void> => {
         try {
             await ctx.close();
-        } catch {
-            return;
-        }
+        } catch {}
     };
 
     return Object.freeze({

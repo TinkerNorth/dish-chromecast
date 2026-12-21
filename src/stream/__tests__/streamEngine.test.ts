@@ -112,7 +112,7 @@ describe('createStreamEngine', () => {
         const env = createFakeStreamEnv({
             gpu: {
                 getPreferredCanvasFormat: () => 'bgra8unorm',
-                requestAdapter: () =>
+                requestAdapter: async () =>
                     new Promise((resolve) => {
                         holder.resolveAdapter = resolve;
                     })

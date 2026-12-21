@@ -434,9 +434,7 @@ async function createWebGpuRenderer(
 async function closeMstgWriter(writer: StreamMstgWriterLike): Promise<void> {
     try {
         await writer.close();
-    } catch {
-        return;
-    }
+    } catch {}
 }
 
 /**
