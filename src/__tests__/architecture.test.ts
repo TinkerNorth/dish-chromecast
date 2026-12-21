@@ -1,0 +1,473 @@
+import { describe, expect, it } from 'vitest';
+import { dependencies, devDependencies, homepage } from '../../package.json';
+import {
+    findCastOsCssViolations,
+    findWaitForTimeoutCalls,
+    inlineCodeSpans,
+    isTypeOnlyModule,
+    listRepoFiles,
+    listRootFiles,
+    listScriptTags,
+    markdownSection,
+    parseCspMeta,
+    readRepoFile
+} from './architecture.helpers';
+
+const HTML_PAGES = ['src/index.html', 'src/probe.html'] as const;
+
+const SHARED_CSP_DIRECTIVES = [
+    'default-src',
+    'img-src',
+    'base-uri',
+    'form-action',
+    'object-src'
+] as const;
+
+const CAF_ORIGIN = 'https://www.gstatic.com';
+
+const WORKFLOWS = listRepoFiles('.github/workflows', (path) =>
+    path.endsWith('.yml')
+);
+
+const RUNTIME_MODULES = listRepoFiles(
+    'src',
+    (path) =>
+        path.endsWith('.ts') &&
+        !path.includes('/__tests__/') &&
+        !path.startsWith('src/test/')
+);
+
+/**
+ * Read the CSP directive map of a page, failing loudly when it is missing.
+ * @param page - Repository-relative HTML path.
+ * @returns Directive map.
+ */
+function cspOf(page: string): ReadonlyMap<string, readonly string[]> {
+    const csp = parseCspMeta(readRepoFile(page));
+
+    expect(csp, `${page} has a CSP meta tag`).not.toBeNull();
+
+    return csp ?? new Map();
+}
+
+/**
+ * Extract the string literals of the coverage exclude list in vitest.config.ts.
+ * @returns Exclude globs and paths relative to src.
+ */
+function coverageExcludes(): readonly string[] {
+    const config = readRepoFile('vitest.config.ts');
+    const block = /exclude:\s*\[([^\]]*)\]/u.exec(config)?.[1] ?? '';
+
+    return [...block.matchAll(/'([^']+)'/gu)].map((match) => match[1] ?? '');
+}
+
+describe('architecture helpers detect what they claim to detect', () => {
+    it('flags CastOS-unsafe CSS and accepts compositor-only CSS', () => {
+        expect(
+            findCastOsCssViolations(
+                [
+                    '.a { backdrop-filter: blur(4px); }',
+                    '.b { filter: drop-shadow(0 1px 2px #000) blur(2px); }',
+                    '.c { box-shadow: 0 2px 30px rgb(0 0 0 / 50%), 0 0 4px #000; }',
+                    '.d { text-shadow: 0 0 2em #000; }',
+                    '@keyframes grow { from { width: 0; } to { width: 10px; } }',
+                    '.e { transition: opacity 1s, top 2s; }'
+                ].join('\n')
+            )
+        ).toEqual([
+            'backdrop-filter is forbidden',
+            'filter blur is forbidden: drop-shadow(0 1px 2px #000) blur(2px)',
+            'box-shadow blur 30px exceeds 24px',
+            'text-shadow blur 2em exceeds 24px',
+            '@keyframes grow animates width',
+            '@keyframes grow animates width',
+            'transition on top'
+        ]);
+        expect(
+            findCastOsCssViolations(
+                [
+                    '/* backdrop-filter: blur(9px) in a comment is fine */',
+                    '.a { box-shadow: 0 0 0 32px #fff, 0 8px 24px #000; }',
+                    '.b { filter: drop-shadow(0 2px 8px #000); }',
+                    '@keyframes fade { 0% { opacity: 0; transform: scale(0.9); } 100% { opacity: 1; } }',
+                    '.c { transition: opacity 1.2s ease-out, transform 2s; }'
+                ].join('\n')
+            )
+        ).toEqual([]);
+    });
+
+    it('recognises type-only modules and rejects modules with runtime code', () => {
+        expect(
+            isTypeOnlyModule(
+                'types.ts',
+                "import type { A } from './a';\nexport interface B { readonly a: A }\nexport type C = B | null;\nexport type { A };\n"
+            )
+        ).toBe(true);
+        expect(
+            isTypeOnlyModule(
+                'mixed.ts',
+                'export interface B { readonly a: number }\nexport const ZERO = 0;\n'
+            )
+        ).toBe(false);
+        expect(isTypeOnlyModule('enum.ts', 'export enum E { A }\n')).toBe(
+            false
+        );
+    });
+
+    it('finds waitForTimeout calls but not comments or deterministic waits', () => {
+        expect(
+            findWaitForTimeoutCalls(
+                'spec.ts',
+                [
+                    '// page.waitForTimeout(100) is banned',
+                    'await page.waitForFunction(() => true);',
+                    'await page.waitForTimeout(250);',
+                    'await other.page.waitForTimeout(1);'
+                ].join('\n')
+            )
+        ).toEqual([3, 4]);
+    });
+
+    it('parses CSP meta tags and markdown sections', () => {
+        expect(
+            parseCspMeta(
+                '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; img-src data:" />'
+            )
+        ).toEqual(
+            new Map([
+                ['default-src', ["'none'"]],
+                ['img-src', ['data:']]
+            ])
+        );
+        expect(parseCspMeta('<p>no policy</p>')).toBeNull();
+        expect(
+            markdownSection(
+                '# T\n## A\none `x`\n### A1\ntwo\n## B\nthree',
+                '## A'
+            )
+        ).toBe('one `x`\n### A1\ntwo');
+        expect(markdownSection('# T', '## Missing')).toBe('');
+        expect(inlineCodeSpans('a `b` c `d e`')).toEqual(['b', 'd e']);
+    });
+});
+
+describe('HTML pages and Content-Security-Policy', () => {
+    it.each(HTML_PAGES)(
+        '%s sets no-referrer, a CSP meta and no inline or eval script sources',
+        (page) => {
+            const html = readRepoFile(page);
+            const csp = cspOf(page);
+            const allSources = [...csp.values()].flat();
+
+            expect(html).toContain(
+                '<meta name="referrer" content="no-referrer" />'
+            );
+            expect(allSources).not.toContain("'unsafe-eval'");
+            expect(csp.get('script-src') ?? []).not.toContain(
+                "'unsafe-inline'"
+            );
+            expect(csp.get('default-src')).toEqual(["'none'"]);
+
+            for (const attributes of listScriptTags(html)) {
+                expect(attributes, `${page} script has a src`).toMatch(
+                    /\bsrc="/u
+                );
+            }
+        }
+    );
+
+    it('keeps the shared directives identical across both pages', () => {
+        const receiver = cspOf('src/index.html');
+        const probe = cspOf('src/probe.html');
+
+        for (const directive of SHARED_CSP_DIRECTIVES) {
+            expect(receiver.get(directive), directive).toEqual(
+                probe.get(directive)
+            );
+        }
+    });
+
+    it('lets the probe page reach no other origin', () => {
+        const probe = cspOf('src/probe.html');
+
+        for (const [directive, sources] of probe) {
+            for (const source of sources) {
+                expect(
+                    source,
+                    `probe ${directive} allows only keywords or data:`
+                ).toMatch(/^(?:'[a-z-]+'|data:)$/u);
+            }
+        }
+
+        expect(readRepoFile('src/probe.html')).not.toMatch(/https?:\/\//u);
+    });
+
+    it('lets the receiver load scripts only from itself and the CAF origin', () => {
+        const html = readRepoFile('src/index.html');
+        const receiver = cspOf('src/index.html');
+
+        expect(receiver.get('script-src')).toEqual(["'self'", CAF_ORIGIN]);
+
+        const externalScripts = listScriptTags(html).filter((attributes) =>
+            /\bsrc="https?:/u.test(attributes)
+        );
+
+        expect(externalScripts).toHaveLength(1);
+
+        for (const attributes of externalScripts) {
+            expect(attributes).toContain(`src="${CAF_ORIGIN}/`);
+            expect(attributes).toContain('referrerpolicy="no-referrer"');
+        }
+
+        const httpsOrigins = [...receiver.values()]
+            .flat()
+            .filter((source) => source.startsWith('https:'));
+
+        expect(new Set(httpsOrigins)).toEqual(new Set([CAF_ORIGIN]));
+    });
+
+    it('relaxes the probe CSP only for the Vite dev server', () => {
+        const viteConfig = readRepoFile('vite.config.ts');
+
+        expect(viteConfig).toContain("apply: 'serve'");
+        expect(viteConfig).toContain("ctx.path.endsWith('/probe.html')");
+    });
+});
+
+describe('CastOS-safe stylesheets and assets', () => {
+    it.each(listRepoFiles('src', (path) => path.endsWith('.css')))(
+        '%s avoids blur filters, large shadows and layout animations',
+        (stylesheet) => {
+            expect(findCastOsCssViolations(readRepoFile(stylesheet))).toEqual(
+                []
+            );
+        }
+    );
+
+    it('ships only accounted-for public files', () => {
+        expect(listRepoFiles('src/public', () => true)).toEqual([
+            'src/public/CNAME'
+        ]);
+        expect(readRepoFile('src/public/CNAME').trim()).toBe(
+            new URL(homepage).host
+        );
+    });
+
+    it('references every docs asset from the markdown docs', () => {
+        const markdown = [
+            ...listRootFiles((name) => name.endsWith('.md')),
+            ...listRepoFiles('docs', (path) => path.endsWith('.md'))
+        ]
+            .map(readRepoFile)
+            .join('\n');
+
+        for (const asset of listRepoFiles(
+            'docs',
+            (path) => !path.endsWith('.md')
+        )) {
+            expect(markdown, asset).toContain(asset.replace('docs/', ''));
+        }
+    });
+});
+
+describe('type-only modules and coverage exclusions', () => {
+    const excludes = coverageExcludes();
+    const typeOnly = RUNTIME_MODULES.filter((path) =>
+        isTypeOnlyModule(path, readRepoFile(path))
+    );
+
+    it('excludes from coverage exactly the type-only modules plus the two composition roots', () => {
+        const excludedModules = excludes
+            .filter((entry) => entry.endsWith('.ts'))
+            .map((entry) => `src/${entry}`);
+
+        expect(excludedModules.sort()).toEqual(
+            [...typeOnly, 'src/main.ts', 'src/probe.ts'].sort()
+        );
+        expect(excludes).toEqual(
+            expect.arrayContaining(['**/__tests__/**', 'test/**'])
+        );
+    });
+
+    it('keeps the declared type modules free of runtime code', () => {
+        expect(typeOnly).toEqual(
+            expect.arrayContaining([
+                'src/cast/types.ts',
+                'src/probe/types.ts',
+                'src/stream/types.ts'
+            ])
+        );
+    });
+});
+
+describe('end-to-end specs', () => {
+    it.each(listRepoFiles('e2e', (path) => path.endsWith('.ts')))(
+        '%s never sleeps with waitForTimeout',
+        (spec) => {
+            expect(findWaitForTimeoutCalls(spec, readRepoFile(spec))).toEqual(
+                []
+            );
+        }
+    );
+});
+
+describe('CI workflow contracts', () => {
+    it.each(WORKFLOWS)(
+        '%s declares permissions, installs without scripts and drops checkout credentials',
+        (workflow) => {
+            const text = readRepoFile(workflow);
+            const checkouts = text.match(/uses: actions\/checkout@/gu) ?? [];
+            const dropped = text.match(/persist-credentials: false/gu) ?? [];
+
+            expect(text).toMatch(/^permissions:/mu);
+            expect(text).not.toMatch(/\bnpm (?:install|i)\b/u);
+
+            for (const install of text.match(/\bnpm ci\b.*$/gmu) ?? []) {
+                expect(install).toContain('--ignore-scripts');
+            }
+
+            expect(dropped.length).toBe(checkouts.length);
+        }
+    );
+
+    it('runs the same helper-script and code gates in CI and in scripts/ci-local.sh', () => {
+        const ci = readRepoFile('.github/workflows/ci.yml');
+        const local = readRepoFile('scripts/ci-local.sh');
+        const sharedGates = [
+            'shellcheck scripts/*.sh .githooks/pre-commit',
+            'ruff check scripts/check_*.py',
+            'ruff format --check scripts/check_*.py',
+            'mypy --strict --explicit-package-bases scripts/check_*.py',
+            "unittest discover -s scripts -p '*_test.py'",
+            'scripts/check_no_suppressions.py'
+        ];
+
+        for (const gate of sharedGates) {
+            expect(ci, `ci.yml runs ${gate}`).toContain(gate);
+            expect(local, `ci-local.sh runs ${gate}`).toContain(gate);
+        }
+
+        expect(ci).toContain('npm run check');
+        expect(ci).toContain('npm run test:e2e');
+        expect(ci).toContain(
+            '--require-hashes -r scripts/requirements-lint.txt'
+        );
+
+        for (const script of [
+            'lint:code',
+            'lint:ts',
+            'lint:css',
+            'test:coverage',
+            'build',
+            'test:e2e'
+        ]) {
+            expect(local).toContain(`npm run ${script}`);
+        }
+    });
+
+    it('keeps every dependabot ecosystem on a cooldown', () => {
+        const dependabot = readRepoFile('.github/dependabot.yml');
+        const ecosystems = dependabot.match(/package-ecosystem:/gu) ?? [];
+        const cooldowns = dependabot.match(/cooldown:\n\s+default-days: 7/gu);
+
+        expect(ecosystems.length).toBeGreaterThan(0);
+        expect(cooldowns?.length).toBe(ecosystems.length);
+    });
+});
+
+describe('documentation agrees with the code', () => {
+    it('lists exactly the devDependencies and lint tools in THIRD_PARTY.md', () => {
+        const thirdParty = readRepoFile('THIRD_PARTY.md');
+        const firstColumn = (section: string): readonly string[] =>
+            markdownSection(thirdParty, section)
+                .split('\n')
+                .map((line) => /^\|\s*`([^`]+)`/u.exec(line)?.[1])
+                .filter((name): name is string => name !== undefined)
+                .sort();
+        const pythonPins = readRepoFile('scripts/requirements-lint.txt')
+            .split('\n')
+            .map((line) => /^([a-z][a-z0-9-]*)==/iu.exec(line)?.[1])
+            .filter((name): name is string => name !== undefined)
+            .sort();
+
+        expect(Object.keys(dependencies)).toEqual([]);
+        expect(thirdParty).toContain('**zero runtime npm dependencies**');
+        expect(
+            firstColumn('### Direct Development Dependencies (`package.json`)')
+        ).toEqual(Object.keys(devDependencies).sort());
+        expect(
+            firstColumn(
+                '### Python Helper-Script Lint Tools (`scripts/requirements-lint.txt`)'
+            )
+        ).toEqual(pythonPins);
+    });
+
+    it('names every runtime module in the ARCHITECTURE.md directory layout', () => {
+        const layout = markdownSection(
+            readRepoFile('docs/ARCHITECTURE.md'),
+            '## Directory Layout'
+        );
+
+        for (const module of RUNTIME_MODULES) {
+            const name = module.slice(module.lastIndexOf('/') + 1);
+
+            expect(layout, `${module} is documented`).toContain(` ${name} `);
+        }
+    });
+
+    it('backs every enforced gate listed in ARCHITECTURE.md with real config', () => {
+        const gates = markdownSection(
+            readRepoFile('docs/ARCHITECTURE.md'),
+            '### Enforced Gates'
+        );
+        const configs = [
+            'eslint.config.mjs',
+            'tsconfig.base.json',
+            'vitest.config.ts',
+            '.github/workflows/ci.yml',
+            'scripts/check_no_suppressions.py'
+        ]
+            .map(readRepoFile)
+            .join('\n');
+        const listed = gates
+            .split('\n')
+            .map((line) => /^- `([^`]+)`/u.exec(line)?.[1])
+            .filter((name): name is string => name !== undefined);
+
+        expect(listed.length).toBeGreaterThan(10);
+
+        for (const gate of listed) {
+            expect(configs, `${gate} is configured`).toContain(gate);
+        }
+    });
+
+    it('matches the documented Chrome 90 build floor', () => {
+        const viteConfig = readRepoFile('vite.config.ts');
+        const appConfig = readRepoFile('tsconfig.app.json');
+
+        expect(viteConfig).toContain("target: 'chrome90'");
+        expect(viteConfig).toContain("cssTarget: 'chrome90'");
+        expect(appConfig).toContain('"ES2021"');
+        expect(appConfig).not.toContain('"node"');
+    });
+
+    it('keeps the em dash out of docs, sources and scripts', () => {
+        const files = [
+            ...listRootFiles((name) =>
+                /\.(?:md|ts|mjs|yaml|yml|toml)$/u.test(name)
+            ),
+            ...listRepoFiles('docs', (path) => path.endsWith('.md')),
+            ...listRepoFiles('src', (path) => /\.(?:ts|html|css)$/u.test(path)),
+            ...listRepoFiles('e2e', (path) => path.endsWith('.ts')),
+            ...listRepoFiles('scripts', (path) =>
+                /\.(?:py|sh|txt)$/u.test(path)
+            ),
+            ...WORKFLOWS
+        ];
+        const emDash = String.fromCodePoint(0x2014);
+
+        for (const file of files) {
+            expect(readRepoFile(file).includes(emDash), file).toBe(false);
+        }
+    });
+});
