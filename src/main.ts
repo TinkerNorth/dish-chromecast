@@ -1,16 +1,24 @@
 import { version } from '../package.json';
 import { createLazyProbeRunner } from './app/lazyProbeRunner';
 import { createLazyStreamEngine } from './app/lazyStreamEngine';
+import { createLazyStreamHud } from './app/lazyStreamHud';
 import { createReceiver, type ProbeRunner } from './app/receiver';
+import type { StreamHudPort } from './app/streamHud';
 import { createCafRuntime } from './cast/cafRuntime';
 import './css/screen.css';
 import { describeError } from './domain/report';
 import { createDomStreamStage, requireStreamStage } from './stream/stage';
 import type { StreamEnginePort, StreamStagePort } from './stream/types';
-import { createOverlayRenderer } from './ui/overlay';
 import { createScreenRenderer } from './ui/screen';
 
 const renderer = createScreenRenderer(document);
+const timers = {
+    clear: (id: number): void => {
+        window.clearTimeout(id);
+    },
+    schedule: (callback: () => void, ms: number): number =>
+        window.setTimeout(callback, ms)
+};
 
 /**
  * Dynamically import the probe module and bind it to window and version.
@@ -24,17 +32,38 @@ async function loadProbeRunner(): Promise<ProbeRunner> {
 }
 
 /**
- * Dynamically import the streaming module and bind it to window and stage.
- * Kept here so Vite splits the streaming bundle out of the cold-boot chunk.
+ * Dynamically import the stream bundle and bind its engine to window and
+ * stage. Kept here so Vite splits streaming out of the cold-boot chunk.
  * @param stage - Fullscreen stage container port.
  * @returns Stream engine.
  */
 async function loadStreamEngine(
     stage: StreamStagePort
 ): Promise<StreamEnginePort> {
-    const { createStreamEngine } = await import('./stream/streamEngine');
+    const { createStreamEngine } = await import('./app/streamParts');
 
     return createStreamEngine(window, stage);
+}
+
+/**
+ * Dynamically import the stream bundle and build the stats HUD over the
+ * stream engine. A stream only shows its HUD after it rendered, so the bundle
+ * is already loaded by then.
+ * @param streamEngine - Stream engine the HUD reads its metrics from.
+ * @returns Stream stats HUD.
+ */
+async function loadStreamHud(
+    streamEngine: StreamEnginePort
+): Promise<StreamHudPort> {
+    const { createOverlayRenderer, createStreamHud } =
+        await import('./app/streamParts');
+
+    return createStreamHud({
+        now: (): number => window.performance.now(),
+        overlay: createOverlayRenderer(document),
+        streamEngine,
+        timers
+    });
 }
 
 renderer.setVersion(`Dish Cast receiver ${version}`);
@@ -48,23 +77,17 @@ try {
         document,
         requireStreamStage(document)
     );
+    const streamEngine = createLazyStreamEngine(
+        async () => loadStreamEngine(streamStage),
+        streamStage
+    );
     const receiver = createReceiver({
         castRuntime: createCafRuntime(cast),
-        now: (): number => window.performance.now(),
-        overlay: createOverlayRenderer(document),
+        hud: createLazyStreamHud(async () => loadStreamHud(streamEngine)),
         renderer,
         runProbe: createLazyProbeRunner(loadProbeRunner),
-        streamEngine: createLazyStreamEngine(
-            async () => loadStreamEngine(streamStage),
-            streamStage
-        ),
-        timers: {
-            clear: (id: number): void => {
-                window.clearTimeout(id);
-            },
-            schedule: (callback: () => void, ms: number): number =>
-                window.setTimeout(callback, ms)
-        },
+        streamEngine,
+        timers,
         version
     });
 

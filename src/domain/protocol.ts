@@ -48,6 +48,41 @@ export type StreamPresentMode = 'immediate' | 'raf';
 export type StreamState =
     'closed' | 'connected' | 'connecting' | 'failed' | 'idle' | 'starting';
 
+export type StreamStage = 'live' | 'stalled' | 'starting';
+
+export type StreamFailureReason =
+    | 'connection-failed'
+    | 'decoder-failed'
+    | 'stall-timeout'
+    | 'start-failed'
+    | 'start-timeout'
+    | 'unsupported';
+
+export type StreamHealth =
+    'connection-failed' | 'decoder-failed' | 'live' | 'stalled';
+
+export type ErrorCode =
+    | 'engine-error'
+    | 'inactive-session'
+    | 'invalid-command'
+    | 'not-owner'
+    | 'probe-busy'
+    | 'probe-failed'
+    | 'start-failed'
+    | 'unsupported';
+
+export interface StreamStatus {
+    readonly mode: StreamMode;
+    readonly sessionId: string;
+    readonly stage: StreamStage;
+}
+
+export interface StreamFailure {
+    readonly message: string | null;
+    readonly reason: StreamFailureReason;
+    readonly sessionId: string;
+}
+
 export interface SimpleCommand {
     readonly requestId: string | null;
     readonly type: 'PING' | 'PROBE' | 'STOP' | 'STREAM_STATS' | 'STREAM_STOP';
@@ -213,6 +248,7 @@ export type StreamIceOutgoing =
 
 export type OutgoingMessage =
     | {
+          readonly code: ErrorCode;
           readonly message: string;
           readonly requestId: string | null;
           readonly type: 'ERROR';
@@ -220,6 +256,8 @@ export type OutgoingMessage =
     | {
           readonly phase: ReceiverPhase;
           readonly requestId: string | null;
+          readonly stream: StreamStatus | null;
+          readonly streamFailure: StreamFailure | null;
           readonly type: 'STATUS';
           readonly version: string;
       }

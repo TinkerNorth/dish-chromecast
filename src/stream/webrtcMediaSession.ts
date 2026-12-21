@@ -157,8 +157,8 @@ function createSessionHandle(
 }
 
 /**
- * Wire transceivers, DataChannels, track handling, rVFC/rAF loops and ICE
- * control, then create and apply the local SDP offer.
+ * Wire transceivers, connection health, DataChannels, track handling,
+ * rVFC/rAF loops and ICE control, then create and apply the local SDP offer.
  * @param core - WebRTC session core.
  * @returns Initial SDP offer and active session handle.
  */
@@ -168,6 +168,7 @@ async function negotiateWebRtcSession(
     const { pc, request } = core;
     const transceivers = addMediaTransceivers(core);
 
+    core.health.watchPeer(pc);
     attachSessionChannels(core);
     pc.ontrack = (event): void => {
         handleRemoteTrack(core, transceivers, event);

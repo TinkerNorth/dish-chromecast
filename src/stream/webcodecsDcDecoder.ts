@@ -6,6 +6,7 @@ import { createMonotonicTimestampAnchor } from '../domain/monotonicTimestamp';
 import { createFpsWindow, createSampleWindow } from '../domain/rollingStats';
 import { expectDefined } from '../domain/report';
 import { createRafTracker } from './peerControl';
+import { createSessionHealth } from './sessionHealth';
 import {
     closeDecoderSafely,
     createDcState,
@@ -151,7 +152,8 @@ export function resetVideoPipeline(ctx: DcContext): void {
 
 /**
  * Self-heal after a decoder error: reset the pipeline, replace the decoder and
- * request a keyframe, giving up after MAX_DECODER_RECOVERIES.
+ * request a keyframe, giving up after MAX_DECODER_RECOVERIES and reporting the
+ * session as decoder-failed.
  * @param ctx - Session context.
  * @param nowMs - Current client time.
  */
@@ -163,6 +165,7 @@ function recoverDecoder(ctx: DcContext, nowMs: number): void {
 
     if (ctx.state.decoderRecoveries > MAX_DECODER_RECOVERIES) {
         ctx.state.decoderFailed = true;
+        ctx.health.reportDecoderFailed();
 
         return;
     }
@@ -213,6 +216,10 @@ export function createDcContext(deps: DcDeps): DcContext {
         decodeWindow: createSampleWindow(METRIC_WINDOW_SIZE),
         delayedFrames: [],
         drawWindow: createSampleWindow(METRIC_WINDOW_SIZE),
+        health: createSessionHealth(
+            deps.request.onHealth,
+            () => ctx.state.stopped
+        ),
         inFlightDecode: new Map<number, InFlightDecodeMeta>(),
         intervals: [],
         keyframeGate: createKeyframeRequestGate(KEYFRAME_MIN_INTERVAL_MS),

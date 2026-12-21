@@ -24,6 +24,7 @@ export function dcRequest(
         dcAudio: false,
         hintMs: null,
         mode: 'webcodecs-dc',
+        onHealth: () => undefined,
         onIceCandidate: () => undefined,
         onKeyframeRequest: () => undefined,
         onRendering: () => undefined,

@@ -8,12 +8,12 @@ The two pages share one strict one-way dependency graph enforced by ESLint: **no
 
 ```mermaid
 flowchart TD
-    Main["src/main.ts (receiver root)"] --> App["src/app/* (receiver.ts, probePage.ts)"]
+    Main["src/main.ts (receiver root)"] --> App["src/app/* (receiver.ts coordinator, effects, lazy loaders, streamHud, probePage.ts)"]
     Main --> Cast["src/cast/* (cafRuntime.ts, types.ts)"]
     Main --> Probe["src/probe/* (runProbe, collectors, guards, encodeReport, summary)"]
     Main --> Stream["src/stream/* (streamEngine, webrtcMediaSession, webcodecsDcSession, renderers, audioRenderers, stage, peerControl, guards)"]
     Main --> UI["src/ui/* (screen.ts, overlay.ts)"]
-    Main --> Domain["src/domain/* (protocol, dhwc, opusHead, overlay, webrtcStats, report, reportTarget, senderPresence)"]
+    Main --> Domain["src/domain/* (protocol, receiver life cycle machine, streamLiveness, dhwc, opusHead, overlay, webrtcStats, report, reportTarget, senderPresence)"]
     ProbeEntry["src/probe.ts (probe root)"] --> App
     ProbeEntry --> Probe
     ProbeEntry --> UI
@@ -41,17 +41,76 @@ sequenceDiagram
 
     Receiver->>CAF: start(urn:x-cast:com.tinkernorth.dish, idle timeout off, skipPlayersLoad)
     CAF-->>Receiver: READY (senders connected)
+    Receiver->>CAF: STATUS {phase: 'ready'} broadcast to every sender, application state 'Ready'
     Sender->>CAF: PROBE {requestId}
     CAF->>Receiver: custom message
+    Receiver->>CAF: STATUS {phase: 'probing'} broadcast
     Receiver->>Probe: run eleven sections (one cancellable run shared by overlapping requests)
     Probe-->>Receiver: deeply frozen capability report
     Receiver->>CAF: CAPABILITIES {report, requestId} to that sender
+    Receiver->>CAF: STATUS {phase: 'ready'} broadcast
     Sender->>CAF: disconnect (requested_by_sender)
     CAF->>Receiver: SENDER_DISCONNECTED, no senders left
     Receiver->>CAF: stop()
 ```
 
-`src/domain/senderPresence.ts` decides when the receiver closes: at once when the last sender leaves on purpose, after 30 seconds when the last sender vanished or none connected after start, and never while a sender is connected. `src/app/receiver.ts` caps overlapping pending probe waiters (`MAX_PROBE_WAITERS = 16`), binds active streaming sessions to the requesting sender so another sender cannot hijack a stream, hides the status card once frames render and cancels any in-flight probe, active stream engine, leave timer and CAF event subscription on `SHUTDOWN`, `STOP`, bound-sender disconnect or `pagehide`.
+`src/domain/senderPresence.ts` decides when the receiver closes: at once when the last sender leaves on purpose, after 30 seconds when the last sender vanished or none connected after start, and never while a sender is connected. The life cycle machine (below) caps overlapping pending probe waiters (`MAX_PROBE_WAITERS = 16`), binds active streaming sessions to the requesting sender so another sender cannot hijack a stream, hides the status card while a stream is live and cancels any in-flight probe, active stream engine, timer and CAF event subscription on `SHUTDOWN`, `STOP`, bound-sender disconnect or `pagehide`.
+
+## Capturing the Life Cycle: the Reducer FSM
+
+The receiver's life cycle (starting, ready, probing, a stream starting, live, stalled or failed, stopped) is one pure, total state machine in `src/domain/`. It is the pattern the Dish apps use for their own life cycles.
+
+The shape:
+
+```ts
+// state + event  ->  next state + effects (as DATA, not performed here)
+interface Reduction {
+    readonly state: ReceiverState;
+    readonly effects: readonly ReceiverEffect[];
+}
+
+function reduceReceiver(state: ReceiverState, event: ReceiverEvent): Reduction;
+```
+
+The rules that make it robust:
+
+1. **Pure and total.** `reduceReceiver` performs no IO, reads no clock and touches no port, and it is defined for every state and event pair. A stopped receiver ignores every event, and an event stamped with a retired stream generation changes nothing. Its switches are exhaustive with no `default`, so the compiler rejects an event or effect nobody handles.
+2. **Effects are returned as data.** The machine decides what should happen (`Send`, `StartStream`, `ArmTimer`, `StopApplication` and the rest). The coordinator, `src/app/receiver.ts`, turns Cast messages, Cast system events, timers and engine callbacks into events, runs `reduceReceiver` and executes the effects in order. `src/app/receiverEffects.ts` and `src/app/receiverStreamEffects.ts` are the only places the receiver touches its ports. A timer only raises its event when it fires: the machine decides what an elapsed bound means.
+3. **One notify, then rebuild.** After each state-changing event the coordinator publishes the new state once (`src/app/receiverProjection.ts`). The idle screen, the `STATUS` senders read and the Cast application state text are all derived from that one snapshot, and each is written only when it changed. There are no per-effect UI callbacks that could miss a transition.
+4. **Status and failure are derived state, not events.** The status line, the screen's visibility, the `phase` and the stream stage are pure functions of the state (`src/domain/receiverView.ts`). A failed stream is state too: `streamFailure` carries a typed reason, which the TV names and every `STATUS` carries until the next `STREAM_START` or `STREAM_STOP`.
+5. **One writer.** The state is written only by the coordinator's dispatch loop. Events run to completion one at a time: an event raised while another is being handled waits its turn, so the effects of one transition are never interleaved with the next. Async work reads the published snapshot to check that its stream generation is still the active one.
+6. **Exhaustively unit-tested.** `src/domain/__tests__/receiver*.test.ts` pins every transition with its ordered effect list and no mocks, checks totality over every state and event, and pins the schedule. A decision that cannot be tested without a port is in the wrong layer.
+
+Machines that follow this pattern:
+
+| Machine                                                                                                           | Coordinator                                                            |
+| ----------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| `reduceReceiver` (`receiverReducer.ts`, `receiverStreamReducer.ts`, `receiverProbeReducer.ts`, `receiverView.ts`) | `createReceiver` (`src/app/receiver.ts`)                               |
+| `createLivenessMonitor` (`streamLiveness.ts`)                                                                     | Each stream session's steady ping tick (`src/stream/sessionHealth.ts`) |
+
+### The Schedule
+
+The schedule lives on the machines, not in the coordinator, so it is pinned by unit tests instead of observed by waiting. The architecture test checks this table against the code.
+
+| Constant                     | Value (ms) | Why                                                                                                  |
+| ---------------------------- | ---------: | ---------------------------------------------------------------------------------------------------- |
+| `SENDER_GRACE_MS`            |      30000 | A sender that vanished gets this long to come back before the receiver closes.                       |
+| `STREAM_START_TIMEOUT_MS`    |      12000 | The sender waits 6 s for the offer and 6 s for the connection, so the receiver never gives up first. |
+| `STREAM_STALL_AFTER_MS`      |       5000 | How long neither a clock pong nor a frame may arrive before the link counts as stalled.              |
+| `STREAM_STALL_FAIL_AFTER_MS` |      15000 | How long a stalled stream may stay stalled before it is ended.                                       |
+
+### Stream Stages and Failures
+
+A stream session moves `starting` -> `live` on its first rendered frame, `live` <-> `stalled` as its session reports health, and ends either cleanly (`STREAM_STOP`, its owner leaving, a restart) or with a failure reason:
+
+| Reason              | When                                                                                       |
+| ------------------- | ------------------------------------------------------------------------------------------ |
+| `unsupported`       | The engine refused the start with a `NotSupportedError`: this device cannot run that mode. |
+| `start-failed`      | The engine refused the start for another reason.                                           |
+| `start-timeout`     | No frame rendered within `STREAM_START_TIMEOUT_MS`.                                        |
+| `connection-failed` | The peer connection reported `failed`.                                                     |
+| `decoder-failed`    | The video decoder kept failing after its recovery attempts.                                |
+| `stall-timeout`     | The stream stayed stalled for `STREAM_STALL_FAIL_AFTER_MS`.                                |
 
 ## Streaming Session Flow
 
@@ -64,14 +123,18 @@ sequenceDiagram
     participant Stream as "src/stream/streamEngine.ts"
 
     Sender->>Receiver: STREAM_START {mode, render, present, audio, audioRender, dcAudio, unorderedVideo, overlay, hintMs, videoSyncDelayMs, requestId}
-    Receiver->>Stream: start(sessionId, callbacks)
+    Receiver->>Sender: STATUS {phase: 'streaming', stream: {stage: 'starting'}} broadcast
+    Receiver->>Stream: start(sessionId, callbacks), start bound armed (12 s)
     Stream-->>Receiver: SDP offer + local ICE candidates
     Receiver->>Sender: STREAM_OFFER {sdp, sessionId, requestId}
     Receiver->>Sender: STREAM_ICE {sessionId, candidate, sdpMid, sdpMLineIndex}
     Sender->>Receiver: STREAM_ANSWER {sessionId, sdp, requestId}
     Receiver->>Sender: STREAM_ACK {sessionId, requestId}
     Sender->>Receiver: STREAM_ICE {sessionId, candidate, ...}
-    Stream-->>Receiver: onRendering (hides #screen, shows #streamStage, starts optional #streamOverlay HUD)
+    Stream-->>Receiver: onRendering (stage 'live': hides #screen, lifts the start bound, starts optional #streamOverlay HUD)
+    Receiver->>Sender: STATUS {stream: {stage: 'live'}} broadcast
+    Stream-->>Receiver: onHealth('stalled' | 'live') on a change of link health (stall bound 15 s)
+    Receiver->>Sender: STATUS {stream: {stage: 'stalled' | 'live'}} broadcast
     Sender->>Receiver: STREAM_SYNC_DELAY {videoSyncDelayMs, requestId}
     Receiver->>Sender: STREAM_ACK {sessionId, requestId}
     Stream-->>Receiver: onKeyframeRequest (rate-limited on reassembly timeout / decoder backlog / decoder error)
@@ -80,8 +143,29 @@ sequenceDiagram
     Receiver->>Sender: STREAM_METRICS {sessionId, mode, state, metrics, requestId}
     Sender->>Receiver: STREAM_STOP {requestId}
     Receiver->>Stream: stop() (closes PeerConnection, VideoDecoder, AudioDecoder, audio sink, WebGL2/WebGPU, frames, HUD)
-    Receiver->>Sender: STATUS {phase: 'ready', version, requestId}
+    Receiver->>Sender: STATUS {phase: 'ready', stream: null, streamFailure: null, version, requestId}
 ```
+
+A stream that fails (table above) is torn down the same way, and the `STATUS` broadcast that follows carries `streamFailure` with its reason.
+
+## The Hot Path
+
+The frame path is everything that runs per video frame, per audio packet or per DataChannel message: the DataChannel message handlers, reassembly, decoder submit and output, presentation and the renderers, the audio pipeline and its sinks, the `requestVideoFrameCallback` loop and the `requestAnimationFrame` tick (`src/stream/` and the framing modules of `src/domain/`). Everything else is cold: the Cast control channel, the life cycle machine, the watchdogs, the probe, telemetry and the HUD.
+
+**The frame path is intentionally not routed through the state machine.** The rules:
+
+- **No dispatch per frame.** State machine events are for the life cycle (start, first frame, stalled, live, failed, stop). A session reaches the receiver only through its request callbacks: `onRendering` once, `onHealth` on a change of health, `onIceCandidate` while negotiating and `onKeyframeRequest` at most every 250 ms.
+- **Relays read, they never dispatch.** A keyframe request can be raised from inside the frame path. The ICE and keyframe relays and the engine replies read the published state snapshot to check ownership and generation, then send (`relayToOwner`, `isCurrentGeneration`).
+- **No timer per frame, and every wait has a bound.** The bounds are cold one-shot timers the machine arms: the start bound and the stall bound. Liveness is checked on each session's existing steady ping tick (1 Hz or 2 Hz), not on a timer of its own.
+- **No new work per frame.** The liveness check reads counters the session already keeps: frames decoded (or taken by the video element) and pings answered. The one counter this needed, `ClockSyncTracker.totalSamples`, is written once per answered ping, a few times a second at most. A new per-frame or per-packet counter needs its case made in its pull request.
+- **Frames alone never prove a stall.** A sender showing a static screen sends no video at all while it keeps answering pings. A link is stalled only when both went quiet, and only once the sender has answered at least one ping.
+- **Telemetry stays cold.** `STREAM_METRICS` is pulled by the sender and the HUD refreshes on its own timer. Neither feeds the state machine, and the HUD's code loads with the stream bundle, so the idle receiver never parses it.
+
+These are enforced, not hoped for:
+
+- `src/stream/__tests__/framePath.laws.test.ts` pushes 600 frames through each session type and fails if a frame calls back into the receiver after the first one, or arms or clears a timer.
+- ESLint forbids `src/stream` from importing `src/domain/receiver*.ts`, and the architecture test checks that boundary and that the relays never dispatch.
+- `e2e/bundle.spec.ts` keeps the stream engine, the renderers and the HUD out of the cold-boot chunk.
 
 ## Probe Report Delivery
 
@@ -126,13 +210,14 @@ src/
 │   └── CNAME                # Custom GitHub Pages host (dish-cast.tinkernorth.com)
 ├── __tests__/               # Architecture contract test (CSP, CastOS CSS, assets, type-only modules, CI, docs)
 ├── app/
-│   ├── receiver.ts          # createReceiver: namespace command dispatch over one ReceiverContext
-│   ├── receiverContext.ts   # Receiver dependencies, the single mutable ReceiverState record, phases and replies
-│   ├── receiverLifecycle.ts # CAF system events, sender presence, leave timer, shutdown and stop
-│   ├── receiverProbe.ts     # Shared cancellable probe runs, cached healthy reports and the waiter cap
-│   ├── receiverStream.ts    # STREAM_START, sender ownership and stream teardown
-│   ├── receiverStreamCommands.ts # STREAM_ANSWER, STREAM_ICE, STREAM_STATS, STREAM_SYNC_DELAY and STREAM_STOP
-│   ├── receiverOverlay.ts   # Generation-guarded HUD refresh loop
+│   ├── receiver.ts          # Coordinator: turns Cast messages, system events, timers and engine callbacks into events; the only writer of the state
+│   ├── receiverRuntime.ts   # Receiver dependencies, the coordinator's working record, the run-to-completion event queue and send
+│   ├── receiverProjection.ts # One notify per transition: memoized screen writes, STATUS broadcast and Cast application state
+│   ├── receiverEffects.ts   # Runs the machine's effects: timers, replies, probe run, listeners; passes stream effects on
+│   ├── receiverStreamEffects.ts # Stream engine effects and the snapshot-reading ICE/keyframe relays that never dispatch
+│   ├── streamHud.ts         # Stats HUD refresh loop over the engine's metrics, behind StreamHudPort
+│   ├── lazyStreamHud.ts     # HUD loaded on its first start, with start supersession
+│   ├── streamParts.ts       # The one module the stream bundle is loaded through: engine, HUD and HUD renderer
 │   ├── lazyProbeRunner.ts   # Probe runner loaded on first demand, shared, retried and cancellable
 │   ├── lazyStreamEngine.ts  # Stream engine loaded on first STREAM_START with start supersession
 │   └── probePage.ts         # Parameters, probe run, on-screen rows, report delivery
@@ -143,16 +228,22 @@ src/
 │   ├── dhwc.ts              # 24-byte DHWC video framing, chunking and 4K60 codec candidates
 │   ├── dhwcReassembly.ts    # Timed bounded frame reassembler and the keyframe request gate
 │   ├── dhwa.ts              # 24-byte DHWA audio packets, AAC AudioSpecificConfig and Opus TOC durations
-│   ├── dhpp.ts              # 32-byte DHPP clock packets and best-of-N clock sync
+│   ├── dhpp.ts              # 32-byte DHPP clock packets, best-of-N clock sync and the lifetime pong count
 │   ├── rollingStats.ts      # Percentiles, rolling sample and FPS windows, roundOrNull
 │   ├── monotonicTimestamp.ts # Strictly increasing microsecond timestamps from host milliseconds
 │   ├── bytes.ts             # Byte equality, zero-copy views and copies
 │   ├── opusHead.ts          # RFC 7845 OpusHead identification header builder for multichannel Opus WebCodecs
 │   ├── overlay.ts           # Pure on-screen stats HUD phase transitions, resolution labels and frozen view models
 │   ├── protocol.ts          # Namespace, table-driven own-property command validation, streaming, keyframe and status message types
+│   ├── receiverState.ts     # Receiver life cycle state, events and effects as data, plus the schedule constants
+│   ├── receiverReducer.ts   # reduceReceiver: the pure, total life cycle machine (system, sender and command events)
+│   ├── receiverStreamReducer.ts # Stream transitions: ownership, generations, start and stall bounds, failure reasons
+│   ├── receiverProbeReducer.ts # Probe transitions: shared run, waiter cap, healthy-report cache, rows
+│   ├── receiverView.ts      # Pure projections: status line, idle screen view, STATUS snapshot and message
 │   ├── report.ts            # Report schema, section names, deepFreeze, cycle-safe JSON conversion
 │   ├── reportTarget.ts      # Device label, canonical private-IPv4 report policy, ordered report URL
 │   ├── senderPresence.ts    # When the receiver closes
+│   ├── streamLiveness.ts    # Transport liveness monitor: stalled only after 5 s with no clock pong and no frame
 │   └── webrtcStats.ts       # WebRTC RTCStatsReport extraction (modern + Chrome 90 fallback, media-playout, zero-delta retention) and meta matching
 ├── probe/
 │   ├── types.ts             # ProbeScope and ProbeCancelSignal: browser surface read by the probe
@@ -176,6 +267,7 @@ src/
 │   ├── audioMstgSink.ts     # MediaStreamTrackGenerator audio sink with backpressure and drift shedding
 │   ├── webAudioSink.ts      # Web Audio (f32-planar) audio sink with bounded jitter scheduling
 │   ├── peerControl.ts       # Local ICE forwarding, pre-answer ICE queueing, rAF FPS tracker and shared teardown helpers
+│   ├── sessionHealth.ts     # Session health from the ping-tick liveness check, peer state events and decoder failure; reports changes only
 │   ├── webrtcMediaSession.ts # WebRTC Media session (recvonly transceivers, latency hints, track handling, offer/answer)
 │   ├── webrtcSessionCore.ts # WebRTC session state record, optional DC audio pipeline and idempotent teardown
 │   ├── webrtcDataChannels.ts # 'meta' ping/pong and frame matching plus the hybrid 'audio' DataChannel
@@ -204,8 +296,9 @@ e2e/
 ├── receiver.audio.spec.ts   # Live WebCodecs Opus audio over DataChannel (mstg and webaudio)
 ├── receiver.hud.spec.ts     # Intro overlay HUD lifecycle
 ├── receiver.cast-os.spec.ts # Chrome 90 Cast OS profile without WebCodecs or MSTG
+├── receiver.robustness.spec.ts # Status broadcasts, the 12 s start bound and a real stall and resume over a WebRTC loopback
 ├── probe.spec.ts            # Probe page delivering its report by navigation
-└── bundle.spec.ts           # Gzip budgets (34 KB total, 12 KB cold boot) and lazy chunk contracts
+└── bundle.spec.ts           # Gzip budgets (36 KB total, 12 KB cold boot) and lazy chunk contracts
 ```
 
 ## Runtime Invariants
@@ -213,20 +306,21 @@ e2e/
 - **Chrome 90 floor**: `vite build` targets Chrome 90 for both JavaScript and CSS (`target: 'chrome90'`, `cssTarget: 'chrome90'`), and `tsconfig.app.json` pins TypeScript's ES library to ES2021 with no `@types/node`. Every post-Chrome-90 DOM API is optional in `ProbeScope` and feature-detected.
 - **Bounded sections and probe cancellation**: Each probe section has ten seconds (`DEFAULT_PROBE_TIMING.sectionTimeoutMs`) and receives a per-section `ProbeCancelSignal` linked to the probe-wide `ProbeCancelController`. A section that throws or times out is recorded with its error and cancelled; cancelling the probe on receiver shutdown aborts remaining sections immediately.
 - **Resource cleanup**: Every timer and animation frame is cleared in `finally` or on cancellation; `collectWebGl` releases its temporary context via `WEBGL_lose_context`; `collectAudio` bounds both `resume()` (1 second) and `close()` and skips the settle delay if resume failed; `encodeReport` acquires both stream locks up front, aborts/cancels both sides on error and releases locks in `finally`; receiver shutdown clears leave timers and unsubscribes all CAF listeners.
+- **One writer, bounded waits**: The receiver's state has one writer (the coordinator's dispatch loop), and every wait has a bound the life cycle machine owns: 30 seconds of sender grace, 12 seconds for a stream to render its first frame and 15 seconds in the stalled stage.
 - **Deep-frozen outputs**: Reports, section outcomes, parsed commands, outgoing messages and adapter ports are deeply frozen (`deepFreeze` / `Object.freeze`).
 - **Text-only DOM writes**: `textContent`, `createElement`, `replaceChildren` and `append` only (enforced by ESLint `no-restricted-properties`).
 - **CSP, referrer isolation and minimal CAF boot**: Both HTML pages enforce strict `<meta http-equiv="Content-Security-Policy">` and `<meta name="referrer" content="no-referrer">` policies, and the receiver starts CAF with `skipPlayersLoad: true` and `disableIdleTimeout: true`.
 
 ## Verification
 
-| Layer          | Tooling                                                                                                                                                                                                                                                                                                                                           |
-| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Static checks  | Prettier, ESLint (`strictTypeChecked`, `stylisticTypeChecked`, `noInlineConfig`, strict boolean expressions, size and complexity caps, layer/global/sink/cast bans, `--max-warnings=0`), split `tsc --noEmit` (`app`, `test`, `node`), Stylelint (`--max-warnings=0 --report-needless-disables`, camelCase selectors)                             |
-| Unit tests     | Vitest with injected fakes, 100% V8 statement, branch, function and line coverage on all modules below `src/main.ts` and `src/probe.ts`, plus seeded Mulberry32 fuzz suites for every parser of sender JSON and DataChannel bytes                                                                                                                 |
-| Contracts      | `src/__tests__/architecture.test.ts`: CSP lockstep and origin limits across both pages, CastOS-safe CSS, accounted-for public and docs assets, type-only modules excluded from coverage, no `waitForTimeout`, workflow permissions and `npm ci --ignore-scripts`, CI/local gate parity, `THIRD_PARTY.md` versus `package.json`, and this document |
-| End-to-end     | Playwright Chromium against the built `dist/`, with a CAF stand-in, a local report server, a Chrome 90 Cast OS device profile and gzip bundle budgets                                                                                                                                                                                             |
-| Helper scripts | shellcheck for `scripts/*.sh` and the pre-commit hook, ruff (lint and format) and `mypy --strict` for `scripts/check_*.py`, unittest suites for the Python checkers                                                                                                                                                                               |
-| Supply chain   | Expanded zero-suppression check, SHA-pinned actions, `npm ci --ignore-scripts`, hash-pinned Python lint tools, grouped Dependabot updates with a 7-day cooldown, OSV-Scanner, Gitleaks, CodeQL (`javascript-typescript`, `python`, `actions`), Dependency Review                                                                                  |
+| Layer          | Tooling                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Static checks  | Prettier, ESLint (`strictTypeChecked`, `stylisticTypeChecked`, `noInlineConfig`, strict boolean expressions, size and complexity caps, layer/global/sink/cast bans, `--max-warnings=0`), split `tsc --noEmit` (`app`, `test`, `node`), Stylelint (`--max-warnings=0 --report-needless-disables`, camelCase selectors)                                                                                                           |
+| Unit tests     | Vitest with injected fakes, 100% V8 statement, branch, function and line coverage on all modules below `src/main.ts` and `src/probe.ts`, plus seeded Mulberry32 fuzz suites for every parser of sender JSON and DataChannel bytes, mock-free tests of the life cycle machine with a totality check over every state and event, and frame-path law tests                                                                         |
+| Contracts      | `src/__tests__/architecture.test.ts`: CSP lockstep and origin limits across both pages, CastOS-safe CSS, accounted-for public and docs assets, type-only modules excluded from coverage, no `waitForTimeout`, workflow permissions and `npm ci --ignore-scripts`, CI/local gate parity, `THIRD_PARTY.md` versus `package.json`, the hot-path import boundary, relays that never dispatch, the schedule table, and this document |
+| End-to-end     | Playwright Chromium against the built `dist/`, with a CAF stand-in, a local report server, a Chrome 90 Cast OS device profile, status broadcasts with stall and start-timeout handling on real timers, and gzip bundle budgets                                                                                                                                                                                                  |
+| Helper scripts | shellcheck for `scripts/*.sh` and the pre-commit hook, ruff (lint and format) and `mypy --strict` for `scripts/check_*.py`, unittest suites for the Python checkers                                                                                                                                                                                                                                                             |
+| Supply chain   | Expanded zero-suppression check, SHA-pinned actions, `npm ci --ignore-scripts`, hash-pinned Python lint tools, grouped Dependabot updates with a 7-day cooldown, OSV-Scanner, Gitleaks, CodeQL (`javascript-typescript`, `python`, `actions`), Dependency Review                                                                                                                                                                |
 
 ### Enforced Gates
 
@@ -238,8 +332,21 @@ The architecture test checks that every rule or option named at the start of an 
 - `no-unnecessary-qualifier`, `no-useless-empty-export`, `no-else-return`, `no-implicit-coercion`, `no-nested-ternary`, `no-unneeded-ternary` and `object-shorthand`, mostly auto-fixed by `eslint --fix`.
 - `no-restricted-syntax` forbids class expressions, classes declared inside functions and anonymous `function` expressions, and in `e2e/` any `waitForTimeout` sleep.
 - `complexity` 15, `max-depth` 4, `max-lines` 700, `max-lines-per-function` 100, `max-nested-callbacks` 3 and `max-params` 6 for runtime modules (tests: `max-lines` 2500, `max-depth` 4, `max-params` 6). The line caps count code only, not blank lines or comments.
+- `switch-exhaustiveness-check` makes every switch over a union list each member, so the life cycle machine rejects an event or effect nobody handles at compile time.
+- `The frame path must not import the receiver life cycle machine` is an `import-x/no-restricted-paths` zone: `src/stream` reports through its request callbacks and never dispatches.
 - `noInlineConfig` turns every inline ESLint directive into an error.
 - `allowUnreachableCode` and `allowUnusedLabels` are off on top of `strict`, `exactOptionalPropertyTypes`, `noUncheckedIndexedAccess` and `noPropertyAccessFromIndexSignature`.
 - `branches: 100` (with statements, functions and lines) is the Vitest coverage threshold.
 - `as unknown as` double casts are rejected by the zero-suppression check, next to `as any` and every lint, type and coverage ignore comment.
 - `shellcheck`, `ruff check`, `ruff format --check` and `mypy --strict` lint the helper scripts in CI and `scripts/ci-local.sh`.
+
+## Known Limitations and Not Yet Implemented
+
+Each entry names the decided shape, so a future change lands on it instead of reopening it.
+
+- **On-TV error and reconnect card.** Stalls and failures are shown on the existing status line. The decided shape is a view derived from `streamFailure` and the stream stage in `src/domain/receiverView.ts` and rendered by `src/ui/`, with no new state.
+- **The failure notice stays until the next `STREAM_START` or `STREAM_STOP`.** A timed dismissal would be a `NoticeDismissed` event raised by a cold timer the machine arms.
+- **Sender fallback.** The receiver reports why a stream failed; choosing another mode stays with the sender. `unsupported` means the same mode cannot work on this device.
+- **No allocation ratchet for the frame path.** The laws cover callbacks into the receiver and timers. The decided shape for allocations is an allowance list per hot function that can only shrink, as Satellite's lock laws do for locks.
+- **In `webrtc-media`, a stream is `live` when its video track arrives, not at its first frame.** A stream whose answer was applied but whose media never flows is therefore bounded by the peer connection reporting `failed` (about 30 seconds in Chrome), not by the start bound. The decided shape is to report rendering from the first `requestVideoFrameCallback` frame where the device has it, once that is checked on Cast hardware.
+- **Liveness needs a sender that answers pings.** With a sender that never answers a clock ping, a silent link is only noticed through the peer connection's state.

@@ -4,7 +4,7 @@ import { gzipSync } from 'node:zlib';
 import { expect, test } from '@playwright/test';
 import { DIST_DIR } from './support/server';
 
-const MAX_TOTAL_ASSET_GZIP_BYTES = 34 * 1024;
+const MAX_TOTAL_ASSET_GZIP_BYTES = 36 * 1024;
 const MAX_RECEIVER_COLD_BOOT_GZIP_BYTES = 12 * 1024;
 
 /**
@@ -155,6 +155,10 @@ test('keeps receiver HTML non-blocking with matching non-CORS preconnect, deferr
                 text,
                 `cold-boot chunk ${relAsset} must not eagerly bundle WebGPU video renderer`
             ).not.toContain('importExternalTexture');
+            expect(
+                text,
+                `cold-boot chunk ${relAsset} must not eagerly bundle the stats HUD`
+            ).not.toContain('overlayBadge');
         }
     }
 

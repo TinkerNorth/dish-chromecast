@@ -14,6 +14,7 @@ import {
     type FakeStreamEngineOptions
 } from '../../test/fakes';
 import { createReceiver, type ProbeRunner, type TimerPort } from '../receiver';
+import { createStreamHud } from '../streamHud';
 
 export const REPORT: CapabilityReport = {
     finishedAt: 't2',
@@ -113,14 +114,19 @@ export function setup(options: SetupOptions = {}): {
 
             return Promise.resolve(REPORT);
         });
+    const receiverTimers = options.timers ?? timers.port;
     const receiver = createReceiver({
         castRuntime: cast.port,
-        now: options.now ?? ((): number => nowMs),
-        overlay: overlay.overlay,
+        hud: createStreamHud({
+            now: options.now ?? ((): number => nowMs),
+            overlay: overlay.overlay,
+            streamEngine: stream.port,
+            timers: receiverTimers
+        }),
         renderer: screen.renderer,
         runProbe,
         streamEngine: stream.port,
-        timers: options.timers ?? timers.port,
+        timers: receiverTimers,
         version: '0.1.0'
     });
 

@@ -1,16 +1,25 @@
 import { describe, expect, it } from 'vitest';
 import { dependencies, devDependencies, homepage } from '../../package.json';
 import {
+    STREAM_STALL_FAIL_AFTER_MS,
+    STREAM_START_TIMEOUT_MS
+} from '../domain/receiverState';
+import { SENDER_GRACE_MS } from '../domain/senderPresence';
+import { STREAM_STALL_AFTER_MS } from '../domain/streamLiveness';
+import {
     findCastOsCssViolations,
     findWaitForTimeoutCalls,
+    functionBodyText,
     inlineCodeSpans,
     isTypeOnlyModule,
     listRepoFiles,
     listRootFiles,
     listScriptTags,
     markdownSection,
+    markdownTableRows,
     parseCspMeta,
-    readRepoFile
+    readRepoFile,
+    stringUnionMembers
 } from './architecture.helpers';
 
 const HTML_PAGES = ['src/index.html', 'src/probe.html'] as const;
@@ -148,6 +157,87 @@ describe('architecture helpers detect what they claim to detect', () => {
         ).toBe('one `x`\n### A1\ntwo');
         expect(markdownSection('# T', '## Missing')).toBe('');
         expect(inlineCodeSpans('a `b` c `d e`')).toEqual(['b', 'd e']);
+    });
+
+    it('reads function bodies, string unions and markdown table rows', () => {
+        const module = [
+            "export type Fruit = 'pear' | 'apple';",
+            'export type Count = number | string;',
+            'export function relay(): void {',
+            '    send();',
+            '}',
+            'const other = (): void => { rt.dispatch(event); };'
+        ].join('\n');
+
+        expect(functionBodyText('m.ts', module, 'relay')).toBe(
+            '{\n    send();\n}'
+        );
+        expect(functionBodyText('m.ts', module, 'other')).toBeNull();
+        expect(stringUnionMembers('m.ts', module, 'Fruit')).toEqual([
+            'apple',
+            'pear'
+        ]);
+        expect(stringUnionMembers('m.ts', module, 'Count')).toEqual([]);
+        expect(stringUnionMembers('m.ts', module, 'Missing')).toEqual([]);
+        expect(
+            markdownTableRows(
+                'intro\n| A | B |\n| --- | ---: |\n| `x` | 1 |\n| y | 2 |\nend'
+            )
+        ).toEqual([
+            ['`x`', '1'],
+            ['y', '2']
+        ]);
+    });
+});
+
+describe('the hot path and the life cycle machine', () => {
+    const STREAM_MODULES = RUNTIME_MODULES.filter((path) =>
+        path.startsWith('src/stream/')
+    );
+
+    it.each(STREAM_MODULES)(
+        '%s never imports the receiver life cycle machine',
+        (module) => {
+            expect(readRepoFile(module)).not.toMatch(
+                /from '\.\.\/domain\/receiver/u
+            );
+        }
+    );
+
+    it('keeps the relays the frame path can call from dispatching', () => {
+        const effects = readRepoFile('src/app/receiverStreamEffects.ts');
+        const runtime = readRepoFile('src/app/receiverRuntime.ts');
+        const relay = functionBodyText('effects.ts', effects, 'relayToOwner');
+        const isCurrent = functionBodyText(
+            'runtime.ts',
+            runtime,
+            'isCurrentGeneration'
+        );
+
+        expect(STREAM_MODULES.length).toBeGreaterThan(20);
+        expect(relay).toContain('send(');
+        expect(relay).not.toContain('dispatch');
+        expect(isCurrent).toContain('rt.state');
+        expect(isCurrent).not.toContain('dispatch');
+    });
+
+    it('keeps the life cycle machine free of ports, clocks and timers', () => {
+        const machine = listRepoFiles(
+            'src/domain',
+            (path) =>
+                /\/receiver[A-Za-z]*\.ts$/u.test(path) &&
+                !path.includes('/__tests__/')
+        );
+
+        expect(machine).toHaveLength(5);
+
+        for (const module of machine) {
+            const text = readRepoFile(module);
+
+            expect(text, module).not.toMatch(/\bawait\b|\basync\b/u);
+            expect(text, module).not.toMatch(/Date\.now|performance\./u);
+            expect(text, module).not.toMatch(/from '\.\.\//u);
+        }
     });
 });
 
@@ -439,6 +529,52 @@ describe('documentation agrees with the code', () => {
         for (const gate of listed) {
             expect(configs, `${gate} is configured`).toContain(gate);
         }
+    });
+
+    it('documents the schedule exactly as the machines define it', () => {
+        const rows = markdownTableRows(
+            markdownSection(
+                readRepoFile('docs/ARCHITECTURE.md'),
+                '### The Schedule'
+            )
+        ).map(([name, value]) => [name, Number(value)]);
+
+        expect(rows).toEqual([
+            ['`SENDER_GRACE_MS`', SENDER_GRACE_MS],
+            ['`STREAM_START_TIMEOUT_MS`', STREAM_START_TIMEOUT_MS],
+            ['`STREAM_STALL_AFTER_MS`', STREAM_STALL_AFTER_MS],
+            ['`STREAM_STALL_FAIL_AFTER_MS`', STREAM_STALL_FAIL_AFTER_MS]
+        ]);
+    });
+
+    it('documents every ERROR code and stream failure reason the protocol defines', () => {
+        const protocol = readRepoFile('src/domain/protocol.ts');
+        const firstCells = (markdown: string): readonly string[] =>
+            markdownTableRows(markdown)
+                .map(([cell]) => (cell ?? '').replace(/`/gu, ''))
+                .sort();
+        const readme = readRepoFile('README.md');
+        const codeTable = readme.slice(
+            readme.indexOf('| `code`'),
+            readme.indexOf('A stream never waits forever.')
+        );
+
+        expect(firstCells(codeTable)).toEqual(
+            stringUnionMembers('protocol.ts', protocol, 'ErrorCode')
+        );
+        expect(
+            firstCells(
+                markdownSection(
+                    readRepoFile('docs/ARCHITECTURE.md'),
+                    '### Stream Stages and Failures'
+                )
+            )
+        ).toEqual(
+            stringUnionMembers('protocol.ts', protocol, 'StreamFailureReason')
+        );
+        expect(
+            stringUnionMembers('protocol.ts', protocol, 'ErrorCode').length
+        ).toBeGreaterThan(5);
     });
 
     it('matches the documented Chrome 90 build floor', () => {

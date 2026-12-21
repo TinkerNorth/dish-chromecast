@@ -51,6 +51,7 @@ export interface ClockSyncTracker {
     ) => ClockSample | null;
     readonly reset: () => void;
     readonly summary: () => ClockSyncSummary;
+    readonly totalSamples: () => number;
 }
 
 /**
@@ -131,7 +132,10 @@ export function decodeClockPacket(
  * Create a best-of-N minimum-RTT clock offset tracker converting host
  * monotonic milliseconds into receiver monotonic milliseconds:
  * clientMs = hostMs + offsetMs. Caches the minimum-RTT sample in a ring buffer
- * so hostToClientMs is O(1) on every video and audio frame.
+ * so hostToClientMs is O(1) on every video and audio frame. totalSamples
+ * counts every accepted sample for the life of the tracker (reset keeps it):
+ * it is written once per answered clock ping, at most a few times a second,
+ * and read by the stream liveness check to tell that the sender still answers.
  * @param windowSize - Maximum recent RTT samples retained (default 16).
  * @returns Frozen ClockSyncTracker.
  */
@@ -140,6 +144,7 @@ export function createClockSync(windowSize = 16): ClockSyncTracker {
     const samples: ClockSample[] = [];
     let cachedBest: ClockSample | null = null;
     let cursor = 0;
+    let total = 0;
 
     const recomputeBest = (): void => {
         const startIndex = samples.length < limit ? 0 : cursor;
@@ -201,6 +206,7 @@ export function createClockSync(windowSize = 16): ClockSyncTracker {
             }
 
             cursor = (cursor + 1) % limit;
+            total += 1;
             recomputeBest();
 
             return sample;
@@ -223,6 +229,7 @@ export function createClockSync(windowSize = 16): ClockSyncTracker {
                 rttP95Ms: rttStats.p95,
                 samples: samples.length
             });
-        }
+        },
+        totalSamples: (): number => total
     });
 }

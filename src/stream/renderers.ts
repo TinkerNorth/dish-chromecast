@@ -11,7 +11,8 @@ import {
     isWebGpuContext,
     readRenderAttachmentUsage,
     readWebGpuAdapterInfo,
-    releaseWebGl2Context
+    releaseWebGl2Context,
+    unsupportedError
 } from './guards';
 import type {
     StreamFrameRenderer,
@@ -170,7 +171,7 @@ function create2dRenderer(
 
     if (!isCanvas2dContext(rawContext)) {
         stage.clear();
-        throw new Error('2D canvas context unavailable');
+        throw unsupportedError('2D canvas context unavailable');
     }
 
     let lastHeight = 0;
@@ -233,7 +234,7 @@ function createWebGl2Renderer(
 
     if (!isWebGl2Context(rawGl)) {
         stage.clear();
-        throw new Error('WebGL2 context unavailable');
+        throw unsupportedError('WebGL2 context unavailable');
     }
 
     let program: unknown;
@@ -323,7 +324,7 @@ async function createWebGpuRenderer(
     stage: StreamStagePort
 ): Promise<StreamFrameRenderer> {
     if (!isGpuLike(scope.navigator.gpu)) {
-        throw new Error('navigator.gpu unavailable');
+        throw unsupportedError('navigator.gpu unavailable');
     }
 
     const adapter = await scope.navigator.gpu.requestAdapter({
@@ -331,7 +332,7 @@ async function createWebGpuRenderer(
     });
 
     if (adapter === null) {
-        throw new Error('WebGPU adapter unavailable');
+        throw unsupportedError('WebGPU adapter unavailable');
     }
 
     const device = await adapter.requestDevice();
@@ -341,7 +342,7 @@ async function createWebGpuRenderer(
     if (!isWebGpuContext(rawContext)) {
         device.destroy();
         stage.clear();
-        throw new Error('WebGPU canvas context unavailable');
+        throw unsupportedError('WebGPU canvas context unavailable');
     }
 
     const format = scope.navigator.gpu.getPreferredCanvasFormat();
@@ -459,7 +460,7 @@ function createMstgRenderer(
         !isMstgCtor(scope.MediaStreamTrackGenerator) ||
         !isMediaStreamCtor(scope.MediaStream)
     ) {
-        throw new Error('MediaStreamTrackGenerator unavailable');
+        throw unsupportedError('MediaStreamTrackGenerator unavailable');
     }
 
     const generator = new scope.MediaStreamTrackGenerator({ kind: 'video' });

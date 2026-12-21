@@ -53,6 +53,21 @@ const WEBGL2_METHODS = Object.freeze([
 ] as const);
 
 /**
+ * Build the error for something this device cannot do. It carries the
+ * platform's own name for that, NotSupportedError, so the receiver can tell a
+ * sender that asking again the same way cannot help.
+ * @param message - What is not supported.
+ * @returns Error named NotSupportedError.
+ */
+export function unsupportedError(message: string): Error {
+    const error = new Error(message);
+
+    error.name = 'NotSupportedError';
+
+    return error;
+}
+
+/**
  * Tell whether an unknown value is a non-null object.
  * @param value - Candidate value.
  * @returns True when value is a non-null object.
@@ -385,6 +400,25 @@ export function mapPeerState(pc: StreamPeerConnectionLike): StreamState {
     }
 
     return 'connecting';
+}
+
+export type PeerLink = 'failed' | 'interrupted' | 'up';
+
+/**
+ * Classify a peer connection for the session health: failed for good,
+ * interrupted (ICE lost contact and may regain it) or up. The connection
+ * state wins; browsers without one fall back to the ICE connection state.
+ * @param pc - Active RTCPeerConnection.
+ * @returns The state of the link.
+ */
+export function classifyPeerLink(pc: StreamPeerConnectionLike): PeerLink {
+    const state = pc.connectionState ?? pc.iceConnectionState;
+
+    if (state === 'failed') {
+        return 'failed';
+    }
+
+    return state === 'disconnected' ? 'interrupted' : 'up';
 }
 
 /**

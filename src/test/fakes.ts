@@ -22,6 +22,11 @@ export type FakeCastCall =
     | 'stopApplication'
     | 'subscribeSystemEvents';
 
+export interface BroadcastMessage {
+    readonly message: OutgoingMessage;
+    readonly namespace: string;
+}
+
 export interface SentMessage {
     readonly message: OutgoingMessage;
     readonly namespace: string;
@@ -30,10 +35,13 @@ export interface SentMessage {
 
 export interface FakeCastRuntimeOptions {
     readonly onStart?: ((namespace: string) => void) | undefined;
+    readonly publishThrows?: Error | undefined;
     readonly sendThrows?: Error | undefined;
 }
 
 export interface FakeCastRuntime {
+    readonly applicationStates: string[];
+    readonly broadcasts: BroadcastMessage[];
     readonly calls: FakeCastCall[];
     readonly deliver: (message: CastCustomMessage, namespace?: string) => void;
     readonly emitReady: (senders: number) => void;
@@ -90,6 +98,7 @@ export interface FakeStreamEngine {
 }
 
 export interface FakeTimers {
+    readonly fire: (ms: number) => void;
     readonly fireAll: () => void;
     readonly pending: () => number;
     readonly pendingDelays: () => number[];
@@ -105,6 +114,8 @@ export interface FakeTimers {
 export function createFakeCastRuntime(
     options: FakeCastRuntimeOptions = {}
 ): FakeCastRuntime {
+    const applicationStates: string[] = [];
+    const broadcasts: BroadcastMessage[] = [];
     const calls: FakeCastCall[] = [];
     const sent: SentMessage[] = [];
     const startedWith: string[] = [];
@@ -140,6 +151,8 @@ export function createFakeCastRuntime(
     };
 
     return {
+        applicationStates,
+        broadcasts,
         calls,
         deliver: (message, namespace = DISH_NAMESPACE): void => {
             const listeners = messageListeners.get(namespace);
@@ -193,6 +206,13 @@ export function createFakeCastRuntime(
                     listeners.delete(listener);
                 };
             },
+            broadcastCustomMessage: (namespace, message): void => {
+                broadcasts.push({ message, namespace });
+
+                if (options.publishThrows !== undefined) {
+                    throw options.publishThrows;
+                }
+            },
             sendCustomMessage: (namespace, senderId, message): void => {
                 const entry: SentMessage = { message, namespace, senderId };
 
@@ -200,6 +220,13 @@ export function createFakeCastRuntime(
 
                 if (sendThrows !== undefined) {
                     throw sendThrows;
+                }
+            },
+            setApplicationState: (text): void => {
+                applicationStates.push(text);
+
+                if (options.publishThrows !== undefined) {
+                    throw options.publishThrows;
                 }
             },
             start: (namespace): void => {
@@ -368,6 +395,7 @@ export function createFakeStreamEngine(
 
 /**
  * Create timers that only fire when the test says so and record every delay.
+ * fire(ms) fires only the pending timers armed with that delay.
  * @returns The fake and its port.
  */
 export function createFakeTimers(): FakeTimers {
@@ -379,6 +407,14 @@ export function createFakeTimers(): FakeTimers {
     let nextId = 1;
 
     return {
+        fire: (ms: number): void => {
+            const due = [...timers].filter(([, entry]) => entry.ms === ms);
+
+            for (const [id, entry] of due) {
+                timers.delete(id);
+                entry.callback();
+            }
+        },
         fireAll: (): void => {
             const due = [...timers.values()];
 

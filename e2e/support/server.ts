@@ -366,12 +366,15 @@ export async function startServer(): Promise<TestServer> {
 
 /**
  * Browser-side stand-in for the Cast Application Framework. It records what
- * the receiver starts with and sends, enforces registration before start and
- * the 64 KB custom message payload limit, tracks active listeners, and lets
- * tests deliver messages and system events.
+ * the receiver starts with and sends (replies to one sender apart from
+ * broadcasts to all, plus every application state text), enforces
+ * registration before start and the 64 KB custom message payload limit,
+ * tracks active listeners, and lets tests deliver messages and system events.
  */
 export const CAF_STUB = `
 (() => {
+    const applicationStates = [];
+    const broadcasts = [];
     const customListeners = new Map();
     const systemListeners = new Map();
     const sent = [];
@@ -420,9 +423,18 @@ export const CAF_STUB = `
             if (new TextEncoder().encode(payload).byteLength > 65536) {
                 throw new Error('CAF custom message exceeds 65536 bytes');
             }
+            if (senderId === undefined) {
+                broadcasts.push(
+                    JSON.parse(JSON.stringify({ message, namespace }))
+                );
+                return;
+            }
             sent.push(
                 JSON.parse(JSON.stringify({ message, namespace, senderId }))
             );
+        },
+        setApplicationState: (statusText) => {
+            applicationStates.push(statusText);
         },
         start: (options) => {
             started = {
@@ -458,6 +470,8 @@ export const CAF_STUB = `
         }
     };
     window.__testCast = {
+        applicationStates: () => applicationStates.slice(),
+        broadcasts: () => broadcasts.slice(),
         deliver: (namespace, senderId, data) => {
             for (const listener of [
                 ...listenersFor(customListeners, namespace)

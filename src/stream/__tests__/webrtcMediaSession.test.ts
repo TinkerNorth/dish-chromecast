@@ -30,6 +30,7 @@ describe('startWebRtcMediaSession', () => {
                 dcAudio: false,
                 hintMs: null,
                 mode: 'webrtc-media',
+                onHealth: () => undefined,
                 onIceCandidate: () => undefined,
                 onKeyframeRequest: () => undefined,
                 onRendering: () => undefined,
@@ -39,7 +40,10 @@ describe('startWebRtcMediaSession', () => {
                 unorderedVideo: false,
                 videoSyncDelayMs: 0
             })
-        ).rejects.toThrow('WebRTC is not supported on this device');
+        ).rejects.toMatchObject({
+            message: 'WebRTC is not supported on this device',
+            name: 'NotSupportedError'
+        });
 
         const noMs = createFakeStreamEnv({ noMediaStream: true });
 
@@ -50,6 +54,7 @@ describe('startWebRtcMediaSession', () => {
                 dcAudio: false,
                 hintMs: null,
                 mode: 'webrtc-media',
+                onHealth: () => undefined,
                 onIceCandidate: () => undefined,
                 onKeyframeRequest: () => undefined,
                 onRendering: () => undefined,
@@ -59,7 +64,10 @@ describe('startWebRtcMediaSession', () => {
                 unorderedVideo: false,
                 videoSyncDelayMs: 0
             })
-        ).rejects.toThrow('WebRTC is not supported on this device');
+        ).rejects.toMatchObject({
+            message: 'WebRTC is not supported on this device',
+            name: 'NotSupportedError'
+        });
     });
 
     test('runs full webrtc-media lifecycle with audio, hints, meta ping/pong, rVFC E2E matching, stats and teardown', async () => {
@@ -72,6 +80,7 @@ describe('startWebRtcMediaSession', () => {
             dcAudio: false,
             hintMs: 10,
             mode: 'webrtc-media',
+            onHealth: () => undefined,
             onIceCandidate: () => undefined,
             onKeyframeRequest: () => undefined,
             onRendering: () => {
@@ -397,6 +406,7 @@ describe('startWebRtcMediaSession', () => {
                 dcAudio: true,
                 hintMs: null,
                 mode: 'webrtc-media',
+                onHealth: () => undefined,
                 onIceCandidate: () => undefined,
                 onKeyframeRequest: () => undefined,
                 onRendering: () => undefined,
@@ -425,6 +435,7 @@ describe('startWebRtcMediaSession', () => {
                 dcAudio: false,
                 hintMs: null,
                 mode: 'webrtc-media',
+                onHealth: () => undefined,
                 onIceCandidate: () => undefined,
                 onKeyframeRequest: () => undefined,
                 onRendering: () => undefined,
@@ -445,6 +456,7 @@ describe('startWebRtcMediaSession', () => {
             dcAudio: false,
             hintMs: null,
             mode: 'webrtc-media',
+            onHealth: () => undefined,
             onIceCandidate: () => undefined,
             onKeyframeRequest: () => undefined,
             onRendering: () => undefined,
@@ -521,6 +533,7 @@ describe('startWebRtcMediaSession', () => {
                 dcAudio: false,
                 hintMs: null,
                 mode: 'webrtc-media',
+                onHealth: () => undefined,
                 onIceCandidate: () => undefined,
                 onKeyframeRequest: () => undefined,
                 onRendering: () => undefined,
@@ -568,6 +581,7 @@ describe('startWebRtcMediaSession', () => {
             dcAudio: true,
             hintMs: 0,
             mode: 'webrtc-media',
+            onHealth: () => undefined,
             onIceCandidate: () => undefined,
             onKeyframeRequest: () => undefined,
             onRendering: () => undefined,
@@ -657,6 +671,7 @@ describe('startWebRtcMediaSession', () => {
                 dcAudio: true,
                 hintMs: 0,
                 mode: 'webrtc-media',
+                onHealth: () => undefined,
                 onIceCandidate: () => undefined,
                 onKeyframeRequest: () => undefined,
                 onRendering: () => undefined,

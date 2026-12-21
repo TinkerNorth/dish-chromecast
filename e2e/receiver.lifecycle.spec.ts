@@ -203,7 +203,12 @@ test('refuses an unknown message, stops on STOP and unregisters all listeners', 
     }, DISH_NAMESPACE);
 
     expect((await sentMessages(page)).map((sent) => sent.message)).toEqual([
-        { message: 'unknown message type', requestId: null, type: 'ERROR' }
+        {
+            code: 'invalid-command',
+            message: 'unknown message type',
+            requestId: null,
+            type: 'ERROR'
+        }
     ]);
     expect(await page.evaluate(() => window.__testCast?.stops())).toBe(1);
     expect(

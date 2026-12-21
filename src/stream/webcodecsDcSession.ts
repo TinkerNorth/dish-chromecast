@@ -9,7 +9,8 @@ import {
     isEncodedVideoChunkCtor,
     isPeerConnectionCtor,
     isVideoDecoderStatic,
-    probeWebGpuAdapter
+    probeWebGpuAdapter,
+    unsupportedError
 } from './guards';
 import {
     closeDataChannels,
@@ -68,18 +69,20 @@ function requireDcCtors(
     request: StreamStartRequest
 ): DcCtors {
     if (!isPeerConnectionCtor(scope.RTCPeerConnection)) {
-        throw new Error('WebRTC is not supported on this device');
+        throw unsupportedError('WebRTC is not supported on this device');
     }
 
     if (
         !isVideoDecoderStatic(scope.VideoDecoder) ||
         !isEncodedVideoChunkCtor(scope.EncodedVideoChunk)
     ) {
-        throw new Error('VideoDecoder is not supported on this device');
+        throw unsupportedError('VideoDecoder is not supported on this device');
     }
 
     if (!isWebCodecsRenderRequest(request.render)) {
-        throw new Error(`Unsupported WebCodecs renderer: ${request.render}`);
+        throw unsupportedError(
+            `Unsupported WebCodecs renderer: ${request.render}`
+        );
     }
 
     return {
@@ -186,7 +189,8 @@ function stopDcSession(ctx: DcContext, pc: StreamPeerConnectionLike): void {
 }
 
 /**
- * Wire DataChannels, the reassembly sweep, the rAF presenter and ICE control.
+ * Wire connection health, DataChannels, the reassembly sweep, the rAF
+ * presenter and ICE control.
  * @param ctx - Session context.
  * @param pc - Session RTCPeerConnection.
  * @returns ICE and SDP control for the peer connection.
@@ -195,6 +199,7 @@ function wireDcSession(
     ctx: DcContext,
     pc: StreamPeerConnectionLike
 ): PeerIceControl {
+    ctx.health.watchPeer(pc);
     openDcChannels(ctx, pc);
     ctx.intervals.push(
         ctx.scope.setInterval(() => {

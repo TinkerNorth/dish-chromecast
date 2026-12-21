@@ -3,6 +3,7 @@ import {
     deepFreeze,
     describeError,
     expectDefined,
+    isNotSupportedError,
     REPORT_SCHEMA,
     SECTION_NAMES,
     toJsonValue
@@ -120,6 +121,23 @@ describe('describeError', () => {
             }
         });
         expect(describeError(throwingError)).toBe('unknown error');
+    });
+});
+
+describe('isNotSupportedError', () => {
+    test('recognises an Error or DOMException named NotSupportedError and nothing else', () => {
+        const unsupported = new Error('VideoDecoder is not supported');
+
+        unsupported.name = 'NotSupportedError';
+
+        expect(isNotSupportedError(unsupported)).toBe(true);
+        expect(
+            isNotSupportedError(new DOMException('codec', 'NotSupportedError'))
+        ).toBe(true);
+        expect(isNotSupportedError(new Error('NotSupportedError'))).toBe(false);
+        expect(isNotSupportedError({ name: 'NotSupportedError' })).toBe(false);
+        expect(isNotSupportedError('NotSupportedError')).toBe(false);
+        expect(isNotSupportedError(null)).toBe(false);
     });
 });
 

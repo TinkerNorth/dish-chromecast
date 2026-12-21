@@ -1,5 +1,6 @@
 import type {
     ResolvedAudioRenderMode,
+    StreamHealth,
     StreamIceOutgoing,
     StreamKeyframeOutgoing,
     StreamMode,
@@ -26,6 +27,7 @@ export interface StreamStartRequest {
     readonly dcAudio: boolean;
     readonly hintMs: number | null;
     readonly mode: StreamMode;
+    readonly onHealth: (health: StreamHealth) => void;
     readonly onIceCandidate: (candidate: StreamIceOutgoing) => void;
     readonly onKeyframeRequest: (request: StreamKeyframeOutgoing) => void;
     readonly onRendering: () => void;

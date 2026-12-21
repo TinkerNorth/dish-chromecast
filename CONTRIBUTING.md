@@ -47,6 +47,34 @@ Installing the git hooks sets `core.hooksPath=.githooks`, which runs Prettier, E
 | `python3 -m pip install --only-binary :all: --require-hashes -r scripts/requirements-lint.txt` | Install the hash-pinned `ruff` and `mypy` used to lint the helper scripts                                                                    |
 | `sh scripts/ci-local.sh --allow-missing`                                                       | Full local CI parity (warns if `shellcheck`, `ruff`, `mypy`, `osv-scanner` or `gitleaks` are absent; requires PyYAML for allowlist checking) |
 
+## Touching the State Machine
+
+The receiver's life cycle is a pure, total reducer in `src/domain/` (see [Capturing the Life Cycle](docs/ARCHITECTURE.md#capturing-the-life-cycle-the-reducer-fsm)).
+
+1. **Name the state.** What changes over time goes into `ReceiverState`, what can happen becomes a `ReceiverEvent`, and what must be done becomes a `ReceiverEffect`. All three are plain data.
+2. **Write the pure core first.** Add the transition to the reducer with its test, named for the behaviour it pins, asserting the next state and the ordered effects. It must be green before any wiring exists.
+3. **Keep the transition pure.** No port, no clock, no timer inside the reducer. If you need one, you are writing a coordinator: return an effect and let `src/app/receiverEffects.ts` run it. A timer effect carries its delay and the event it raises, so the schedule stays on the machine.
+4. **Derive, do not push.** The status line, the screen, `STATUS` and the Cast application state are projections in `src/domain/receiverView.ts`. Do not write to the screen or send a status from an effect.
+5. **Wire it once** in `src/app/receiver.ts` or its effect modules, and keep the totality test green: every event must be defined in every state.
+
+## Touching the Hot Path
+
+The frame path runs per video frame, per audio packet or per DataChannel message and must never block or pile up garbage (see [The Hot Path](docs/ARCHITECTURE.md#the-hot-path)). If you are changing the DataChannel handlers, reassembly, the decoder path, presentation, the renderers or the audio pipeline:
+
+- No `await`, no timer and no logging per frame. Drop the unit and count it instead of retrying or waiting.
+- No call back into the receiver per frame. A session speaks through `onRendering` (once), `onHealth` (on a change) and the rate-limited `onKeyframeRequest`. Nothing on the frame path dispatches a state machine event, and `src/stream` may not import `src/domain/receiver*.ts`.
+- No new per-frame or per-packet counter, allocation or clock read without its case made in the pull request. Reuse what the session already keeps.
+- Every wait has a bound, and the bound is a cold one-shot timer the life cycle machine arms.
+- Both rules are enforced, not hoped for: `src/stream/__tests__/framePath.laws.test.ts` fails when a frame calls back into the receiver or touches a timer. Run it after a change here and extend it when you add a session type.
+
+## Touching the Wire Protocol
+
+The Dish Cast namespace is a contract with the senders (`satellite-cast`). Its one description is the [Custom Cast protocol](README.md#custom-cast-protocol) table.
+
+- Changes are additive: a new optional field or a new message type an older sender ignores. Never rename or remove a field a shipped sender reads.
+- Read the sender's code before assuming what it tolerates or sends, and name what you found in the test. A sender showing a static screen sends no video frames at all, for example.
+- Mark the entry `[wire-coordinated]` in `CHANGELOG.md` and land the sender side in the same release cycle.
+
 ## Security and Supply-Chain Rules
 
 - **Pinned GitHub Actions**: Every `uses:` entry in `.github/workflows/*.yml` must be pinned to a 40-character commit SHA followed by `# vX.Y.Z` (enforced by `scripts/check-action-pins.sh`).

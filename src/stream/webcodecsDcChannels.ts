@@ -73,7 +73,28 @@ function sendClockPing(ctx: DcContext, channel: StreamDataChannelLike): void {
 }
 
 /**
- * Start the initial fast ping burst plus the steady refresh ping interval.
+ * Feed the liveness check from the steady clock tick: the frames decoded so
+ * far and the pings the sender has answered. Both counters already exist, so
+ * the frame path does nothing for it. Only an open clock channel can tell
+ * that the sender went quiet.
+ * @param ctx - Session context.
+ * @param channel - Clock DataChannel.
+ */
+function observeLink(ctx: DcContext, channel: StreamDataChannelLike): void {
+    if (ctx.state.stopped || channel.readyState !== 'open') {
+        return;
+    }
+
+    ctx.health.observeLiveness(
+        ctx.state.framesDecoded,
+        ctx.clockSync.totalSamples(),
+        ctx.scope.performance.now()
+    );
+}
+
+/**
+ * Start the initial fast ping burst plus the steady refresh ping interval,
+ * which also runs the liveness check.
  * @param ctx - Session context.
  * @param channel - Open clock DataChannel.
  */
@@ -96,6 +117,7 @@ function startClockPings(ctx: DcContext, channel: StreamDataChannelLike): void {
     ctx.intervals.push(
         ctx.scope.setInterval(() => {
             sendClockPing(ctx, channel);
+            observeLink(ctx, channel);
         }, CLOCK_REFRESH_INTERVAL_MS)
     );
 }
