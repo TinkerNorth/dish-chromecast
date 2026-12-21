@@ -41,6 +41,30 @@ python3 scripts/check_version_consistency.py
 step "Python helper script unit tests"
 python3 -m unittest discover -s scripts -p '*_test.py'
 
+step "Shellcheck helper scripts and git hook"
+if command -v shellcheck >/dev/null 2>&1; then
+  shellcheck scripts/*.sh .githooks/pre-commit
+elif [ "$allow_missing" -eq 1 ]; then
+  echo "WARNING: shellcheck is not installed; skipping shell lint (--allow-missing)."
+else
+  echo "ERROR: shellcheck is not installed. Install it or pass --allow-missing." >&2
+  exit 1
+fi
+
+step "Ruff and mypy --strict for Python helper scripts"
+if python3 -m ruff --version >/dev/null 2>&1 && python3 -m mypy --version >/dev/null 2>&1; then
+  python3 -m ruff check scripts/check_*.py
+  python3 -m ruff format --check scripts/check_*.py
+  MYPYPATH=scripts python3 -m mypy --strict --explicit-package-bases scripts/check_*.py
+elif [ "$allow_missing" -eq 1 ]; then
+  echo "WARNING: ruff or mypy is not installed; skipping Python lint (--allow-missing)."
+else
+  echo "ERROR: ruff or mypy is not installed. Run:" >&2
+  echo "  python3 -m pip install --only-binary :all: --require-hashes -r scripts/requirements-lint.txt" >&2
+  echo "or pass --allow-missing." >&2
+  exit 1
+fi
+
 step "Prettier formatting check"
 npm run format:check
 

@@ -32,9 +32,7 @@ class CheckNoSuppressionsTest(unittest.TestCase):
             encoding="utf-8",
         )
         (tmp / "clean.py").write_text(
-            "noqa_var = 'safe'\n"
-            "def answer() -> int:\n"
-            "    return 42\n",
+            "noqa_var = 'safe'\ndef answer() -> int:\n    return 42\n",
             encoding="utf-8",
         )
         (tmp / "clean.html").write_text(
@@ -121,6 +119,33 @@ class CheckNoSuppressionsTest(unittest.TestCase):
             ],
         )
 
+    def test_detects_double_cast_through_unknown(self) -> None:
+        tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        bad_ts = tmp / "cast.ts"
+        bad_ts.write_text(
+            "const ok = value as unknown;\n"
+            "const alsoOk = value as unknownShape as Shape;\n"
+            "const bad = value as unknown as Shape;\n"
+            "const multi = value as\n"
+            "  unknown\n"
+            "  as Shape;\n",
+            encoding="utf-8",
+        )
+        bad_js = tmp / "cast.js"
+        bad_js.write_text("// value as unknown as Shape\n", encoding="utf-8")
+        violations = checker.scan_files((tmp,))
+        self.assertEqual(
+            violations,
+            [
+                f"{bad_js}:1: forbidden suppression 'as unknown as'",
+                f"{bad_ts}:3: forbidden suppression 'as unknown as'",
+                f"{bad_ts}:4: forbidden suppression 'as unknown as'",
+            ],
+        )
+        exit_code, _, stderr = self._run_main([str(tmp)])
+        self.assertEqual(exit_code, 1)
+        self.assertIn("found 3 forbidden suppression(s)", stderr)
+
     def test_detects_coverage_and_gitleaks_suppressions(self) -> None:
         tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
         bad_cjs = tmp / "coverage.cjs"
@@ -156,17 +181,12 @@ class CheckNoSuppressionsTest(unittest.TestCase):
         )
         bad_sh = tmp / "bad.sh"
         bad_sh.write_text(
-            "#!/usr/bin/env bash\n"
-            "# shellcheck disable=SC2086\n"
-            "echo $foo\n",
+            "#!/usr/bin/env bash\n# shellcheck disable=SC2086\necho $foo\n",
             encoding="utf-8",
         )
         workflow = tmp / "workflow.yml"
         workflow.write_text(
-            "steps:\n"
-            "  - run: |\n"
-            "      # shellcheck disable=SC2034\n"
-            "      unused=1\n",
+            "steps:\n  - run: |\n      # shellcheck disable=SC2034\n      unused=1\n",
             encoding="utf-8",
         )
         violations = checker.scan_files((tmp,))
@@ -197,7 +217,9 @@ class CheckNoSuppressionsTest(unittest.TestCase):
             encoding="utf-8",
         )
         jsx_file = tmp / "view.jsx"
-        jsx_file.write_text("// prettier-ignore\nexport const y = 1;\n", encoding="utf-8")
+        jsx_file.write_text(
+            "// prettier-ignore\nexport const y = 1;\n", encoding="utf-8"
+        )
         nm_file = tmp / "node_modules" / "pkg" / "index.ts"
         nm_file.parent.mkdir(parents=True)
         nm_file.write_text("// eslint-disable\nconst z = x as any;\n", encoding="utf-8")
@@ -216,7 +238,9 @@ class CheckNoSuppressionsTest(unittest.TestCase):
         self.assertIn(Path(".githooks/pre-commit"), checker.DEFAULT_TARGETS)
         tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
         hook = tmp / "pre-commit"
-        hook.write_text("#!/usr/bin/env sh\n# shellcheck disable=SC2086\n", encoding="utf-8")
+        hook.write_text(
+            "#!/usr/bin/env sh\n# shellcheck disable=SC2086\n", encoding="utf-8"
+        )
         violations = checker.scan_files((hook,))
         self.assertEqual(
             violations,

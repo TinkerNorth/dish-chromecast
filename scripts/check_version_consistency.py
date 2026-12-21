@@ -204,7 +204,9 @@ def main(argv: list[str] | None = None) -> int:
 
     tag = args.tag if args.tag is not None else resolve_tag_from_env()
     if args.print_notes and not tag:
-        print("check_version_consistency: --print-notes requires --tag", file=sys.stderr)
+        print(
+            "check_version_consistency: --print-notes requires --tag", file=sys.stderr
+        )
         return 2
 
     try:
