@@ -63,7 +63,7 @@ sequenceDiagram
     participant Receiver as "src/app/receiver.ts"
     participant Stream as "src/stream/streamEngine.ts"
 
-    Sender->>Receiver: STREAM_START {mode, render, present, audio, audioRender, unorderedVideo, overlay, hintMs, requestId}
+    Sender->>Receiver: STREAM_START {mode, render, present, audio, audioRender, dcAudio, unorderedVideo, overlay, hintMs, videoSyncDelayMs, requestId}
     Receiver->>Stream: start(sessionId, callbacks)
     Stream-->>Receiver: SDP offer + local ICE candidates
     Receiver->>Sender: STREAM_OFFER {sdp, sessionId, requestId}
@@ -72,6 +72,8 @@ sequenceDiagram
     Receiver->>Sender: STREAM_ACK {sessionId, requestId}
     Sender->>Receiver: STREAM_ICE {sessionId, candidate, ...}
     Stream-->>Receiver: onRendering (hides #screen, shows #streamStage, starts optional #streamOverlay HUD)
+    Sender->>Receiver: STREAM_SYNC_DELAY {videoSyncDelayMs, requestId}
+    Receiver->>Sender: STREAM_ACK {sessionId, requestId}
     Stream-->>Receiver: onKeyframeRequest (rate-limited on reassembly timeout / decoder backlog / decoder error)
     Receiver->>Sender: STREAM_KEYFRAME {sessionId, reason, frameId}
     Sender->>Receiver: STREAM_STATS {requestId}
@@ -131,7 +133,7 @@ src/
 │   ├── report.ts            # Report schema, section names, deepFreeze, cycle-safe JSON conversion
 │   ├── reportTarget.ts      # Device label, canonical private-IPv4 report policy, ordered report URL
 │   ├── senderPresence.ts    # When the receiver closes
-│   └── webrtcStats.ts       # WebRTC RTCStatsReport extraction (modern + Chrome 90 track fallback) and meta matching
+│   └── webrtcStats.ts       # WebRTC RTCStatsReport extraction (modern + Chrome 90 fallback, media-playout, zero-delta retention) and meta matching
 ├── probe/
 │   ├── types.ts             # ProbeScope and ProbeCancelSignal: browser surface read by the probe
 │   ├── guards.ts            # Run-time type guards for elements, canvas/WebGL contexts and media elements
@@ -148,8 +150,8 @@ src/
 │   ├── renderers.ts         # Auto (MSTG->WebGL2->2D), 2D, WebGL2 (zero-leak resize), WebGPU and MSTG video renderers
 │   ├── audioRenderers.ts    # WebCodecs AudioDecoder DHWA pipeline with MSTG and Web Audio (f32-planar) output sinks
 │   ├── peerControl.ts       # Local ICE forwarding, pre-answer ICE queueing and rAF FPS tracker
-│   ├── webrtcMediaSession.ts # WebRTC Media session (recvonly transceivers, 'meta' DC, rVFC and getStats)
-│   ├── webcodecsDcSession.ts # WebCodecs-over-DataChannel session ('video'/'video-u'/'audio'/'clock', queue backpressure guard, self-healing decoder, DESC reconfig)
+│   ├── webrtcMediaSession.ts # WebRTC Media session (recvonly transceivers, 'meta' DC, optional hybrid 'audio' DC, 0 ms audio hint, opt-in videoSyncDelayMs, rVFC and getStats)
+│   ├── webcodecsDcSession.ts # WebCodecs-over-DataChannel session ('video'/'video-u'/'audio'/'clock', optional 32-frame sync delay FIFO, queue backpressure guard, self-healing decoder, DESC reconfig)
 │   └── streamEngine.ts      # Single-session coordinator with clean restart and cancellation
 ├── ui/
 │   ├── overlay.ts           # Text-only #streamOverlay HUD DOM projector (isolated from src/domain)
