@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-21
+
 ### Fixed
 
 - **A stream that cannot start or loses its link no longer leaves the TV waiting or silently back on "Ready" (`src/domain/receiverStreamReducer.ts`, `src/domain/receiverView.ts`, `src/stream/sessionHealth.ts`)**: Bounded a starting stream at 12 seconds and a stalled one at 15 seconds, ended a stream at once when its peer connection or video decoder fails, and named the reason on the TV status line and in `STATUS`.
