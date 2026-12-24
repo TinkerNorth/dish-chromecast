@@ -7,10 +7,10 @@ import { createFpsWindow, createSampleWindow } from '../domain/rollingStats';
 import { expectDefined } from '../domain/report';
 import { createRafTracker } from './peerControl';
 import { createSessionHealth } from './sessionHealth';
+import { breakChain } from './webcodecsDcChain';
 import {
     closeDecoderSafely,
     createDcState,
-    requestKeyframe,
     type DcContext,
     type DcDecoderEvents,
     type DcDeps,
@@ -33,7 +33,6 @@ import type {
 const DECODER_HEALTHY_AFTER_MS = 10_000;
 const FRAME_TIMESTAMP_STEP_US = 16_667;
 const KEYFRAME_MIN_INTERVAL_MS = 250;
-const MAX_DECODER_QUEUE_SIZE = 3;
 const MAX_DECODER_RECOVERIES = 5;
 const MAX_IN_FLIGHT_DECODE = 120;
 const METRIC_WINDOW_SIZE = 256;
@@ -143,16 +142,17 @@ function handleDecoderOutput(
 /**
  * Drop every in-flight, queued and pending frame and invalidate any running
  * configuration so the next keyframe starts a clean decoder configuration.
+ * Nobody is asked for that keyframe yet: a new description brings its own.
  * @param ctx - Session context.
  */
 export function resetVideoPipeline(ctx: DcContext): void {
     ctx.inFlightDecode.clear();
     ctx.pendingDuringConfig.length = 0;
-    ctx.state.configuring = false;
+    ctx.state.configuringCodec = null;
     ctx.state.configGeneration += 1;
     ctx.state.decoderConfiguredCodec = 0;
     ctx.videoTimestampAnchor.reset();
-    ctx.state.waitingForKey = false;
+    ctx.state.chainBroken = true;
     clearDelayedFrames(ctx);
     closePendingRaf(ctx.state);
 }
@@ -170,11 +170,11 @@ function recoverDecoder(ctx: DcContext, nowMs: number): void {
     closeDecoderSafely(ctx.state.decoder);
     ctx.state.decoderHealthySinceMs = null;
     ctx.state.decoderRecoveries += 1;
-    requestKeyframe(ctx, 'decoder-error', null, nowMs);
+    breakChain(ctx, 'decoder-error', null, nowMs);
 
     if (ctx.state.decoderRecoveries > MAX_DECODER_RECOVERIES) {
-        ctx.state.decoderFailed = true;
-        ctx.health.reportDecoderFailed();
+        ctx.state.videoFailed = true;
+        ctx.health.reportFailed('decoder-failed');
 
         return;
     }
@@ -279,54 +279,13 @@ function trackInFlight(
 }
 
 /**
- * Tell whether a chunk must be dropped before decode, recording the drop and
- * requesting a keyframe when the decoder is backlogged.
- * @param ctx - Session context.
- * @param chunk - Candidate chunk.
- * @returns True when the chunk was dropped.
- */
-function shouldDropChunk(ctx: DcContext, chunk: DcVideoChunk): boolean {
-    const { state } = ctx;
-
-    if (chunk.isKey) {
-        return false;
-    }
-
-    if (chunk.frameId <= state.lastSubmittedFrameId) {
-        state.framesDropped += 1;
-
-        return true;
-    }
-
-    if (
-        state.waitingForKey ||
-        state.decoder.decodeQueueSize >= MAX_DECODER_QUEUE_SIZE
-    ) {
-        state.waitingForKey = true;
-        state.framesDropped += 1;
-        requestKeyframe(ctx, 'decoder-backlog', chunk.frameId, chunk.arrivalMs);
-
-        return true;
-    }
-
-    return false;
-}
-
-/**
- * Submit a complete DHWC frame to the configured decoder, enforcing frame
- * ordering, backlog gating and keyframe waits.
+ * Give a frame to the configured decoder. One it refuses breaks the chain.
  * @param ctx - Session context.
  * @param chunk - Complete frame to decode.
+ * @returns True when the decoder took it.
  */
-export function submitChunk(ctx: DcContext, chunk: DcVideoChunk): void {
+export function decodeChunk(ctx: DcContext, chunk: DcVideoChunk): boolean {
     const { state } = ctx;
-
-    if (shouldDropChunk(ctx, chunk)) {
-        return;
-    }
-
-    state.lastSubmittedFrameId = chunk.frameId;
-
     const timestampUs = ctx.videoTimestampAnchor.next(
         chunk.hostDrawMs,
         FRAME_TIMESTAMP_STEP_US
@@ -342,16 +301,19 @@ export function submitChunk(ctx: DcContext, chunk: DcVideoChunk): void {
                 type: chunk.isKey ? 'key' : 'delta'
             })
         );
-        state.waitingForKey = false;
         state.qMax = Math.max(state.qMax, state.decoder.decodeQueueSize);
+
+        return true;
     } catch {
         ctx.inFlightDecode.delete(timestampUs);
         state.framesDropped += 1;
-        requestKeyframe(
+        breakChain(
             ctx,
             'decoder-error',
             chunk.frameId,
             ctx.scope.performance.now()
         );
+
+        return false;
     }
 }

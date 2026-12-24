@@ -34,6 +34,7 @@ import type {
 } from '../stream/types';
 
 export interface FakeDataChannelInit {
+    readonly maxPacketLifeTime?: number;
     readonly maxRetransmits?: number;
     readonly ordered?: boolean;
 }
@@ -87,6 +88,7 @@ export function createFakeDataChannel(
         },
         init,
         label,
+        ...init,
         onmessage: null,
         onopen: null,
         get readyState(): string {

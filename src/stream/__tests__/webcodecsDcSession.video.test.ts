@@ -165,6 +165,20 @@ describe('startWebCodecsDcSession', () => {
                 new Uint8Array([99])
             )
         );
+        // Deltas 2 to 20 came with the keyframe, more than the decoder takes.
+        videoDc?.emitMessage(
+            encodeDhwcChunk(
+                {
+                    chunkCount: 1,
+                    chunkIdx: 0,
+                    codec: DHWC_CODEC_ID.H264_AVCC,
+                    flags: DHWC_FLAG.KEY,
+                    frameId: 24,
+                    hostDrawMs: 5009
+                },
+                new Uint8Array([24])
+            )
+        );
         videoDc?.emitMessage(
             encodeDhwcChunk(
                 {
@@ -394,21 +408,6 @@ describe('startWebCodecsDcSession', () => {
                 {
                     chunkCount: 1,
                     chunkIdx: 0,
-                    codec: 99,
-                    flags: DHWC_FLAG.KEY,
-                    frameId: 1,
-                    hostDrawMs: 10
-                },
-                new Uint8Array([1])
-            )
-        );
-        await flush();
-
-        videoDc?.emitMessage(
-            encodeDhwcChunk(
-                {
-                    chunkCount: 1,
-                    chunkIdx: 0,
                     codec: DHWC_CODEC_ID.HEVC_AVCC,
                     flags: DHWC_FLAG.KEY,
                     frameId: 2,
@@ -451,8 +450,8 @@ describe('startWebCodecsDcSession', () => {
 
         await flush();
 
-        // MAX_PENDING_DURING_CONFIG = 4 -> only keyframe 3 + deltas 4, 5, 6 decoded.
-        expect(decoder?.decodedChunks).toHaveLength(4);
+        // MAX_DECODER_QUEUE_SIZE = 3 -> only keyframe 3 + deltas 4, 5 decoded.
+        expect(decoder?.decodedChunks).toHaveLength(3);
 
         const fSuperseded = createFakeVideoFrame(0);
         const fPresented = createFakeVideoFrame(4000);

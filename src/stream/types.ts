@@ -295,8 +295,11 @@ export interface StreamDataChannelLike {
     binaryType: string;
     readonly close: () => void;
     readonly label: string;
+    readonly maxPacketLifeTime?: number | null;
+    readonly maxRetransmits?: number | null;
     onmessage: ((event: { readonly data: unknown }) => void) | null;
     onopen: (() => void) | null;
+    readonly ordered?: boolean;
     readonly readyState: string;
     readonly send: (data: ArrayBufferView | string) => void;
 }

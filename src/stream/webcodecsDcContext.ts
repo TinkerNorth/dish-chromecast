@@ -52,33 +52,44 @@ export interface DcAudio {
 
 /** Mutable per-session state shared by the WebCodecs DC modules. */
 export interface DcState {
+    /** Whether a delta would be decoded against a frame that is missing. */
+    chainBroken: boolean;
     channelsRefused: number;
     clockPingFailures: number;
     configGeneration: number;
-    configuring: boolean;
+    /** The codec a configuration is under way for. */
+    configuringCodec: number | null;
     decoder: StreamVideoDecoderLike;
     decoderConfiguredCodec: number;
     decoderDescription: Uint8Array | null;
-    decoderFailed: boolean;
     /** Since when the decoder has worked without an error, after one. */
     decoderHealthySinceMs: number | null;
+    /** Most frames the decoder may be behind; more while it catches up. */
+    decoderQueueLimit: number;
     decoderRecoveries: number;
     frameHeight: number | null;
     framesDecoded: number;
     framesDropped: number;
     frameWidth: number | null;
-    lastSubmittedFrameId: number;
+    /** The frame the next delta follows, while the chain holds. */
+    lastFrameId: number;
+    /** The latest frame lost since the last keyframe. */
+    lostFrameId: number | null;
     /** What the last liveness check saw. */
     observedDecoded: number;
     observedDrawn: number;
     observedPongs: number;
+    owedFrameId: number | null;
+    /** Why a keyframe is owed, or null when none is. */
+    owedReason: KeyframeReason | null;
     pendingRafEntry: PendingRafFrame | null;
     pingSeq: number;
     qMax: number;
     rendered: boolean;
     stopped: boolean;
+    /** Whether the video can never play on: only a new session can. */
+    videoFailed: boolean;
     videoSyncDelayMs: number;
-    waitingForKey: boolean;
 }
 
 export interface DcDeps {
@@ -130,59 +141,36 @@ export function createDcState(
     decoder: StreamVideoDecoderLike
 ): DcState {
     return {
+        chainBroken: true,
         channelsRefused: 0,
         clockPingFailures: 0,
         configGeneration: 0,
-        configuring: false,
+        configuringCodec: null,
         decoder,
         decoderConfiguredCodec: 0,
         decoderDescription: null,
-        decoderFailed: false,
         decoderHealthySinceMs: null,
+        decoderQueueLimit: 0,
         decoderRecoveries: 0,
         frameHeight: null,
         framesDecoded: 0,
         framesDropped: 0,
         frameWidth: null,
-        lastSubmittedFrameId: -1,
+        lastFrameId: 0,
+        lostFrameId: null,
         observedDecoded: 0,
         observedDrawn: 0,
         observedPongs: 0,
+        owedFrameId: null,
+        owedReason: null,
         pendingRafEntry: null,
         pingSeq: 0,
         qMax: 0,
         rendered: false,
         stopped: false,
-        videoSyncDelayMs,
-        waitingForKey: false
+        videoFailed: false,
+        videoSyncDelayMs
     };
-}
-
-/**
- * Emit a rate-limited STREAM_KEYFRAME request to the bound sender.
- * @param ctx - Session context.
- * @param reason - Why a keyframe is needed.
- * @param frameId - Offending frame id, or null when not frame specific.
- * @param nowMs - Current client time used by the rate-limit gate.
- */
-export function requestKeyframe(
-    ctx: DcContext,
-    reason: KeyframeReason,
-    frameId: number | null,
-    nowMs: number
-): void {
-    if (!ctx.keyframeGate.tryAcquire(nowMs)) {
-        return;
-    }
-
-    ctx.request.onKeyframeRequest(
-        Object.freeze({
-            frameId,
-            reason,
-            sessionId: ctx.request.sessionId,
-            type: 'STREAM_KEYFRAME'
-        })
-    );
 }
 
 /**

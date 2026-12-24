@@ -28,7 +28,7 @@ import {
 import {
     openDcChannels,
     startFrameCheck,
-    sweepExpiredFrames
+    sweepVideo
 } from './webcodecsDcChannels';
 import { createDcContext } from './webcodecsDcDecoder';
 import { readDcMetricsSnapshot } from './webcodecsDcMetrics';
@@ -207,7 +207,7 @@ function wireDcSession(
     openDcChannels(ctx, pc);
     ctx.intervals.push(
         ctx.scope.setInterval(() => {
-            sweepExpiredFrames(ctx);
+            sweepVideo(ctx);
         }, REASSEMBLER_SWEEP_INTERVAL_MS)
     );
 

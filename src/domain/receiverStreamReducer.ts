@@ -417,7 +417,8 @@ export function reduceStreamRendering(
 
 /**
  * Handle a session health change. A stall is bounded by a timer and ends when
- * the link shows life again; a failed connection or decoder ends the stream.
+ * the link shows life again; a failed connection or decoder, or a
+ * codec this device cannot play, ends the stream.
  * A stream that has not rendered yet is bounded by its start timer instead.
  * @param state - Current state.
  * @param generation - Generation of the reporting session.
@@ -435,7 +436,7 @@ export function reduceStreamHealth(
         return reduction(state);
     }
 
-    if (health === 'connection-failed' || health === 'decoder-failed') {
+    if (health !== 'live' && health !== 'stalled') {
         return failStream(state, session, health);
     }
 

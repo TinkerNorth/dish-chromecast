@@ -530,11 +530,12 @@ describe('receiver machine: a running stream', () => {
         ).toEqual({ effects: [], state: live });
     });
 
-    test('a failed connection or decoder ends the stream with that reason, whatever its stage', () => {
+    test('a failed connection or decoder, or a codec it cannot play, ends the stream with that reason, whatever its stage', () => {
         for (const state of [startingState(), liveState(), stalledState()]) {
             for (const health of [
                 'connection-failed',
-                'decoder-failed'
+                'decoder-failed',
+                'unsupported'
             ] as const) {
                 const result = reduceReceiver(state, {
                     generation: 1,

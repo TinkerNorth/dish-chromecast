@@ -1,0 +1,114 @@
+import type { KeyframeReason } from '../domain/protocol';
+import { serialDistance } from '../domain/serialNumber';
+import type { DcContext } from './webcodecsDcContext';
+
+/*
+ * Each delta is decoded against the frame before it: the chain. A frame that
+ * does not reach the decoder, for whatever reason, breaks it, and only a
+ * keyframe mends it. This module alone decides both, and owes the sender a
+ * request for that keyframe from the moment one is needed until it comes.
+ */
+
+/**
+ * Send the request for a keyframe that is owed, if there is one and the limit
+ * allows it. It stays owed: only a keyframe settles it.
+ * @param ctx - Session context.
+ * @param nowMs - Current client time.
+ */
+export function sendOwedKeyframeRequest(ctx: DcContext, nowMs: number): void {
+    const { owedFrameId, owedReason, videoFailed } = ctx.state;
+
+    if (
+        owedReason === null ||
+        videoFailed ||
+        !ctx.keyframeGate.tryAcquire(nowMs)
+    ) {
+        return;
+    }
+
+    ctx.request.onKeyframeRequest(
+        Object.freeze({
+            frameId: owedFrameId,
+            reason: owedReason,
+            sessionId: ctx.request.sessionId,
+            type: 'STREAM_KEYFRAME'
+        })
+    );
+}
+
+/**
+ * Break the chain: no delta is decoded until a keyframe comes, and one is
+ * asked for.
+ * @param ctx - Session context.
+ * @param reason - Why, or null when it was broken before.
+ * @param frameId - The frame that is missing, or null when it is no single one.
+ * @param nowMs - Current client time.
+ */
+export function breakChain(
+    ctx: DcContext,
+    reason: KeyframeReason | null,
+    frameId: number | null,
+    nowMs: number
+): void {
+    const { state } = ctx;
+
+    state.chainBroken = true;
+    state.owedReason = reason ?? state.owedReason ?? 'missing-keyframe';
+    state.owedFrameId = frameId;
+
+    if (
+        frameId !== null &&
+        (state.lostFrameId === null ||
+            serialDistance(state.lostFrameId, frameId) > 0)
+    ) {
+        state.lostFrameId = frameId;
+    }
+
+    sendOwedKeyframeRequest(ctx, nowMs);
+}
+
+/**
+ * Take a keyframe into the chain. It mends it unless a frame that comes after
+ * it is known to be lost: that keyframe was overtaken, and another one is owed.
+ * @param ctx - Session context.
+ * @param frameId - Frame id of the keyframe.
+ */
+export function mendChain(ctx: DcContext, frameId: number): void {
+    const { state } = ctx;
+
+    if (
+        state.lostFrameId === null ||
+        serialDistance(frameId, state.lostFrameId) <= 0
+    ) {
+        state.chainBroken = false;
+        state.owedReason = null;
+    }
+
+    state.lastFrameId = frameId;
+    state.lostFrameId = null;
+}
+
+/**
+ * Tell whether a delta follows from what was decoded, and drop it if not.
+ * @param ctx - Session context.
+ * @param frameId - Frame id of the delta.
+ * @param nowMs - Current client time.
+ * @returns True when it may be decoded.
+ */
+export function followsChain(
+    ctx: DcContext,
+    frameId: number,
+    nowMs: number
+): boolean {
+    const { state } = ctx;
+
+    if (state.chainBroken) {
+        breakChain(ctx, null, frameId, nowMs);
+    } else if (serialDistance(state.lastFrameId, frameId) > 0) {
+        return true;
+    }
+
+    state.framesDropped += 1;
+
+    return false;
+}

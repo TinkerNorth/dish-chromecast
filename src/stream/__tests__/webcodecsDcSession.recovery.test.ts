@@ -422,7 +422,7 @@ describe('startWebCodecsDcSession', () => {
         expect(decoder?.decodedChunks).toHaveLength(2);
         expect(keyframeRequests).toHaveLength(0);
 
-        // Fresh delta at queue size 3 drops, latches waitingForKey and emits decoder-backlog keyframe request.
+        // Fresh delta at queue size 3 drops, breaks the chain and emits decoder-backlog keyframe request.
         videoDc?.emitMessage(
             encodeDhwcChunk(
                 {
@@ -446,7 +446,7 @@ describe('startWebCodecsDcSession', () => {
             }
         ]);
 
-        // Even after queue drains below 3, subsequent delta is still dropped while waitingForKey is latched.
+        // Even after queue drains below 3, subsequent delta is still dropped until a keyframe.
         decoder?.setDecodeQueueSize(1);
         env.advanceTime(300);
         videoDc?.emitMessage(
@@ -471,7 +471,7 @@ describe('startWebCodecsDcSession', () => {
             type: 'STREAM_KEYFRAME'
         });
 
-        // A failing keyframe leaves waitingForKey latched so dependent deltas stay dropped.
+        // A failing keyframe leaves the chain broken so dependent deltas stay dropped.
         decoder?.setDecodeThrows(true);
         env.advanceTime(300);
         videoDc?.emitMessage(
@@ -503,7 +503,7 @@ describe('startWebCodecsDcSession', () => {
         );
         expect(decoder?.decodedChunks).toHaveLength(2);
 
-        // Keyframe is still submitted even when queue size >= 3, clearing waitingForKey on success.
+        // Keyframe is still submitted even when queue size >= 3, mending the chain.
         decoder?.setDecodeQueueSize(3);
         videoDc?.emitMessage(
             encodeDhwcChunk(
@@ -636,7 +636,7 @@ describe('startWebCodecsDcSession', () => {
             )
         );
 
-        // Deltas 5, 6, 7 fill MAX_PENDING_DURING_CONFIG (4); delta 8 drops (+1).
+        // Keyframe 4 and deltas 5, 6 fill MAX_DECODER_QUEUE_SIZE (3); 7 and 8 drop (+2).
         for (let idx = 5; idx <= 8; idx += 1) {
             videoDc?.emitMessage(
                 encodeDhwcChunk(
@@ -656,12 +656,11 @@ describe('startWebCodecsDcSession', () => {
         supportHolder.resolve?.({ supported: true });
         await flush();
 
-        expect(env.encodedVideoChunks).toHaveLength(4);
+        expect(env.encodedVideoChunks).toHaveLength(3);
         expect([...(env.encodedVideoChunks[0]?.data ?? [])]).toEqual([4]);
         expect(env.encodedVideoChunks[0]?.timestamp).toBe(0);
         expect(env.encodedVideoChunks[1]?.timestamp).toBe(16_667);
         expect(env.encodedVideoChunks[2]?.timestamp).toBe(33_334);
-        expect(env.encodedVideoChunks[3]?.timestamp).toBe(50_001);
 
         // 500 ms loading pause preserves real inter-frame interval, and invalid negative hostDrawMs falls back.
         videoDc?.emitMessage(
@@ -670,7 +669,7 @@ describe('startWebCodecsDcSession', () => {
                     chunkCount: 1,
                     chunkIdx: 0,
                     codec: DHWC_CODEC_ID.VP9,
-                    flags: 0,
+                    flags: DHWC_FLAG.KEY,
                     frameId: 9,
                     hostDrawMs: 1600
                 },
@@ -690,8 +689,8 @@ describe('startWebCodecsDcSession', () => {
                 new Uint8Array([10])
             )
         );
-        expect(env.encodedVideoChunks[4]?.timestamp).toBe(550_000);
-        expect(env.encodedVideoChunks[5]?.timestamp).toBe(566_667);
+        expect(env.encodedVideoChunks[3]?.timestamp).toBe(550_000);
+        expect(env.encodedVideoChunks[4]?.timestamp).toBe(566_667);
 
         // Slow startup (10 FPS for 500 ms) followed by steady 60 FPS rolls cleanly to 60.0.
         for (let idx = 0; idx < 5; idx += 1) {
@@ -712,7 +711,7 @@ describe('startWebCodecsDcSession', () => {
 
         expect(metrics.metrics).toMatchObject({
             fps: 60,
-            framesDropped: 4
+            framesDropped: 5
         });
 
         started.session.stop();

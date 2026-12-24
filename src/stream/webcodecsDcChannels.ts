@@ -5,13 +5,14 @@ import {
     encodeClockPacket
 } from '../domain/dhpp';
 import { decodeDhwaPacket } from '../domain/dhwa';
-import { decodeDhwcChunk } from '../domain/dhwc';
+import { decodeDhwcChunk, type DhwcFrame } from '../domain/dhwc';
 import { expectDefined } from '../domain/report';
 import { toBinaryBytes } from './guards';
 import { takeRemoteChannels } from './peerControl';
 import { FRAME_CHECK_INTERVAL_MS } from './sessionHealth';
-import { requestKeyframe, type DcContext } from './webcodecsDcContext';
+import { breakChain, sendOwedKeyframeRequest } from './webcodecsDcChain';
 import { onCompleteFrame } from './webcodecsDcConfig';
+import type { DcContext } from './webcodecsDcContext';
 import type { StreamDataChannelLike, StreamPeerConnectionLike } from './types';
 
 const CLOCK_BURST_COUNT = 16;
@@ -19,32 +20,50 @@ const CLOCK_BURST_INTERVAL_MS = 25;
 const CLOCK_REFRESH_INTERVAL_MS = 1000;
 
 /**
- * Request a keyframe for the most recent frame the reassembler gave up on.
+ * Break the chain for what the reassembler gave up, then hand on the frames
+ * that only waited for it.
  * @param ctx - Session context.
+ * @param complete - The frame the last chunk completed, if any.
  * @param nowMs - Current client time.
  */
-function flushReassemblerDrops(ctx: DcContext, nowMs: number): void {
+function settleReassembly(
+    ctx: DcContext,
+    complete: DhwcFrame | null,
+    nowMs: number
+): void {
     const dropped = ctx.reassembler.drainDrops();
 
-    if (dropped.length === 0) {
-        return;
+    if (dropped.length > 0) {
+        const latest = expectDefined(
+            dropped[dropped.length - 1],
+            'dropped frame'
+        );
+
+        breakChain(ctx, latest.reason, latest.frameId, nowMs);
     }
 
-    const latest = expectDefined(dropped[dropped.length - 1], 'dropped frame');
-
-    requestKeyframe(ctx, latest.reason, latest.frameId, nowMs);
+    for (
+        let frame = complete ?? ctx.reassembler.takeNext();
+        frame !== null;
+        frame = ctx.reassembler.takeNext()
+    ) {
+        onCompleteFrame(ctx, frame, nowMs, frame !== complete);
+    }
 }
 
 /**
- * Periodic sweep expiring stale partial frames and requesting a keyframe.
+ * Give up on frames that are too old, and send a request for a keyframe that
+ * the limit held back.
  * @param ctx - Session context.
  */
-export function sweepExpiredFrames(ctx: DcContext): void {
+export function sweepVideo(ctx: DcContext): void {
     const nowMs = ctx.scope.performance.now();
 
     if (ctx.reassembler.pruneExpired(nowMs) > 0) {
-        flushReassemblerDrops(ctx, nowMs);
+        settleReassembly(ctx, null, nowMs);
     }
+
+    sendOwedKeyframeRequest(ctx, nowMs);
 }
 
 /**
@@ -165,8 +184,13 @@ function trackChannel(ctx: DcContext, channel: StreamDataChannelLike): void {
  * Handle one DHWC video message: decode, reassemble and dispatch.
  * @param ctx - Session context.
  * @param data - Raw DataChannel payload.
+ * @param isReliable - Whether its channel delivers everything in order.
  */
-function handleVideoMessage(ctx: DcContext, data: unknown): void {
+function handleVideoMessage(
+    ctx: DcContext,
+    data: unknown,
+    isReliable: boolean
+): void {
     if (ctx.state.stopped) {
         return;
     }
@@ -179,13 +203,10 @@ function handleVideoMessage(ctx: DcContext, data: unknown): void {
         return;
     }
 
-    const complete = ctx.reassembler.push(chunk, arrivalMs);
+    // What cannot be lost is only late: without a time it never expires.
+    const complete = ctx.reassembler.push(chunk, isReliable ? 0 : arrivalMs);
 
-    flushReassemblerDrops(ctx, arrivalMs);
-
-    if (complete !== null) {
-        onCompleteFrame(ctx, complete, arrivalMs);
-    }
+    settleReassembly(ctx, complete, arrivalMs);
 }
 
 /**
@@ -241,9 +262,14 @@ function attachVideoChannel(
     ctx: DcContext,
     channel: StreamDataChannelLike
 ): void {
+    const isReliable =
+        channel.ordered !== false &&
+        (channel.maxRetransmits ?? null) === null &&
+        (channel.maxPacketLifeTime ?? null) === null;
+
     trackChannel(ctx, channel);
     channel.onmessage = (event): void => {
-        handleVideoMessage(ctx, event.data);
+        handleVideoMessage(ctx, event.data, isReliable);
     };
 }
 

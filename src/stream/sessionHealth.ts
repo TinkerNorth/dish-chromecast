@@ -11,7 +11,7 @@ export interface SessionHealth {
     ) => void;
     /** Report a stall again: nobody hears one before the first picture. */
     readonly repeatStall: () => void;
-    readonly reportDecoderFailed: () => void;
+    readonly reportFailed: (health: 'decoder-failed' | 'unsupported') => void;
     readonly watchPeer: (pc: StreamPeerConnectionLike) => void;
 }
 
@@ -28,10 +28,11 @@ interface HealthState {
  * Create the health reporter of one stream session. It folds three cold
  * signals into one health and reports only changes: the liveness check the
  * session runs on a steady tick, the peer connection's state
- * events, and the decoder giving up. None of it runs per frame.
+ * events, and video that can never play on. None of it runs per frame.
  *
  * An interrupted connection or a silent link is a stall the session can
- * recover from; a failed connection or decoder is final.
+ * recover from; a failed connection or decoder and a codec that cannot be
+ * played are final.
  * @param report - Receives each change of health.
  * @param isStopped - Whether the session has been torn down.
  * @param framesPromised - Whether the sender promised frames even for a still picture.
@@ -51,7 +52,8 @@ export function createSessionHealth(
     const publish = (health: StreamHealth): void => {
         const final =
             state.reported === 'connection-failed' ||
-            state.reported === 'decoder-failed';
+            state.reported === 'decoder-failed' ||
+            state.reported === 'unsupported';
 
         if (isStopped() || final || state.reported === health) {
             return;
@@ -82,9 +84,7 @@ export function createSessionHealth(
                 report('stalled');
             }
         },
-        reportDecoderFailed: (): void => {
-            publish('decoder-failed');
-        },
+        reportFailed: publish,
         watchPeer: (pc: StreamPeerConnectionLike): void => {
             const onStateChange = (): void => {
                 const link = classifyPeerLink(pc);

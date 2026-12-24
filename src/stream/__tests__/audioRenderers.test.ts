@@ -73,6 +73,48 @@ describe('createWebCodecsAudioPipeline', () => {
         ).toThrow('AudioDecoder is not supported on this device');
     });
 
+    test.each([
+        ['in the middle of their range', 1000],
+        ['across their wrap', 0xfffffffe],
+        ['from beyond half their range', 0x90000000]
+    ])(
+        'decodes packets in the order of their ids and spaces them by the gap, %s',
+        async (_name, first) => {
+            const env = createFakeStreamEnv();
+            const pipeline = createWebCodecsAudioPipeline(
+                'webaudio',
+                env.scope,
+                createFakeStage().port,
+                createClockSync()
+            );
+            const push = (offset: number): void => {
+                pipeline.pushPacket(
+                    makePacket({
+                        frameId: (first + offset) >>> 0,
+                        // No host time: the gap between the ids is all there is.
+                        hostCaptureMs: -1
+                    }),
+                    1000
+                );
+            };
+
+            push(0);
+            await flush();
+            push(1);
+            push(4);
+            push(3);
+
+            const times = env.encodedAudioChunks.map(
+                (chunk) => chunk.timestamp
+            );
+            const step = Number(times[1]);
+
+            expect(step).toBeGreaterThan(0);
+            expect(times).toEqual([0, step, 4 * step]);
+            expect(pipeline.getMetrics().audioFramesDropped).toBe(1);
+        }
+    );
+
     test('handles DESC caching/reconfig, Opus/AAC/ADTS fallbacks, keyframe-first, monotonic timestamps and guaranteed AudioData.close()', async () => {
         const env = createFakeStreamEnv({
             audioContextOutputLatency: 0.02

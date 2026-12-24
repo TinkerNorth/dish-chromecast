@@ -104,15 +104,15 @@ The schedule lives on the machines, not in the coordinator, so it is pinned by u
 
 A stream session moves `starting` -> `live` on its first rendered frame, `live` <-> `stalled` as its session reports health, and ends either cleanly (`STREAM_STOP`, a plain `STOP`, its owner disconnecting on purpose, a restart) or with a failure reason:
 
-| Reason              | When                                                                                              |
-| ------------------- | ------------------------------------------------------------------------------------------------- |
-| `unsupported`       | The engine refused the start with a `NotSupportedError`: this device cannot run that mode.        |
-| `start-failed`      | The engine refused the start for another reason.                                                  |
-| `start-timeout`     | No frame rendered within `STREAM_START_TIMEOUT_MS` of the owner's first start without a picture.  |
-| `connection-failed` | The peer connection reported `failed`, or the owner's Cast connection was lost without it asking. |
-| `decoder-failed`    | The video decoder failed six times without ten seconds of decoding between two of them.           |
-| `sender-failed`     | The owner sent `STOP` with `reason` `failed`: its own capture or encoder failed.                  |
-| `stall-timeout`     | The stream stayed stalled for `STREAM_STALL_FAIL_AFTER_MS`.                                       |
+| Reason              | When                                                                                                                                                          |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `unsupported`       | The engine refused the start with a `NotSupportedError`: this device cannot run that mode. Or a `webcodecs-dc` frame came in a codec this device cannot play. |
+| `start-failed`      | The engine refused the start for another reason.                                                                                                              |
+| `start-timeout`     | No frame rendered within `STREAM_START_TIMEOUT_MS` of the owner's first start without a picture.                                                              |
+| `connection-failed` | The peer connection reported `failed`, or the owner's Cast connection was lost without it asking.                                                             |
+| `decoder-failed`    | The video decoder failed six times without ten seconds of decoding between two of them.                                                                       |
+| `sender-failed`     | The owner sent `STOP` with `reason` `failed`: its own capture or encoder failed.                                                                              |
+| `stall-timeout`     | The stream stayed stalled for `STREAM_STALL_FAIL_AFTER_MS`.                                                                                                   |
 
 **Every failure closes the receiver after `SENDER_GRACE_MS`, whoever is connected.** The state says so by itself: while `streamFailure` is set, the TV shows its line and the leave timer runs. The receiver owns those 30 seconds. A sender that connects or leaves, a `STREAM_STOP` and a `STOP` with `failed` change neither the line nor the timer, so a sender's own failure that races one the receiver found gives one line and one close. Only a `STREAM_START` takes the line's place, and a plain `STOP` closes at once.
 
@@ -178,6 +178,18 @@ These are enforced, not hoped for:
 - ESLint forbids `src/stream` from importing `src/domain/receiver*.ts`, and the architecture test checks that boundary and that the relays never dispatch.
 - `e2e/bundle.spec.ts` keeps the stream engine, the renderers and the HUD out of the cold-boot chunk.
 
+### The Chain of Deltas
+
+In `webcodecs-dc` a delta is decoded against the frame before it. `src/stream/webcodecsDcChain.ts` is the one place that decides whether that frame is there:
+
+- **Every cause breaks it the same way** (`breakChain`): a frame the reassembler gave up, a frame the decoder refused, a decoder that failed or lags, a full queue during configuration, a delta of another codec. From then on no delta is decoded.
+- **Only a keyframe mends it** (`mendChain`), and not one that a later loss has already overtaken.
+- **A keyframe is owed while it is broken.** The 250 ms limit delays a request and never drops it: the reassembly sweep sends what is owed, until the keyframe comes.
+- **Order is settled before.** The reassembler (`src/domain/dhwcReassembly.ts`) holds a delta back while an older frame is still arriving, and hands deltas on by id. Every comparison of two ids goes through `serialDistance` (`src/domain/serialNumber.ts`), which reads the difference modulo 2^32 as signed.
+- **Three frames may wait for the decoder**, in its queue or for its configuration: the keyframe and two deltas. A longer queue would only make the decoder start as far behind as counts as lagging. Deltas that were held back come all at once and raise that limit until the decoder has caught up.
+
+A frame of which no chunk arrives is not noticed: that takes a promise about consecutive ids which the protocol does not make.
+
 ## Probe Report Delivery
 
 The probe page is served over HTTPS so that WebCodecs and the other secure-context APIs exist on the device. A secure page may not fetch from a plain HTTP address, so the report reaches the PC by top-level navigation instead:
@@ -238,7 +250,8 @@ src/
 │   └── types.ts             # CastRuntimePort and CAF structural interfaces
 ├── domain/
 │   ├── dhwc.ts              # 24-byte DHWC video framing, chunking and 4K60 codec candidates
-│   ├── dhwcReassembly.ts    # Timed bounded frame reassembler and the keyframe request gate
+│   ├── dhwcReassembly.ts    # Timed bounded frame reassembler that hands deltas on in the order of their ids, and the keyframe request gate
+│   ├── serialNumber.ts      # The distance between two u32 frame ids, across their wrap
 │   ├── dhwa.ts              # 24-byte DHWA audio packets, AAC AudioSpecificConfig and Opus TOC durations
 │   ├── dhpp.ts              # 32-byte DHPP clock packets, best-of-N clock sync and the lifetime pong count
 │   ├── rollingStats.ts      # Percentiles, rolling sample and FPS windows, roundOrNull
@@ -288,7 +301,8 @@ src/
 │   ├── webrtcVideoFrames.ts # requestVideoFrameCallback loop feeding E2E and FPS windows
 │   ├── webrtcMediaMetrics.ts # getStats() polling into STREAM_METRICS
 │   ├── webcodecsDcSession.ts # WebCodecs-over-DataChannel session setup, release-on-failure and handle
-│   ├── webcodecsDcContext.ts # DC session state record, keyframe requests and safe decoder close
+│   ├── webcodecsDcContext.ts # DC session state record and safe decoder close
+│   ├── webcodecsDcChain.ts  # The one place that breaks and mends the chain of deltas, and owes the sender keyframe requests
 │   ├── webcodecsDcChannels.ts # 'video'/'video-u'/'clock'/'audio' DataChannels, reassembly sweep and clock pings
 │   ├── webcodecsDcConfig.ts # DESC handling, codec candidates, isConfigSupported and decoder (re)configuration
 │   ├── webcodecsDcDecoder.ts # VideoDecoder lifecycle, recovery from five errors without ten good seconds between them and backlog-gated chunk submission

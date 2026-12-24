@@ -134,15 +134,15 @@ describe('createSessionHealth', () => {
         pc.onconnectionstatechange?.();
         pc.setConnectionState('connected');
         pc.onconnectionstatechange?.();
-        connection.health.reportDecoderFailed();
+        connection.health.reportFailed('decoder-failed');
         connection.health.observeLiveness(0, 1, 0);
         connection.health.observeLiveness(0, 1, 60_000);
         expect(connection.reports).toEqual(['connection-failed']);
 
         const decoder = createRig();
 
-        decoder.health.reportDecoderFailed();
-        decoder.health.reportDecoderFailed();
+        decoder.health.reportFailed('decoder-failed');
+        decoder.health.reportFailed('decoder-failed');
         expect(decoder.reports).toEqual(['decoder-failed']);
     });
 
@@ -176,7 +176,7 @@ describe('createSessionHealth', () => {
         stop();
         pc.setConnectionState('failed');
         pc.onconnectionstatechange?.();
-        health.reportDecoderFailed();
+        health.reportFailed('decoder-failed');
         health.observeLiveness(0, 1, 0);
         health.observeLiveness(0, 1, 60_000);
 

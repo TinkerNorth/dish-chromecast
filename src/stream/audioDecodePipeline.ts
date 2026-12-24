@@ -6,6 +6,7 @@ import {
 } from '../domain/monotonicTimestamp';
 import { describeError, expectDefined } from '../domain/report';
 import { createSampleWindow, type SampleWindow } from '../domain/rollingStats';
+import { serialDistance } from '../domain/serialNumber';
 import {
     buildAudioDecoderConfig,
     defaultFrameStepUs,
@@ -52,7 +53,7 @@ export interface AudioPipelineState {
     explicitDescription: ExplicitAudioDescription | null;
     framesDecoded: number;
     framesDropped: number;
-    lastSubmittedFrameId: number;
+    lastSubmittedFrameId: number | null;
     needsKeyFrame: boolean;
     observedFrameStepUs: number;
 }
@@ -109,7 +110,7 @@ export function createAudioPipelineCore(
             explicitDescription: null,
             framesDecoded: 0,
             framesDropped: 0,
-            lastSubmittedFrameId: -1,
+            lastSubmittedFrameId: null,
             needsKeyFrame: true,
             observedFrameStepUs: OPUS_DEFAULT_FRAME_STEP_US
         },
@@ -227,15 +228,17 @@ export function handleDecodedAudio(
  * duplicate/reordered frame or arrived too late to play in sync.
  * @param core - Audio pipeline core.
  * @param packet - Incoming DHWA packet.
+ * @param gap - How far its id is from the last one submitted.
  * @param arrivalMs - Client arrival timestamp in milliseconds.
  * @returns True when the packet should be dropped.
  */
 function shouldDropBeforeDecode(
     core: AudioPipelineCore,
     packet: DhwaPacket,
+    gap: number,
     arrivalMs: number
 ): boolean {
-    if (packet.frameId <= core.state.lastSubmittedFrameId) {
+    if (gap <= 0) {
         return true;
     }
 
@@ -286,8 +289,12 @@ export function submitAudioPacket(
     arrivalMs: number
 ): void {
     const { state } = rt;
+    const gap =
+        state.lastSubmittedFrameId === null
+            ? 1
+            : serialDistance(state.lastSubmittedFrameId, packet.frameId);
 
-    if (shouldDropBeforeDecode(rt, packet, arrivalMs)) {
+    if (shouldDropBeforeDecode(rt, packet, gap, arrivalMs)) {
         state.framesDropped += 1;
 
         return;
@@ -296,7 +303,7 @@ export function submitAudioPacket(
     const stepUs = Math.max(1, Math.round(state.observedFrameStepUs));
     const timestampUs = rt.timestampAnchor.next(
         packet.hostCaptureMs,
-        (packet.frameId - state.lastSubmittedFrameId) * stepUs
+        gap * stepUs
     );
 
     state.lastSubmittedFrameId = packet.frameId;

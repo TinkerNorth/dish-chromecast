@@ -365,6 +365,23 @@ describe('createReceiver stream bounds', () => {
         ]);
     });
 
+    test('a codec this device cannot play ends the stream: the sender is told and the TV says its line', async () => {
+        const rig = setup();
+
+        rig.cast.emitReady(1);
+        await startStream(rig);
+        rig.stream.starts[0]?.onHealth('unsupported');
+
+        expect(rig.stream.stopCalls()).toBe(1);
+        expect(lastBroadcast(rig)).toMatchObject({
+            stream: null,
+            streamFailure: { reason: 'unsupported', sessionId: 's-1' }
+        });
+        expect(rig.screen.statuses.slice(-1)).toEqual([
+            "Couldn't show the screen"
+        ]);
+    });
+
     test('a start this device cannot run is answered with code unsupported and named on the TV', async () => {
         const unsupported = new Error(
             'VideoDecoder is not supported on this device'
