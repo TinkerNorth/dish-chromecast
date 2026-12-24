@@ -9,6 +9,8 @@ export interface SessionHealth {
         pongs: number,
         nowMs: number
     ) => void;
+    /** Report a stall again: nobody hears one before the first picture. */
+    readonly repeatStall: () => void;
     readonly reportDecoderFailed: () => void;
     readonly watchPeer: (pc: StreamPeerConnectionLike) => void;
 }
@@ -73,6 +75,11 @@ export function createSessionHealth(
             if (verdict !== 'unchanged') {
                 state.silent = verdict === 'stalled';
                 publishLink();
+            }
+        },
+        repeatStall: (): void => {
+            if (!isStopped() && state.reported === 'stalled') {
+                report('stalled');
             }
         },
         reportDecoderFailed: (): void => {

@@ -1,6 +1,5 @@
 import { expect, test } from '@playwright/test';
 import { DISH_NAMESPACE } from '../src/domain/protocol';
-import { SECTION_NAMES } from '../src/domain/report';
 import { SENDER_GRACE_MS } from '../src/domain/senderPresence';
 import { attachPageGuards, CAF_SDK_URL } from './support/server';
 import type { ExpectedCapabilities } from './receiver.helpers';
@@ -47,9 +46,6 @@ test('starts CAF on the Dish Cast namespace before start, registers listeners fi
     });
 
     await expect(page.locator('#status')).toBeEmpty();
-    await expect(page.locator('#version')).toHaveText(
-        /^Dish Cast receiver \d+\.\d+\.\d+/u
-    );
     expect(
         guards.requestedUrls.filter((url) =>
             /\/assets\/(?:runProbe|streamEngine)-[^/]+\.js$/u.test(url)
@@ -151,8 +147,11 @@ test('answers PING and overlapping PROBE requests from two senders within CAF pa
         }
     }
 
-    await expect(page.locator('#rows > li')).toHaveCount(SECTION_NAMES.length);
+    await expect(page.locator('#screen svg.glyph')).toBeVisible();
     await expect(page.locator('#status')).toBeEmpty();
+    expect(
+        await page.evaluate(() => window.__testCast?.applicationStates())
+    ).toEqual(['']);
 
     await page.evaluate((namespace) => {
         window.__testCast?.deliver(namespace, 'sender-1', {
@@ -331,7 +330,7 @@ test('unregisters all listeners on pagehide', async ({ page }) => {
     guards.assertClean();
 });
 
-test('displays version and failure status without uncaught page errors when CAF SDK fails to load', async ({
+test('shows the glyph and says it cannot show the screen, without uncaught page errors, when CAF SDK fails to load', async ({
     page
 }) => {
     const { baseUrl } = activeServer();
@@ -342,14 +341,9 @@ test('displays version and failure status without uncaught page errors when CAF 
     });
     await page.goto(`${baseUrl}/index.html`);
 
-    await expect(page.locator('#version')).toHaveText(
-        /^Dish Cast receiver \d+\.\d+\.\d+/u
-    );
+    await expect(page.locator('#screen svg.glyph')).toBeVisible();
     await expect(page.locator('#status')).toHaveText(
         "Couldn't show the screen"
-    );
-    await expect(page.locator('#rows .rowText')).toHaveText(
-        'Cast receiver framework did not load'
     );
     guards.assertClean({
         allowedConsoleErrorPrefixes: ['Failed to load resource:']

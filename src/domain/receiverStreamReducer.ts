@@ -7,7 +7,7 @@ import type {
     StreamStartCommand,
     StreamSyncDelayCommand
 } from './protocol';
-import { sendError } from './receiverProbeReducer';
+import { cancelProbe, sendError } from './receiverProbeReducer';
 import {
     clearTimer,
     reduction,
@@ -137,8 +137,9 @@ export function failStream(
 
 /**
  * Handle STREAM_START: refuse a second sender, otherwise open a new
- * generation-scoped session owned by the sender and bound its start. The rows
- * of an earlier probe leave the TV.
+ * generation-scoped session owned by the sender and cancel a probe. The bound
+ * on the start runs from the first one without a picture, so that an owner
+ * that keeps starting cannot hold the TV.
  * @param state - Current state.
  * @param senderId - Requesting sender id.
  * @param command - STREAM_START command.
@@ -158,10 +159,31 @@ export function reduceStreamStart(
     const generation = state.generation + 1;
     const sessionId = `s-${String(generation)}`;
 
+    const probe = cancelProbe(state);
+    const effects: ReceiverEffect[] = [
+        ...probe.effects,
+        { type: 'StopOverlay' },
+        clearTimer('stall'),
+        { command, generation, senderId, sessionId, type: 'StartStream' }
+    ];
+
+    if (state.session?.stage !== 'starting') {
+        effects.push({
+            delayMs: STREAM_START_TIMEOUT_MS,
+            event: { type: 'StreamStartTimedOut' },
+            timer: 'start',
+            type: 'ArmTimer'
+        });
+    }
+
+    if (state.closing) {
+        effects.push(clearTimer('leave'));
+    }
+
     return reduction(
-        withState(state, {
+        withState(probe.state, {
+            closing: false,
             generation,
-            probeRows: Object.freeze([]),
             session: Object.freeze({
                 generation,
                 mode: command.mode,
@@ -172,17 +194,7 @@ export function reduceStreamStart(
             }),
             streamFailure: null
         }),
-        [
-            { type: 'StopOverlay' },
-            clearTimer('stall'),
-            { command, generation, senderId, sessionId, type: 'StartStream' },
-            {
-                delayMs: STREAM_START_TIMEOUT_MS,
-                event: { generation, type: 'StreamStartTimedOut' },
-                timer: 'start',
-                type: 'ArmTimer'
-            }
-        ]
+        effects
     );
 }
 

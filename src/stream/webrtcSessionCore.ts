@@ -192,6 +192,7 @@ export function notifyRendering(core: WebRtcSessionCore): void {
 
     core.state.rendered = true;
     core.request.onRendering();
+    core.health.repeatStall();
 }
 
 /**

@@ -1,3 +1,8 @@
+/**
+ * The flow of the PC's sender, played by the browser's own WebRTC in the same
+ * page: that sender does not exist yet. Until it does, these tests show that
+ * the receiver keeps its side of the protocol, not that the two work together.
+ */
 import { expect, test, type Page } from '@playwright/test';
 import { PROTOCOL_VERSION } from '../src/domain/protocol';
 import { STREAM_STALL_FAIL_AFTER_MS } from '../src/domain/receiverState';
@@ -350,6 +355,34 @@ test('ends the stream at once with a reason, and says so on the TV, when the Cas
         streamFailure: { reason: 'connection-failed', sessionId }
     });
     expect(await page.evaluate(() => window.__testCast?.stops())).toBe(0);
+    guards.assertClean();
+});
+
+test('says it could not show the screen when the PC stops because it failed, and closes after the same 30 seconds', async ({
+    page
+}) => {
+    await page.clock.install();
+
+    const { guards, sessionId } = await startPcStream(page, [OWNER]);
+    const status = page.locator('#status');
+
+    await deliver(page, OWNER, { reason: 'failed', type: 'STOP' });
+    await expect(status).toHaveText("Couldn't show the screen");
+    await expect(page.locator('#screen')).toBeVisible();
+    await expect(page.locator('#streamStage')).toBeHidden();
+    expect(await lastBroadcast(page)).toMatchObject({
+        phase: 'ready',
+        stream: null,
+        streamFailure: { reason: 'sender-failed', sessionId }
+    });
+
+    await stopSender(page);
+    await disconnectOwner(page, 'requested_by_sender');
+    await page.clock.fastForward(SENDER_GRACE_MS - 5000);
+    await expect(status).toHaveText("Couldn't show the screen");
+    expect(await page.evaluate(() => window.__testCast?.stops())).toBe(0);
+    await page.clock.fastForward(5000);
+    expect(await page.evaluate(() => window.__testCast?.stops())).toBe(1);
     guards.assertClean();
 });
 

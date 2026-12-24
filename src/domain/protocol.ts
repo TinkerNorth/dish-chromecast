@@ -59,6 +59,7 @@ export type StreamStage = 'live' | 'stalled' | 'starting';
 export type StreamFailureReason =
     | 'connection-failed'
     | 'decoder-failed'
+    | 'sender-failed'
     | 'stall-timeout'
     | 'start-failed'
     | 'start-timeout'
@@ -97,7 +98,14 @@ export interface StreamFailure {
 
 export interface SimpleCommand {
     readonly requestId: string | null;
-    readonly type: 'PING' | 'PROBE' | 'STOP' | 'STREAM_STATS' | 'STREAM_STOP';
+    readonly type: 'PING' | 'PROBE' | 'STREAM_STATS' | 'STREAM_STOP';
+}
+
+export interface StopCommand {
+    /** Why the sender ends it; null for no reason or one not known here. */
+    readonly reason: 'failed' | null;
+    readonly requestId: string | null;
+    readonly type: 'STOP';
 }
 
 export interface StreamStartCommand {
@@ -140,6 +148,7 @@ export interface StreamIceCommand {
 
 export type IncomingCommand =
     | SimpleCommand
+    | StopCommand
     | StreamAnswerCommand
     | StreamIceCommand
     | StreamStartCommand
@@ -902,12 +911,20 @@ export function parseCommand(data: unknown): ParsedCommand {
     if (
         type === 'PING' ||
         type === 'PROBE' ||
-        type === 'STOP' ||
         type === 'STREAM_STATS' ||
         type === 'STREAM_STOP'
     ) {
         return Object.freeze({
             command: Object.freeze({ requestId, type }),
+            ok: true
+        });
+    }
+
+    if (type === 'STOP') {
+        const reason = readOwn(data, 'reason') === 'failed' ? 'failed' : null;
+
+        return Object.freeze({
+            command: Object.freeze({ reason, requestId, type }),
             ok: true
         });
     }

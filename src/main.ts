@@ -3,12 +3,13 @@ import { createLazyProbeRunner } from './app/lazyProbeRunner';
 import { createLazyStreamEngine } from './app/lazyStreamEngine';
 import { createLazyStreamHud } from './app/lazyStreamHud';
 import { createReceiver, type ProbeRunner } from './app/receiver';
+import { showScreen } from './app/receiverProjection';
 import type { StreamHudPort } from './app/streamHud';
 import { createCafRuntime } from './cast/cafRuntime';
 import './css/dish-tokens.css';
 import './css/screen.css';
 import { measureDisplay } from './domain/display';
-import { describeError } from './domain/report';
+import { deriveBootFailureView } from './domain/receiverView';
 import { chooseScreenWords } from './domain/words';
 import { createDomStreamStage, requireStreamStage } from './stream/stage';
 import type { StreamEnginePort, StreamStagePort } from './stream/types';
@@ -71,7 +72,6 @@ async function loadStreamHud(
 }
 
 document.documentElement.lang = words.lang;
-renderer.setVersion(`Dish Cast receiver ${version}`);
 
 try {
     if (typeof cast === 'undefined') {
@@ -105,7 +105,6 @@ try {
         },
         { once: true }
     );
-} catch (error) {
-    renderer.setStatus(words.unshown);
-    renderer.addRow('start', describeError(error));
+} catch {
+    showScreen(renderer, null, deriveBootFailureView(words));
 }

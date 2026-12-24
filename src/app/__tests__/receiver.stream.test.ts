@@ -305,9 +305,7 @@ describe('createReceiver streaming', () => {
             data: { requestId: 'mp-stop', type: 'STREAM_STOP' },
             senderId: 's1'
         });
-        expect(midProbeStop.screen.statuses.slice(-1)).toEqual([
-            'Probing this device'
-        ]);
+        expect(midProbeStop.screen.statuses.slice(-1)).toEqual(['']);
         deferredProbe.resolve(REPORT);
         await flush();
         expect(midProbeStop.screen.statuses.slice(-1)).toEqual(['']);

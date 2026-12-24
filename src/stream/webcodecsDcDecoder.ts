@@ -92,6 +92,7 @@ function notifyRendering(ctx: DcContext): void {
 
     ctx.state.rendered = true;
     ctx.request.onRendering();
+    ctx.health.repeatStall();
 }
 
 /**

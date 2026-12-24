@@ -48,7 +48,8 @@ const HEALTHS: readonly StreamHealth[] = [
 const COMMANDS: readonly IncomingCommand[] = [
     { requestId: 'c1', type: 'PING' },
     { requestId: 'c2', type: 'PROBE' },
-    { requestId: null, type: 'STOP' },
+    { reason: null, requestId: null, type: 'STOP' },
+    { reason: 'failed', requestId: null, type: 'STOP' },
     { requestId: 'c4', type: 'STREAM_STATS' },
     { requestId: 'c5', type: 'STREAM_STOP' },
     START_COMMAND,
@@ -88,13 +89,11 @@ const EVERY_EVENT: readonly ReceiverEvent[] = [
         received('s2', command)
     ]),
     { error: 'bad', requestId: 'x', senderId: 's1', type: 'CommandRejected' },
-    { type: 'ProbeRunStarted' },
-    { label: 'screen', text: 'ok', type: 'ProbeSectionReported' },
     { report: HEALTHY_REPORT, type: 'ProbeSucceeded' },
     { message: 'probe crashed', type: 'ProbeFailed' },
     ...[1, 99].flatMap((generation): ReceiverEvent[] => [
         { generation, type: 'StreamRendering' },
-        { generation, type: 'StreamStartTimedOut' },
+        { type: 'StreamStartTimedOut' },
         { generation, type: 'StreamStallTimedOut' },
         {
             generation,
@@ -125,16 +124,13 @@ function everyState(): readonly (readonly [string, ReceiverState])[] {
         ['created', INITIAL_RECEIVER_STATE],
         ['starting', run(INITIAL_RECEIVER_STATE, [{ type: 'Started' }]).state],
         ['ready', readyState()],
-        ['probe pending', probing],
-        ['probe running', run(probing, [{ type: 'ProbeRunStarted' }]).state],
+        ['probe running', probing],
         ['stream starting', startingState()],
         ['stream live', liveState()],
         ['stream stalled', stalledState()],
         [
             'stream failed',
-            run(startingState(), [
-                { generation: 1, type: 'StreamStartTimedOut' }
-            ]).state
+            run(startingState(), [{ type: 'StreamStartTimedOut' }]).state
         ],
         ['stopped', run(liveState(), [{ type: 'ShutdownRequested' }]).state]
     ];
@@ -146,6 +142,97 @@ describe('receiver machine: the schedule', () => {
         expect(STREAM_START_TIMEOUT_MS).toBe(12_000);
         expect(STREAM_STALL_FAIL_AFTER_MS).toBe(15_000);
         expect(MAX_PROBE_WAITERS).toBe(16);
+    });
+});
+
+describe('receiver machine: STOP because the sender failed', () => {
+    const FAILED = received('s1', {
+        reason: 'failed',
+        requestId: null,
+        type: 'STOP'
+    });
+    const failed = (): ReceiverState => run(liveState(), [FAILED]).state;
+
+    test('ends the stream with a reason and closes thirty seconds later', () => {
+        for (const state of [startingState(), liveState(), stalledState()]) {
+            const result = reduceReceiver(state, FAILED);
+
+            expect(result.state).toMatchObject({
+                lifecycle: 'ready',
+                session: null,
+                streamFailure: {
+                    message: null,
+                    reason: 'sender-failed',
+                    sessionId: 's-1'
+                }
+            });
+            expect(result.effects).toEqual([...STOP_STREAM, ARM_LEAVE]);
+        }
+
+        expect(
+            run(failed(), [{ type: 'LeaveGraceElapsed' }]).effects.slice(-1)
+        ).toEqual([{ type: 'StopApplication' }]);
+    });
+
+    test.each([
+        ['on purpose', 'requested', 0],
+        ['without asking', 'other', 0],
+        ['while another stays', 'requested', 1]
+    ] as const)(
+        'keeps the line and its thirty seconds when the sender then leaves %s',
+        (_how, reason, remainingSenders) => {
+            const state = failed();
+
+            expect(
+                reduceReceiver(state, {
+                    reason,
+                    remainingSenders,
+                    senderId: 's1',
+                    type: 'SenderDisconnected'
+                })
+            ).toEqual({ effects: [], state });
+        }
+    );
+
+    test('does not close under a sender that connects or starts meanwhile, and closes as ever after it', () => {
+        const connected = reduceReceiver(failed(), { type: 'SenderConnected' });
+        const started = reduceReceiver(failed(), received('s2', START_COMMAND));
+
+        expect(connected.effects).toEqual([CLEAR_LEAVE]);
+        expect(connected.state.streamFailure?.reason).toBe('sender-failed');
+        expect(started.effects).toContainEqual(CLEAR_LEAVE);
+        expect(started.state.session?.ownerId).toBe('s2');
+
+        for (const { state } of [connected, started]) {
+            expect(
+                reduceReceiver(state, {
+                    reason: 'requested',
+                    remainingSenders: 0,
+                    senderId: 's2',
+                    type: 'SenderDisconnected'
+                }).state.lifecycle
+            ).toBe('stopped');
+        }
+    });
+
+    test('closes at once like any STOP when there is no stream, and is refused to a sender that does not own it', () => {
+        expect(reduceReceiver(readyState(), FAILED)).toEqual(
+            reduceReceiver(
+                readyState(),
+                received('s1', { reason: null, requestId: null, type: 'STOP' })
+            )
+        );
+
+        const live = liveState();
+        const refused = reduceReceiver(
+            live,
+            received('s2', { reason: 'failed', requestId: 'x', type: 'STOP' })
+        );
+
+        expect(refused.state).toBe(live);
+        expect(refused.effects).toMatchObject([
+            { message: { code: 'not-owner' }, type: 'Send' }
+        ]);
     });
 });
 
@@ -340,7 +427,6 @@ describe('receiver machine: life cycle and senders', () => {
     test('shutdown forgets the cached report', () => {
         const cached = run(readyState(), [
             received('s1', { requestId: 'p1', type: 'PROBE' }),
-            { type: 'ProbeRunStarted' },
             { report: HEALTHY_REPORT, type: 'ProbeSucceeded' }
         ]).state;
 
@@ -385,15 +471,16 @@ describe('receiver machine: commands', () => {
     ])(
         'only the owner of a %s stream may STOP, STREAM_STATS or PROBE',
         (_stage, state) => {
-            const types = ['STOP', 'STREAM_STATS', 'PROBE'] as const;
+            const commands: readonly IncomingCommand[] = [
+                { reason: null, requestId: 'r2', type: 'STOP' },
+                { requestId: 'r2', type: 'STREAM_STATS' },
+                { requestId: 'r2', type: 'PROBE' }
+            ];
 
-            for (const type of types) {
+            for (const command of commands) {
                 expect(
-                    reduceReceiver(
-                        state,
-                        received('s2', { requestId: 'r2', type })
-                    ),
-                    type
+                    reduceReceiver(state, received('s2', command)),
+                    command.type
                 ).toEqual({
                     effects: [
                         {
@@ -414,7 +501,11 @@ describe('receiver machine: commands', () => {
             expect(
                 reduceReceiver(
                     state,
-                    received('s1', { requestId: null, type: 'STOP' })
+                    received('s1', {
+                        reason: null,
+                        requestId: null,
+                        type: 'STOP'
+                    })
                 ).effects.slice(-1)
             ).toEqual([{ type: 'StopApplication' }]);
             expect(
@@ -437,7 +528,6 @@ describe('receiver machine: commands', () => {
     test('a second sender gets no cached report while a stream is live', () => {
         const cached = run(readyState(), [
             received('s1', { requestId: 'p1', type: 'PROBE' }),
-            { type: 'ProbeRunStarted' },
             { report: HEALTHY_REPORT, type: 'ProbeSucceeded' },
             received('s1', START_COMMAND)
         ]).state;
@@ -456,7 +546,7 @@ describe('receiver machine: commands', () => {
         expect(
             reduceReceiver(
                 state,
-                received('s2', { requestId: null, type: 'STOP' })
+                received('s2', { reason: null, requestId: null, type: 'STOP' })
             ).state.lifecycle
         ).toBe('stopped');
         expect(
@@ -506,7 +596,7 @@ describe('receiver machine: commands', () => {
         ]).state;
         const result = reduceReceiver(
             probing,
-            received('s1', { requestId: null, type: 'STOP' })
+            received('s1', { reason: null, requestId: null, type: 'STOP' })
         );
 
         expect(result.state.lifecycle).toBe('stopped');

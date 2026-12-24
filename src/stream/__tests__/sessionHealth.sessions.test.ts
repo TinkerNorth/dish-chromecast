@@ -267,6 +267,50 @@ describe('webrtc-media session health', () => {
     });
 });
 
+describe('a link that broke before the first picture', () => {
+    test('webrtc-media: is reported again after the picture, in that order', async () => {
+        const env = createFakeStreamEnv();
+        const stage = createFakeStage();
+        const events: string[] = [];
+
+        await startWebRtcMediaSession(env.scope, stage.port, {
+            ...mediaRequest([]),
+            onHealth: (health): void => {
+                events.push(health);
+            },
+            onRendering: (): void => {
+                events.push('picture');
+            }
+        });
+        env.pcs[0]?.setConnectionState('disconnected');
+        env.pcs[0]?.onconnectionstatechange?.();
+        stage.emitFirstPicture();
+        expect(events).toEqual(['stalled', 'picture', 'stalled']);
+    });
+
+    test('webcodecs-dc: is reported again after the picture, in that order', async () => {
+        const env = createFakeStreamEnv();
+        const events: string[] = [];
+
+        await startWebCodecsDcSession(
+            env.scope,
+            createFakeStage().port,
+            dcRequest({
+                onHealth: (health): void => {
+                    events.push(health);
+                },
+                onRendering: (): void => {
+                    events.push('picture');
+                }
+            })
+        );
+        env.pcs[0]?.setConnectionState('disconnected');
+        env.pcs[0]?.onconnectionstatechange?.();
+        env.decoders[0]?.emitOutput(createFakeVideoFrame(1));
+        expect(events).toEqual(['stalled', 'picture', 'stalled']);
+    });
+});
+
 describe('session health of a sender that promised frames', () => {
     test('webrtc-media: one frame a second without a meta channel is alive, five seconds without one are a stall, and the next frame ends it', async () => {
         const env = createFakeStreamEnv();
@@ -328,6 +372,32 @@ describe('session health of a sender that promised frames', () => {
                 JSON.stringify({ senderNowMs: 5_000, t: 'pong', t0: 998 })
             );
         });
+        expect(reports).toEqual(['stalled']);
+    });
+
+    test('webrtc-media: a count that stays at zero counts nothing, and counts once it moves', async () => {
+        const env = createFakeStreamEnv();
+        const stage = createFakeStage();
+        const reports: StreamHealth[] = [];
+
+        stage.setPlaybackQuality({
+            droppedVideoFrames: 0,
+            totalVideoFrames: 0
+        });
+        await startWebRtcMediaSession(
+            env.scope,
+            stage.port,
+            mediaRequest(reports, true)
+        );
+        stage.emitFirstPicture();
+        passSeconds(env, 60);
+        expect(reports).toEqual([]);
+
+        stage.setPlaybackQuality({
+            droppedVideoFrames: 0,
+            totalVideoFrames: 9
+        });
+        passSeconds(env, 7);
         expect(reports).toEqual(['stalled']);
     });
 

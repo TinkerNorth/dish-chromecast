@@ -146,6 +146,28 @@ describe('createSessionHealth', () => {
         expect(decoder.reports).toEqual(['decoder-failed']);
     });
 
+    test('says again that the link is lost once there is a picture, and only then', () => {
+        const { health, reports, stop } = createRig();
+        const pc = createFakePeerConnection();
+
+        health.repeatStall();
+        expect(reports).toEqual([]);
+        health.watchPeer(pc);
+        pc.setConnectionState('disconnected');
+        pc.onconnectionstatechange?.();
+        health.repeatStall();
+        expect(reports).toEqual(['stalled', 'stalled']);
+        pc.setConnectionState('connected');
+        pc.onconnectionstatechange?.();
+        health.repeatStall();
+        expect(reports).toEqual(['stalled', 'stalled', 'live']);
+        pc.setConnectionState('disconnected');
+        pc.onconnectionstatechange?.();
+        stop();
+        health.repeatStall();
+        expect(reports).toHaveLength(4);
+    });
+
     test('a stopped session reports nothing', () => {
         const { health, reports, stop } = createRig();
         const pc = createFakePeerConnection();

@@ -31,7 +31,6 @@ describe('createReceiver lifecycle', () => {
             'start'
         ]);
         expect(cast.startedWith).toEqual([DISH_NAMESPACE]);
-        expect(screen.versions).toEqual(['Dish Cast receiver 0.1.0']);
         expect(screen.statuses).toEqual(['']);
 
         cast.deliver(

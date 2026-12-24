@@ -2,6 +2,7 @@ import { describe, expect, test } from 'vitest';
 import { INITIAL_RECEIVER_STATE, type ReceiverState } from '../receiverState';
 import {
     buildStatusMessage,
+    deriveBootFailureView,
     deriveScreenView,
     deriveStatus,
     deriveStatusText,
@@ -11,7 +12,6 @@ import { chooseScreenWords, SCREEN_LANGUAGES } from '../words';
 import {
     liveState,
     readyState,
-    START_COMMAND,
     received,
     run,
     stalledState,
@@ -19,25 +19,13 @@ import {
 } from './receiverMachine.helpers';
 
 /**
- * A ready receiver with a probe requested by sender s1.
- * @returns State with a pending probe.
- */
-function probePending(): ReceiverState {
-    return run(readyState(), [
-        received('s1', { requestId: 'p', type: 'PROBE' })
-    ]).state;
-}
-
-/**
  * Put a probe run in flight on top of a state.
  * @param state - Starting state.
  * @returns State with a running probe.
  */
 function probeRunningOn(state: ReceiverState): ReceiverState {
-    return run(state, [
-        received('s1', { requestId: 'p', type: 'PROBE' }),
-        { type: 'ProbeRunStarted' }
-    ]).state;
+    return run(state, [received('s1', { requestId: 'p', type: 'PROBE' })])
+        .state;
 }
 
 const EN = chooseScreenWords(['en']);
@@ -73,15 +61,9 @@ describe('receiver view: the status line', () => {
         expect(deriveStatusText(stalledState(), EN)).toBe('Connection lost');
     });
 
-    test('names a running probe only while there is no stream, and a requested one not at all', () => {
-        expect(deriveStatusText(probeRunningOn(readyState()), EN)).toBe(
-            'Probing this device'
-        );
-        expect(deriveStatusText(probeRunningOn(startingState()), EN)).toBe(
-            'Starting…'
-        );
+    test('says nothing about a probe', () => {
+        expect(deriveStatusText(probeRunningOn(readyState()), EN)).toBe('');
         expect(deriveStatusText(probeRunningOn(liveState()), EN)).toBe('');
-        expect(deriveStatusText(probePending(), EN)).toBe('');
     });
 
     test('says the connection was lost when that ended the stream', () => {
@@ -105,7 +87,6 @@ describe('receiver view: the status line', () => {
 
         expect(
             lineAfter(startingState(), {
-                generation: 1,
                 type: 'StreamStartTimedOut'
             })
         ).toBe(failed);
@@ -115,6 +96,17 @@ describe('receiver view: the status line', () => {
                 health: 'decoder-failed',
                 type: 'StreamHealthChanged'
             })
+        ).toBe(failed);
+
+        expect(
+            lineAfter(
+                liveState(),
+                received('s1', {
+                    reason: 'failed',
+                    requestId: null,
+                    type: 'STOP'
+                })
+            )
         ).toBe(failed);
 
         for (const unsupported of [true, false]) {
@@ -141,16 +133,9 @@ describe('receiver view: the status line', () => {
 });
 
 describe('receiver view: the screen without a picture', () => {
-    const reported = run(probeRunningOn(readyState()), [
-        { label: 'screen', text: 'ok', type: 'ProbeSectionReported' },
-        { message: 'later sections crashed', type: 'ProbeFailed' }
-    ]).state;
-
     test('is hidden only while a stream is live', () => {
         expect(deriveScreenView(readyState(), EN)).toEqual({
             hidden: false,
-            report: false,
-            rows: [],
             status: ''
         });
         expect(deriveScreenView(startingState(), EN).hidden).toBe(false);
@@ -159,70 +144,44 @@ describe('receiver view: the screen without a picture', () => {
         expect(Object.isFrozen(deriveScreenView(readyState(), EN))).toBe(true);
     });
 
-    test('is the report from the start of a probe on, and stays it with the rows', () => {
-        expect(deriveScreenView(probeRunningOn(readyState()), EN).report).toBe(
-            true
-        );
-        expect(deriveScreenView(reported, EN).report).toBe(true);
-        expect(deriveScreenView(reported, EN).rows).toBe(reported.probeRows);
+    test('is the glyph alone while a probe runs', () => {
+        expect(deriveScreenView(probeRunningOn(readyState()), EN)).toEqual({
+            hidden: false,
+            status: ''
+        });
     });
 
-    test('is never the report while a stream is asked for or after one failed', () => {
-        const started = run(reported, [received('s1', START_COMMAND)]).state;
-        const failed = run(started, [
-            {
-                generation: started.generation,
-                type: 'StreamStartTimedOut'
-            }
-        ]).state;
-
-        expect(deriveScreenView(probeRunningOn(liveState()), EN).report).toBe(
-            false
-        );
-        expect(deriveScreenView(started, EN)).toMatchObject({
-            report: false,
-            rows: [],
-            status: 'Starting…'
-        });
-        expect(deriveScreenView(failed, EN).report).toBe(false);
-    });
-
-    test('is not the report when a probe reports rows after a stream failed', () => {
-        const failed = run(startingState(), [
-            { generation: 1, type: 'StreamStartTimedOut' }
-        ]).state;
-        const probed = run(probeRunningOn(failed), [
-            { label: 'screen', text: 'ok', type: 'ProbeSectionReported' },
-            { message: 'later sections crashed', type: 'ProbeFailed' }
-        ]).state;
-
-        expect(probed.probeRows).toHaveLength(1);
-        expect(deriveScreenView(probed, EN)).toMatchObject({
-            report: false,
-            status: "Couldn't show the screen"
-        });
+    test('says a receiver that could not boot cannot show the screen, in the words of the TV', () => {
+        for (const words of SCREEN_LANGUAGES) {
+            expect(deriveBootFailureView(words)).toEqual({
+                hidden: false,
+                status: words.unshown
+            });
+        }
     });
 });
 
 describe('receiver view: the status senders are told', () => {
-    test('a requested or running probe wins, then a stream session, then the idle phase', () => {
+    test('a stream session wins, then a probe, then the idle phase', () => {
         expect(deriveStatus(INITIAL_RECEIVER_STATE)).toEqual({
             phase: 'starting',
             stream: null,
             streamFailure: null
         });
         expect(deriveStatus(readyState()).phase).toBe('ready');
-        expect(deriveStatus(probePending()).phase).toBe('probing');
-        expect(deriveStatus(probeRunningOn(liveState())).phase).toBe('probing');
+        expect(deriveStatus(probeRunningOn(readyState())).phase).toBe(
+            'probing'
+        );
+        expect(deriveStatus(probeRunningOn(liveState())).phase).toBe(
+            'streaming'
+        );
         expect(deriveStatus(startingState()).phase).toBe('streaming');
     });
 
     test('describes the stream by session, mode and stage, and the last failure', () => {
         const live = deriveStatus(liveState());
         const failed = deriveStatus(
-            run(startingState(), [
-                { generation: 1, type: 'StreamStartTimedOut' }
-            ]).state
+            run(startingState(), [{ type: 'StreamStartTimedOut' }]).state
         );
 
         expect(live).toEqual({
@@ -254,14 +213,13 @@ describe('receiver view: the status senders are told', () => {
         expect(sameStatus(live, deriveStatus(readyState()))).toBe(false);
         expect(
             sameStatus(live, deriveStatus(probeRunningOn(liveState())))
-        ).toBe(false);
+        ).toBe(true);
         expect(
             sameStatus(
                 deriveStatus(readyState()),
                 deriveStatus(
-                    run(startingState(), [
-                        { generation: 1, type: 'StreamStartTimedOut' }
-                    ]).state
+                    run(startingState(), [{ type: 'StreamStartTimedOut' }])
+                        .state
                 )
             )
         ).toBe(false);

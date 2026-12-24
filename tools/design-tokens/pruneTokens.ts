@@ -17,14 +17,28 @@ export function usedTokens(css: string): ReadonlySet<string> {
 /**
  * Cut the design system's token file down to what one page ships: the dark
  * theme, because a TV is dark whatever its setting says, and only the custom
- * properties the page reads. Every value stays the one in the token file.
+ * properties the page reads, or that one of those refers to. Every value
+ * stays the one in the token file.
  * @param tokensCss - The design system's dish-tokens.css.
  * @param pageCss - Stylesheet that reads the tokens.
  * @returns The token rules the page needs.
  */
 export function pruneTokens(tokensCss: string, pageCss: string): string {
-    const used = usedTokens(pageCss);
+    const used = new Set(usedTokens(pageCss));
     const dark = tokensCss.replace(LIGHT_THEME, '');
+    const declarations = [...dark.matchAll(TOKEN_DECLARATION)];
+
+    // A set visits what is added to it while it is walked.
+    for (const name of used) {
+        for (const [declaration, declared] of declarations) {
+            if (declared === name) {
+                for (const reference of usedTokens(declaration)) {
+                    used.add(reference);
+                }
+            }
+        }
+    }
+
     const defined = new Set(
         [...dark.matchAll(TOKEN_NAME)].map(([name]) => name)
     );

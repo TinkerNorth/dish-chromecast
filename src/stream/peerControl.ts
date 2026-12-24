@@ -123,7 +123,12 @@ export function createPeerIceControl(
                     return;
                 }
 
-                await pc.addIceCandidate(toRtcCandidate(item));
+                try {
+                    await pc.addIceCandidate(toRtcCandidate(item));
+                } catch {
+                    // One bad candidate says nothing about the next: any of
+                    // them can be the one that connects.
+                }
             }
         },
         createAndSetOffer: async (): Promise<string> => {

@@ -2,8 +2,6 @@ import type { IncomingCommand } from './protocol';
 import {
     reduceProbeCommand,
     reduceProbeFailed,
-    reduceProbeRunStarted,
-    reduceProbeSection,
     reduceProbeSucceeded,
     sendError
 } from './receiverProbeReducer';
@@ -95,9 +93,30 @@ function withPresence(current: Reduction, action: PresenceAction): Reduction {
 }
 
 /**
+ * Handle STOP: close at once, or, when the owner says it failed, end its
+ * stream with that reason and close once the TV has shown it for the grace
+ * period.
+ * @param state - Current state.
+ * @param reason - Why the sender stops, or null.
+ * @returns Reduction.
+ */
+function reduceStop(state: ReceiverState, reason: 'failed' | null): Reduction {
+    return reason === null || state.session === null
+        ? shutDown(state, true)
+        : failStream(
+              withState(state, { closing: true }),
+              state.session,
+              'sender-failed',
+              null,
+              [armLeaveTimer()]
+          );
+}
+
+/**
  * Handle a sender leaving: the stream ends when its owner left or no sender
  * remains, then the presence decision is applied. An owner that disconnected
  * on purpose ends it cleanly; one that vanished leaves the reason on the TV.
+ * A receiver that is closing already closes when it said it would.
  * @param state - Current state.
  * @param event - Sender departure details.
  * @returns Reduction.
@@ -106,7 +125,12 @@ function reduceSenderDisconnected(
     state: ReceiverState,
     event: Extract<ReceiverEvent, { readonly type: 'SenderDisconnected' }>
 ): Reduction {
-    const { session } = state;
+    const { closing, session } = state;
+
+    if (closing) {
+        return reduction(state);
+    }
+
     const action = decideWhenSenderLeaves(event.remainingSenders, event.reason);
 
     if (
@@ -149,7 +173,7 @@ function reduceCommand(
         case 'STOP':
             return (
                 refuseNonOwner(state, senderId, command.requestId) ??
-                shutDown(state, true)
+                reduceStop(state, command.reason)
             );
         case 'STREAM_ANSWER':
             return reduceStreamAnswer(state, senderId, command);
@@ -211,7 +235,10 @@ function reduceLiveEvent(
         case 'LeaveGraceElapsed':
             return shutDown(state, true);
         case 'SenderConnected':
-            return reduction(state, [clearTimer('leave')]);
+            return reduction(
+                state.closing ? withState(state, { closing: false }) : state,
+                [clearTimer('leave')]
+            );
         case 'SenderDisconnected':
             return reduceSenderDisconnected(state, event);
         case 'ShutdownRequested':
@@ -238,10 +265,6 @@ function reduceWorkEvent(
     switch (event.type) {
         case 'ProbeFailed':
             return reduceProbeFailed(state, event.message);
-        case 'ProbeRunStarted':
-            return reduceProbeRunStarted(state);
-        case 'ProbeSectionReported':
-            return reduceProbeSection(state, event.label, event.text);
         case 'ProbeSucceeded':
             return reduceProbeSucceeded(state, event.report);
         case 'StreamHealthChanged':
@@ -260,7 +283,7 @@ function reduceWorkEvent(
         case 'StreamStartTimedOut':
             return reduceStreamTimedOut(
                 state,
-                event.generation,
+                state.generation,
                 'starting',
                 'start-timeout'
             );

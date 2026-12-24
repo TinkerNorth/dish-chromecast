@@ -57,6 +57,41 @@ describe('pruneTokens', () => {
         ).toContain('ui-monospace, "Cascadia Mono",\n    monospace;');
     });
 
+    test('keeps a token that only another kept token refers to, however long the chain', () => {
+        const chained = [
+            ':root {',
+            '  --dish-ink: #ffffff;',
+            '  --dish-line: rgb(from var(--dish-ink) r g b / 0.2);',
+            '  --dish-border: 1px solid var(--dish-line);',
+            '  --dish-unused: var(--dish-other);',
+            '  --dish-other: red;',
+            '}'
+        ].join('\n');
+        const pruned = pruneTokens(
+            chained,
+            '.a { border: var(--dish-border); }'
+        );
+
+        expect(pruned).toContain('--dish-ink: #ffffff;');
+        expect(pruned).toContain('--dish-line:');
+        expect(pruned).not.toMatch(/--dish-(?:unused|other)/u);
+    });
+
+    test('refuses a kept token that refers to one the design system does not have, and survives a loop', () => {
+        expect(() =>
+            pruneTokens(
+                ':root { --dish-a: var(--dish-gone); }',
+                '.a { color: var(--dish-a); }'
+            )
+        ).toThrow('dish-tokens.css has no --dish-gone');
+        expect(
+            pruneTokens(
+                ':root { --dish-a: var(--dish-b); --dish-b: var(--dish-a); }',
+                '.a { color: var(--dish-a); }'
+            )
+        ).toContain('--dish-b');
+    });
+
     test('refuses a stylesheet that reads tokens the design system does not have', () => {
         expect(() =>
             pruneTokens(

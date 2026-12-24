@@ -82,13 +82,24 @@ describe('KeyframeReason', () => {
 });
 
 describe('parseCommand', () => {
-    test.each([
-        'PING',
-        'PROBE',
-        'STOP',
-        'STREAM_STATS',
-        'STREAM_STOP'
-    ] as const)(
+    test('STOP takes the reason failed, and reads any other as none', () => {
+        const stop = (reason: 'failed' | null): unknown => ({
+            command: { reason, requestId: 'r', type: 'STOP' },
+            ok: true
+        });
+
+        expect(
+            parseCommand({ reason: 'failed', requestId: 'r', type: 'STOP' })
+        ).toEqual(stop('failed'));
+
+        for (const reason of [undefined, null, '', 'FAILED', 'tired', 7, {}]) {
+            expect(
+                parseCommand({ reason, requestId: 'r', type: 'STOP' })
+            ).toEqual(stop(null));
+        }
+    });
+
+    test.each(['PING', 'PROBE', 'STREAM_STATS', 'STREAM_STOP'] as const)(
         'accepts %s without a requestId and freezes the output',
         (type) => {
             const result = parseCommand({ type });
@@ -111,7 +122,7 @@ describe('parseCommand', () => {
             ok: true
         });
         expect(parseCommand({ requestId: undefined, type: 'STOP' })).toEqual({
-            command: { requestId: null, type: 'STOP' },
+            command: { reason: null, requestId: null, type: 'STOP' },
             ok: true
         });
     });

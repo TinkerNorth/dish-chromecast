@@ -27,6 +27,7 @@ const TEMPLATES: readonly Readonly<Record<string, unknown>>[] = [
     { requestId: 'r-1', type: 'PING' },
     { requestId: 'r-2', type: 'PROBE' },
     { type: 'STOP' },
+    { reason: 'failed', type: 'STOP' },
     {
         audio: true,
         audioRender: 'webaudio',

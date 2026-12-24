@@ -168,19 +168,12 @@ describe('createReceiver status broadcasts', () => {
         await flush();
         probe.emitSection('screen', { ok: true, value: 'ok' });
         expect(rig.cast.broadcasts).toHaveLength(2);
-        expect(rig.cast.applicationStates.slice(-1)).toEqual([
-            'Probing this device'
-        ]);
 
         probe.resolve(REPORT);
         await flush();
         expect(lastBroadcast(rig)).toMatchObject({ phase: 'ready' });
         expect(rig.cast.broadcasts).toHaveLength(3);
-        expect(rig.cast.applicationStates).toEqual([
-            '',
-            'Probing this device',
-            ''
-        ]);
+        expect(rig.cast.applicationStates).toEqual(['']);
     });
 
     test('a Cast runtime that throws while publishing does not stop the receiver', () => {
@@ -458,27 +451,6 @@ describe('createReceiver stale work', () => {
                 type: 'STREAM_OFFER'
             }
         ]);
-    });
-
-    test('probe rows reach the screen once each, in the order their sections finish', async () => {
-        const probe = createDeferredProbe();
-        const rig = setup({ runProbe: probe.runner });
-
-        rig.cast.deliver({
-            data: { requestId: 'p1', type: 'PROBE' },
-            senderId: 's1'
-        });
-        await flush();
-        probe.emitSection('screen', { error: 'one', ok: false });
-        probe.emitSection('audio', { error: 'two', ok: false });
-        probe.emitSection('video', { error: 'three', ok: false });
-
-        expect(rig.screen.rows).toEqual([
-            ['screen', 'error: one'],
-            ['audio', 'error: two'],
-            ['video', 'error: three']
-        ]);
-        expect(rig.screen.clearCalls()).toBe(1);
     });
 });
 

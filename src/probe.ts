@@ -5,9 +5,9 @@ import './css/screen.css';
 import { describeError } from './domain/report';
 import { encodeReport } from './probe/encodeReport';
 import { createBrowserProbeRunner } from './probe/runProbe';
-import { createScreenRenderer } from './ui/screen';
+import { createProbeScreenRenderer } from './ui/probeScreen';
 
-const renderer = createScreenRenderer(document);
+const renderer = createProbeScreenRenderer(document);
 
 try {
     await runProbePage({

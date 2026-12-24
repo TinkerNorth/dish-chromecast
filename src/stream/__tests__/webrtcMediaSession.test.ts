@@ -570,6 +570,42 @@ describe('startWebRtcMediaSession', () => {
         savedOnDc?.({ channel: createFakeDataChannel('meta') });
     });
 
+    test('pings over one remote meta channel and ignores every further one', async () => {
+        const env = createFakeStreamEnv();
+
+        await startWebRtcMediaSession(env.scope, createFakeStage().port, {
+            audio: false,
+            audioRender: 'auto',
+            dcAudio: false,
+            frameKeepalive: false,
+            hintMs: null,
+            mode: 'webrtc-media',
+            onHealth: () => undefined,
+            onIceCandidate: () => undefined,
+            onKeyframeRequest: () => undefined,
+            onRendering: () => undefined,
+            present: 'immediate',
+            render: 'video',
+            sessionId: 's-meta',
+            unorderedVideo: false,
+            videoSyncDelayMs: 0
+        });
+
+        const remotes = [0, 1, 2].map(() => createFakeDataChannel('meta'));
+
+        for (const channel of remotes) {
+            env.pcs[0]?.ondatachannel?.({ channel });
+            channel.emitOpen();
+        }
+
+        env.fireTimeouts();
+        env.fireIntervals();
+        expect(remotes[0]?.sent.length).toBeGreaterThan(0);
+        expect(remotes[1]?.sent).toEqual([]);
+        expect(remotes[2]?.sent).toEqual([]);
+        expect(remotes[2]?.onmessage).toBeNull();
+    });
+
     test('supports hybrid dcAudio mode with unordered DHWA audio DataChannel, muted video and AudioDecoder fallback', async () => {
         const env = createFakeStreamEnv();
         const stage = createFakeStage();

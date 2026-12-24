@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { DISH_NAMESPACE } from '../src/domain/protocol';
+import { STREAM_START_TIMEOUT_MS } from '../src/domain/receiverState';
 import {
     deliver,
     openReceiver,
@@ -173,6 +174,34 @@ test('shows the picture of the sender that starts when the owner drops mid-start
             start: START
         }
     );
+    await expectPicture(page, OTHER);
+    guards.assertClean();
+});
+
+test('gives the TV to the next sender when an owner keeps starting and never shows a picture', async ({
+    page
+}) => {
+    await page.clock.install();
+
+    const guards = await openWarm(page);
+    const turn = STREAM_START_TIMEOUT_MS / 3;
+
+    for (const requestId of ['one', 'two', 'three']) {
+        await deliver(page, OWNER, { ...START, requestId });
+        await replyTo(page, requestId);
+        await deliver(page, OTHER, { ...START, requestId: `not-${requestId}` });
+        expect((await replyTo(page, `not-${requestId}`)).message).toMatchObject(
+            {
+                code: 'not-owner'
+            }
+        );
+        await page.clock.fastForward(turn);
+    }
+
+    await expect(page.locator('#status')).toHaveText(
+        "Couldn't show the screen"
+    );
+    await deliver(page, OTHER, { ...START, requestId: 'last' });
     await expectPicture(page, OTHER);
     guards.assertClean();
 });

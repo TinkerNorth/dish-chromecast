@@ -8,13 +8,15 @@ import {
     type StreamStage,
     type StreamStatus
 } from './protocol';
-import type { ProbeRow, ReceiverState } from './receiverState';
+import {
+    INITIAL_RECEIVER_STATE,
+    withState,
+    type ReceiverState
+} from './receiverState';
 import type { ScreenWords } from './words';
 
 export interface ScreenView {
     readonly hidden: boolean;
-    readonly report: boolean;
-    readonly rows: readonly ProbeRow[];
     readonly status: string;
 }
 
@@ -30,8 +32,6 @@ export interface ReceiverIdentity {
     readonly version: string;
 }
 
-const PROBING = 'Probing this device';
-
 /**
  * Say why the last stream ended, in the TV's words. The detailed reason goes
  * to the senders in STATUS.
@@ -45,6 +45,7 @@ function failureLine(reason: StreamFailureReason, words: ScreenWords): string {
         case 'stall-timeout':
             return words.lost;
         case 'decoder-failed':
+        case 'sender-failed':
         case 'start-failed':
         case 'start-timeout':
         case 'unsupported':
@@ -71,7 +72,7 @@ function stageLine(stage: StreamStage, words: ScreenWords): string {
 
 /**
  * Derive the one line on the TV, which is also the Cast application state:
- * the stream's stage, then a running probe, then why the last stream ended.
+ * the stream's stage, or why the last stream ended.
  * @param state - Receiver state.
  * @param words - The TV's words.
  * @returns One status line, empty when there is nothing to say.
@@ -84,10 +85,6 @@ export function deriveStatusText(
         return stageLine(state.session.stage, words);
     }
 
-    if (state.probe === 'running') {
-        return PROBING;
-    }
-
     return state.streamFailure === null
         ? ''
         : failureLine(state.streamFailure.reason, words);
@@ -95,8 +92,7 @@ export function deriveStatusText(
 
 /**
  * Derive what the TV shows when it is not the picture, which hides it only
- * while a stream is live. It is the glyph and the status line, or the report
- * of a probe while no stream has anything to say.
+ * while a stream is live: the glyph and the status line.
  * @param state - Receiver state.
  * @param words - The TV's words.
  * @returns Frozen screen view.
@@ -105,20 +101,33 @@ export function deriveScreenView(
     state: ReceiverState,
     words: ScreenWords
 ): ScreenView {
-    const reported = state.probeRows.length > 0 && state.streamFailure === null;
-
     return Object.freeze({
         hidden: state.session?.stage === 'live',
-        report:
-            state.session === null && (state.probe === 'running' || reported),
-        rows: state.probeRows,
         status: deriveStatusText(state, words)
     });
 }
 
 /**
- * Derive the status senders are told: a requested or running probe wins, then
- * an active stream session, then the idle phase.
+ * Derive what the TV shows when the receiver could not even start.
+ * @param words - The TV's words.
+ * @returns Frozen screen view.
+ */
+export function deriveBootFailureView(words: ScreenWords): ScreenView {
+    return deriveScreenView(
+        withState(INITIAL_RECEIVER_STATE, {
+            streamFailure: {
+                message: null,
+                reason: 'start-failed',
+                sessionId: ''
+            }
+        }),
+        words
+    );
+}
+
+/**
+ * Derive the status senders are told: an active stream session wins, then a
+ * probe, then the idle phase.
  * @param state - Receiver state.
  * @returns Frozen status snapshot.
  */
@@ -127,10 +136,10 @@ export function deriveStatus(state: ReceiverState): StatusSnapshot {
     let phase: ReceiverPhase =
         state.lifecycle === 'ready' ? 'ready' : 'starting';
 
-    if (state.probe !== 'idle') {
-        phase = 'probing';
-    } else if (session !== null) {
+    if (session !== null) {
         phase = 'streaming';
+    } else if (state.probe !== 'idle') {
+        phase = 'probing';
     }
 
     return Object.freeze({

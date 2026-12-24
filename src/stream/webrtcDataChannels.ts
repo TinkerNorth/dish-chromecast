@@ -44,11 +44,14 @@ function sendMetaPing(
  * the pings the sender has answered. It reads counters that already exist, a
  * couple of times a second, away from the frame path.
  * @param core - WebRTC session core.
- * @param uncounted - Frame count of a browser that counts none.
+ * @param uncounted - Frame count of a browser that counts none, or that has
+ * a counter which stays at zero.
  */
 function observeLink(core: WebRtcSessionCore, uncounted: number): void {
+    const frames = core.video.getPlaybackQuality()?.totalVideoFrames ?? 0;
+
     core.health.observeLiveness(
-        core.video.getPlaybackQuality()?.totalVideoFrames ?? uncounted,
+        frames === 0 ? uncounted : frames,
         core.clockSync.totalSamples(),
         core.scope.performance.now()
     );
@@ -198,7 +201,8 @@ function attachAudioChannel(
 
 /**
  * Create the unreliable local meta (and optional audio) DataChannels and
- * accept remote channels with the same labels.
+ * accept remote channels with the same labels, one meta channel at most: each
+ * is sent pings.
  * @param core - WebRTC session core.
  */
 export function attachSessionChannels(core: WebRtcSessionCore): void {
@@ -219,13 +223,18 @@ export function attachSessionChannels(core: WebRtcSessionCore): void {
         );
     }
 
+    let hasRemoteMeta = false;
+
     pc.ondatachannel = (event): void => {
         if (core.state.stopped) {
             return;
         }
 
         if (event.channel.label === 'meta') {
-            attachMetaChannel(core, event.channel);
+            if (!hasRemoteMeta) {
+                hasRemoteMeta = true;
+                attachMetaChannel(core, event.channel);
+            }
         } else if (event.channel.label === 'audio' && core.useDcAudio) {
             attachAudioChannel(core, event.channel);
         }

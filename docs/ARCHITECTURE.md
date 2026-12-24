@@ -54,7 +54,7 @@ sequenceDiagram
     Receiver->>CAF: stop()
 ```
 
-`src/domain/senderPresence.ts` decides when the receiver closes: at once when the last sender leaves on purpose, after 30 seconds when the last sender vanished or none connected after start, and never while a sender is connected. The life cycle machine (below) caps overlapping pending probe waiters (`MAX_PROBE_WAITERS = 16`), binds active streaming sessions to the requesting sender so another sender cannot hijack a stream, close the receiver under it (`STOP`), read its metrics (`STREAM_STATS`) or start a probe that would block its main thread (`PROBE`), hides the glyph and the status line while a stream is live and cancels any in-flight probe, active stream engine, timer and CAF event subscription on `SHUTDOWN`, `STOP`, bound-sender disconnect or `pagehide`.
+`src/domain/senderPresence.ts` decides when the receiver closes: at once when the last sender leaves on purpose, after 30 seconds when the last sender vanished or none connected after start, and never while a sender is connected. The life cycle machine (below) caps overlapping pending probe waiters (`MAX_PROBE_WAITERS = 16`), binds active streaming sessions to the requesting sender so another sender cannot hijack a running stream, close the receiver under it (`STOP`), read its metrics (`STREAM_STATS`) or start a probe that would block its main thread (`PROBE`), cancels a probe that already runs, whoever asked for it, when a `STREAM_START` is taken, hides the glyph and the status line while a stream is live and cancels any in-flight probe, active stream engine, timer and CAF event subscription on `SHUTDOWN`, `STOP`, bound-sender disconnect or `pagehide`.
 
 ## Capturing the Life Cycle: the Reducer FSM
 
@@ -77,7 +77,7 @@ The rules that make it robust:
 1. **Pure and total.** `reduceReceiver` performs no IO, reads no clock and touches no port, and it is defined for every state and event pair. A stopped receiver ignores every event, and an event stamped with a retired stream generation changes nothing. Its switches are exhaustive with no `default`, so the compiler rejects an event or effect nobody handles.
 2. **Effects are returned as data.** The machine decides what should happen (`Send`, `StartStream`, `ArmTimer`, `StopApplication` and the rest). The coordinator, `src/app/receiver.ts`, turns Cast messages, Cast system events, timers and engine callbacks into events, runs `reduceReceiver` and executes the effects in order. `src/app/receiverEffects.ts` and `src/app/receiverStreamEffects.ts` are the only places the receiver touches its ports. A timer only raises its event when it fires: the machine decides what an elapsed bound means.
 3. **One notify, then rebuild.** After each state-changing event the coordinator publishes the new state once (`src/app/receiverProjection.ts`). The idle screen, the `STATUS` senders read and the Cast application state text are all derived from that one snapshot, and each is written only when it changed. There are no per-effect UI callbacks that could miss a transition.
-4. **Status and failure are derived state, not events.** The status line, the screen's visibility, the `phase` and the stream stage are pure functions of the state (`src/domain/receiverView.ts`). A failed stream is state too: `streamFailure` carries a typed reason, which every `STATUS` carries until the next `STREAM_START` or `STREAM_STOP`. The TV sums it up in one of the three lines of `src/domain/words.ts`, and the Cast application state is that same line.
+4. **Status and failure are derived state, not events.** The status line, the screen's visibility, the `phase` and the stream stage are pure functions of the state (`src/domain/receiverView.ts`). A failed stream is state too: `streamFailure` carries a typed reason, which every `STATUS` carries until the next `STREAM_START` or `STREAM_STOP`. The TV sums it up in one of the three lines of `src/domain/words.ts`, and the Cast application state is that same line. A probe adds no line, and a session always wins over a probe in `phase`. A receiver that could not boot has no machine to ask, so `deriveBootFailureView` runs the same derivation on a failed state.
 5. **One writer.** The state is written only by the coordinator's dispatch loop. Events run to completion one at a time: an event raised while another is being handled waits its turn, so the effects of one transition are never interleaved with the next. Async work reads the published snapshot to check that its stream generation is still the active one.
 6. **Exhaustively unit-tested.** `src/domain/__tests__/receiver*.test.ts` pins every transition with its ordered effect list and no mocks, checks totality over every state and event, and pins the schedule. A decision that cannot be tested without a port is in the wrong layer.
 
@@ -101,16 +101,23 @@ The schedule lives on the machines, not in the coordinator, so it is pinned by u
 
 ### Stream Stages and Failures
 
-A stream session moves `starting` -> `live` on its first rendered frame, `live` <-> `stalled` as its session reports health, and ends either cleanly (`STREAM_STOP`, its owner disconnecting on purpose, a restart) or with a failure reason:
+A stream session moves `starting` -> `live` on its first rendered frame, `live` <-> `stalled` as its session reports health, and ends either cleanly (`STREAM_STOP`, a plain `STOP`, its owner disconnecting on purpose, a restart) or with a failure reason:
 
 | Reason              | When                                                                                              |
 | ------------------- | ------------------------------------------------------------------------------------------------- |
 | `unsupported`       | The engine refused the start with a `NotSupportedError`: this device cannot run that mode.        |
 | `start-failed`      | The engine refused the start for another reason.                                                  |
-| `start-timeout`     | No frame rendered within `STREAM_START_TIMEOUT_MS`.                                               |
+| `start-timeout`     | No frame rendered within `STREAM_START_TIMEOUT_MS` of the owner's first start without a picture.  |
 | `connection-failed` | The peer connection reported `failed`, or the owner's Cast connection was lost without it asking. |
 | `decoder-failed`    | The video decoder kept failing after its recovery attempts.                                       |
+| `sender-failed`     | The owner sent `STOP` with `reason` `failed`: its own capture or encoder failed.                  |
 | `stall-timeout`     | The stream stayed stalled for `STREAM_STALL_FAIL_AFTER_MS`.                                       |
+
+The start bound belongs to the owner's run of starts, not to one of them: it is armed by the first start without a picture and left alone by the ones that follow, so an owner that keeps starting loses the stream, and with it the ownership, when it passes.
+
+`sender-failed` is the one failure that also closes the receiver. The machine remembers it (`closing`) and arms the sender grace, so that the TV can say why: a sender that then disconnects neither shortens nor extends it, and one that connects or starts a stream calls it off.
+
+A session can fail to hear its own link: a stall before the first picture is nothing the machine acts on, so a session whose link is down says so again once it has rendered.
 
 ## Streaming Session Flow
 
@@ -241,7 +248,7 @@ src/
 │   ├── receiverState.ts     # Receiver life cycle state, events and effects as data, plus the schedule constants
 │   ├── receiverReducer.ts   # reduceReceiver: the pure, total life cycle machine (system, sender and command events)
 │   ├── receiverStreamReducer.ts # Stream transitions: ownership, generations, start and stall bounds, failure reasons
-│   ├── receiverProbeReducer.ts # Probe transitions: shared run, waiter cap, healthy-report cache, rows
+│   ├── receiverProbeReducer.ts # Probe transitions: shared run, waiter cap, healthy-report cache, cancelling for a stream
 │   ├── receiverView.ts      # Pure projections: status line, the screen without a picture, STATUS snapshot and message
 │   ├── report.ts            # Report schema, section names, deepFreeze, cycle-safe JSON conversion
 │   ├── reportTarget.ts      # Device label, canonical private-IPv4 report policy, ordered report URL
@@ -261,7 +268,7 @@ src/
 ├── stream/
 │   ├── types.ts             # StreamEnginePort, StreamScope and structural WebRTC/WebCodecs/Audio/GPU interfaces
 │   ├── guards.ts            # Chrome 90 feature-detection type guards, WebGPU adapter probe and latency hints
-│   ├── stage.ts             # Fullscreen #streamStage DOM adapter creating fresh video/canvas and hidden audio per session
+│   ├── stage.ts             # Fullscreen #streamStage DOM adapter: fresh video/canvas and hidden audio per session, each unmounted only through its own handle
 │   ├── renderers.ts         # Auto (MSTG->WebGL2->2D), 2D, WebGL2 (zero-leak resize), WebGPU and MSTG video renderers
 │   ├── audioRenderers.ts    # createWebCodecsAudioPipeline and audio metrics over the pipeline modules below
 │   ├── audioDecodePipeline.ts # DHWA packet submission, decoder output, pending-config queue and teardown
@@ -270,7 +277,7 @@ src/
 │   ├── audioMstgSink.ts     # MediaStreamTrackGenerator audio sink with backpressure and drift shedding
 │   ├── webAudioSink.ts      # Web Audio (f32-planar) audio sink with bounded jitter scheduling
 │   ├── peerControl.ts       # Local ICE forwarding, pre-answer ICE queueing, rAF FPS tracker and shared teardown helpers
-│   ├── sessionHealth.ts     # Session health from the liveness check (ping tick or frame check), peer state events and decoder failure; reports changes only
+│   ├── sessionHealth.ts     # Session health from the liveness check (ping tick or frame check), peer state events and decoder failure; reports changes, and a stall again after the first picture
 │   ├── webrtcMediaSession.ts # WebRTC Media session (recvonly transceivers, latency hints, track handling, offer/answer)
 │   ├── webrtcSessionCore.ts # WebRTC session state record, optional DC audio pipeline and idempotent teardown
 │   ├── webrtcDataChannels.ts # 'meta' ping/pong and frame matching plus the hybrid 'audio' DataChannel
@@ -286,7 +293,8 @@ src/
 │   └── streamEngine.ts      # Single-session coordinator with clean restart and cancellation
 ├── ui/
 │   ├── overlay.ts           # Text-only #streamOverlay HUD DOM projector (isolated from src/domain)
-│   └── screen.ts            # Status, rows, report layout, visibility and version via textContent, createElement, replaceChildren & append
+│   ├── probeScreen.ts       # Probe page status, rows and version via textContent, createElement, replaceChildren & append
+│   └── screen.ts            # Receiver status line and visibility
 ├── css/
 │   ├── dish-tokens.css      # Generated design tokens, a byte copy from dish-design; the build ships the ones screen.css uses
 │   └── screen.css           # TV-safe layout shared by both pages, every colour a token
@@ -340,8 +348,9 @@ tools/
 ## Runtime Invariants
 
 - **Chrome 90 floor**: `vite build` targets Chrome 90 for both JavaScript and CSS (`target: 'chrome90'`, `cssTarget: 'chrome90'`), and `tsconfig.app.json` pins TypeScript's ES library to ES2021 with no `@types/node`. Every post-Chrome-90 DOM API is optional in `ProbeScope` and feature-detected.
-- **Bounded sections and probe cancellation**: Each probe section has ten seconds (`DEFAULT_PROBE_TIMING.sectionTimeoutMs`) and receives a per-section `ProbeCancelSignal` linked to the probe-wide `ProbeCancelController`. A section that throws or times out is recorded with its error and cancelled; cancelling the probe on receiver shutdown aborts remaining sections immediately.
+- **Bounded sections and probe cancellation**: Each probe section has ten seconds (`DEFAULT_PROBE_TIMING.sectionTimeoutMs`) and receives a per-section `ProbeCancelSignal` linked to the probe-wide `ProbeCancelController`. A section that throws or times out is recorded with its error and cancelled; cancelling the probe on receiver shutdown or a stream start aborts remaining sections immediately.
 - **Resource cleanup**: Every timer and animation frame is cleared in `finally` or on cancellation; `collectWebGl` releases its temporary context via `WEBGL_lose_context`; `collectAudio` bounds both `resume()` (1 second) and `close()` and skips the settle delay if resume failed; `encodeReport` acquires both stream locks up front, aborts/cancels both sides on error and releases locks in `finally`; receiver shutdown clears leave timers and unsubscribes all CAF listeners.
+- **A session takes down only what it put up**: Two sessions can overlap for a moment (a restart, a stop during a start, an owner that drops while another sender starts). The stage has no way to clear it; every mount returns a handle that removes its own element, so a superseded or failed session cannot blank the one after it.
 - **One writer, bounded waits**: The receiver's state has one writer (the coordinator's dispatch loop), and every wait has a bound the life cycle machine owns: 30 seconds of sender grace, 12 seconds for a stream to render its first frame and 15 seconds in the stalled stage.
 - **Deep-frozen outputs**: Reports, section outcomes, parsed commands, outgoing messages and adapter ports are deeply frozen (`deepFreeze` / `Object.freeze`).
 - **Text-only DOM writes**: `textContent`, `createElement`, `replaceChildren` and `append` only (enforced by ESLint `no-restricted-properties`).

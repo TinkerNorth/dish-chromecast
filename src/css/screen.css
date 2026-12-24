@@ -196,8 +196,6 @@ body {
 .screen[hidden],
 .streamStage[hidden],
 .streamOverlay[hidden],
-.screen:not([hidden]) ~ .streamOverlay,
-.screen:not(.report) > .reportPart,
-.report > .glyph {
+.screen:not([hidden]) ~ .streamOverlay {
     display: none;
 }

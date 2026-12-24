@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { DISH_NAMESPACE } from '../src/domain/protocol';
+import { STREAM_START_TIMEOUT_MS } from '../src/domain/receiverState';
 import { SCREEN_LANGUAGES } from '../src/domain/words';
 import { openReceiver, useReceiverServer } from './receiver.helpers';
 
@@ -71,8 +72,6 @@ for (const size of SIZES) {
 
         await becomeReady(page);
         await expect(status).toBeEmpty();
-        await expect(page.locator('.reportPart').first()).toBeHidden();
-        await expect(page.locator('#version')).toBeHidden();
         await expect(page.locator('#streamOverlay')).toBeHidden();
         await expect(page.locator('#screen')).toHaveCSS(
             'background-color',
@@ -123,6 +122,9 @@ for (const words of SCREEN_LANGUAGES) {
             viewport: { height: 720, width: 1280 }
         });
         const page = await context.newPage();
+
+        await page.clock.install();
+
         const guards = await openReceiver(page);
         const status = page.locator('#status');
 
@@ -133,12 +135,13 @@ for (const words of SCREEN_LANGUAGES) {
 
         const oneLine = Number((await status.boundingBox())?.height);
 
+        await page.clock.fastForward(STREAM_START_TIMEOUT_MS);
+        await expect(status).toHaveText(words.unshown);
+        expect((await status.boundingBox())?.height).toBe(oneLine);
+        await askForStream(page);
+        await expect(status).toHaveText(words.starting);
         await loseOwner(page);
         await expect(status).toHaveText(words.lost);
-        expect((await status.boundingBox())?.height).toBe(oneLine);
-        await status.evaluate((element, text) => {
-            element.textContent = text;
-        }, words.unshown);
         expect((await status.boundingBox())?.height).toBe(oneLine);
         guards.assertClean();
         await context.close();

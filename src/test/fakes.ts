@@ -14,6 +14,7 @@ import type {
     StreamStartRequest
 } from '../stream/types';
 import type { OverlayDisplayModel, OverlayRenderer } from '../ui/overlay';
+import type { ProbeScreenRenderer } from '../ui/probeScreen';
 import type { ScreenRenderer } from '../ui/screen';
 
 export type FakeCastCall =
@@ -63,10 +64,13 @@ export interface FakeOverlayRenderer {
 }
 
 export interface FakeRenderer {
-    readonly clearCalls: () => number;
     readonly hiddenStates: boolean[];
     readonly renderer: ScreenRenderer;
-    readonly reportStates: boolean[];
+    readonly statuses: string[];
+}
+
+export interface FakeProbeRenderer {
+    readonly renderer: ProbeScreenRenderer;
     readonly rows: [string, string][];
     readonly statuses: string[];
     readonly versions: string[];
@@ -283,33 +287,40 @@ export function createFakeOverlayRenderer(): FakeOverlayRenderer {
 }
 
 /**
- * Create a renderer that records what it was asked to show.
+ * Create a receiver screen that records what it was asked to show.
  * @returns The fake and its renderer.
  */
 export function createFakeRenderer(): FakeRenderer {
     const hiddenStates: boolean[] = [];
-    const reportStates: boolean[] = [];
-    const rows: [string, string][] = [];
     const statuses: string[] = [];
-    const versions: string[] = [];
-    let clears = 0;
 
     return {
-        clearCalls: (): number => clears,
         hiddenStates,
         renderer: {
-            addRow: (label, text): void => {
-                rows.push([label, text]);
-            },
-            clearRows: (): void => {
-                clears += 1;
-                rows.length = 0;
-            },
             setHidden: (hidden): void => {
                 hiddenStates.push(hidden);
             },
-            setReport: (report): void => {
-                reportStates.push(report);
+            setStatus: (text): void => {
+                statuses.push(text);
+            }
+        },
+        statuses
+    };
+}
+
+/**
+ * Create a probe page screen that records what it was asked to show.
+ * @returns The fake and its renderer.
+ */
+export function createFakeProbeRenderer(): FakeProbeRenderer {
+    const rows: [string, string][] = [];
+    const statuses: string[] = [];
+    const versions: string[] = [];
+
+    return {
+        renderer: {
+            addRow: (label, text): void => {
+                rows.push([label, text]);
             },
             setStatus: (text): void => {
                 statuses.push(text);
@@ -318,7 +329,6 @@ export function createFakeRenderer(): FakeRenderer {
                 versions.push(text);
             }
         },
-        reportStates,
         rows,
         statuses,
         versions
