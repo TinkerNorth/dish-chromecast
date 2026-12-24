@@ -81,7 +81,9 @@ describe('createReceiver lifecycle', () => {
         expect(cast.sent).toEqual([
             {
                 message: {
+                    display: { height: 1080, width: 1920 },
                     phase: 'starting',
+                    protocol: 1,
                     requestId: 'p1',
                     stream: null,
                     streamFailure: null,
@@ -93,7 +95,9 @@ describe('createReceiver lifecycle', () => {
             },
             {
                 message: {
+                    display: { height: 1080, width: 1920 },
                     phase: 'ready',
+                    protocol: 1,
                     requestId: null,
                     stream: null,
                     streamFailure: null,
@@ -172,6 +176,7 @@ describe('createReceiver lifecycle', () => {
             const overlay = createFakeOverlayRenderer();
             const receiver = createReceiver({
                 castRuntime,
+                display: null,
                 hud: createStreamHud({
                     now: () => 1000,
                     overlay: overlay.overlay,

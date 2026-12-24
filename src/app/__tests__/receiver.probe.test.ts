@@ -147,7 +147,9 @@ describe('createReceiver probing', () => {
         expect(cast.sent).toEqual([
             {
                 message: {
+                    display: { height: 1080, width: 1920 },
                     phase: 'probing',
+                    protocol: 1,
                     requestId: 'p0',
                     stream: null,
                     streamFailure: null,
@@ -169,7 +171,9 @@ describe('createReceiver probing', () => {
         expect(cast.sent).toEqual([
             {
                 message: {
+                    display: { height: 1080, width: 1920 },
                     phase: 'probing',
+                    protocol: 1,
                     requestId: 'p0',
                     stream: null,
                     streamFailure: null,
@@ -181,7 +185,9 @@ describe('createReceiver probing', () => {
             },
             {
                 message: {
+                    display: { height: 1080, width: 1920 },
                     phase: 'probing',
+                    protocol: 1,
                     requestId: 'p1',
                     stream: null,
                     streamFailure: null,
@@ -207,7 +213,9 @@ describe('createReceiver probing', () => {
             senderId: 's1'
         });
         expect(cast.sent.slice(-1)[0]?.message).toEqual({
+            display: { height: 1080, width: 1920 },
             phase: 'ready',
+            protocol: 1,
             requestId: 'p2',
             stream: null,
             streamFailure: null,
@@ -284,7 +292,9 @@ describe('createReceiver probing', () => {
                 type: 'ERROR'
             },
             {
+                display: { height: 1080, width: 1920 },
                 phase: 'starting',
+                protocol: 1,
                 requestId: 'p1',
                 stream: null,
                 streamFailure: null,
@@ -298,7 +308,9 @@ describe('createReceiver probing', () => {
                 type: 'ERROR'
             },
             {
+                display: { height: 1080, width: 1920 },
                 phase: 'ready',
+                protocol: 1,
                 requestId: 'p2',
                 stream: null,
                 streamFailure: null,

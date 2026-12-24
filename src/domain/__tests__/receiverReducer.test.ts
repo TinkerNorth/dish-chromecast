@@ -267,7 +267,7 @@ describe('receiver machine: life cycle and senders', () => {
             type: 'ShutdownRequested'
         });
         const busy = run(liveState(), [
-            received('s2', { requestId: 'p1', type: 'PROBE' }),
+            received('s1', { requestId: 'p1', type: 'PROBE' }),
             { type: 'ShutdownRequested' }
         ]);
 
@@ -319,7 +319,7 @@ describe('receiver machine: life cycle and senders', () => {
 });
 
 describe('receiver machine: commands', () => {
-    test('PING is answered with the status and STREAM_STATS with metrics, for any sender', () => {
+    test('PING is answered with the status for any sender, also while a stream is live', () => {
         const state = liveState();
 
         expect(
@@ -331,17 +331,101 @@ describe('receiver machine: commands', () => {
             effects: [{ requestId: 'p1', senderId: 's2', type: 'ReplyStatus' }],
             state
         });
+    });
+
+    test.each([
+        ['starting', startingState()],
+        ['live', liveState()],
+        ['stalled', stalledState()]
+    ])(
+        'only the owner of a %s stream may STOP, STREAM_STATS or PROBE',
+        (_stage, state) => {
+            const types = ['STOP', 'STREAM_STATS', 'PROBE'] as const;
+
+            for (const type of types) {
+                expect(
+                    reduceReceiver(
+                        state,
+                        received('s2', { requestId: 'r2', type })
+                    ),
+                    type
+                ).toEqual({
+                    effects: [
+                        {
+                            message: {
+                                code: 'not-owner',
+                                message: 'stream is owned by another sender',
+                                requestId: 'r2',
+                                type: 'ERROR'
+                            },
+                            senderId: 's2',
+                            type: 'Send'
+                        }
+                    ],
+                    state
+                });
+            }
+
+            expect(
+                reduceReceiver(
+                    state,
+                    received('s1', { requestId: null, type: 'STOP' })
+                ).effects.slice(-1)
+            ).toEqual([{ type: 'StopApplication' }]);
+            expect(
+                reduceReceiver(
+                    state,
+                    received('s1', { requestId: 'm1', type: 'STREAM_STATS' })
+                ).effects
+            ).toEqual([
+                { requestId: 'm1', senderId: 's1', type: 'ReplyMetrics' }
+            ]);
+            expect(
+                reduceReceiver(
+                    state,
+                    received('s1', { requestId: 'p1', type: 'PROBE' })
+                ).effects
+            ).toEqual([{ type: 'StartProbe' }]);
+        }
+    );
+
+    test('a second sender gets no cached report while a stream is live', () => {
+        const cached = run(readyState(), [
+            received('s1', { requestId: 'p1', type: 'PROBE' }),
+            { type: 'ProbeRunStarted' },
+            { report: HEALTHY_REPORT, type: 'ProbeSucceeded' },
+            received('s1', START_COMMAND)
+        ]).state;
+
+        expect(
+            reduceReceiver(
+                cached,
+                received('s2', { requestId: 'p2', type: 'PROBE' })
+            ).effects
+        ).toMatchObject([{ message: { code: 'not-owner' }, senderId: 's2' }]);
+    });
+
+    test('with no stream, any sender may STOP, STREAM_STATS or PROBE', () => {
+        const state = readyState();
+
+        expect(
+            reduceReceiver(
+                state,
+                received('s2', { requestId: null, type: 'STOP' })
+            ).state.lifecycle
+        ).toBe('stopped');
         expect(
             reduceReceiver(
                 state,
                 received('s2', { requestId: 'm1', type: 'STREAM_STATS' })
-            )
-        ).toEqual({
-            effects: [
-                { requestId: 'm1', senderId: 's2', type: 'ReplyMetrics' }
-            ],
-            state
-        });
+            ).effects
+        ).toEqual([{ requestId: 'm1', senderId: 's2', type: 'ReplyMetrics' }]);
+        expect(
+            reduceReceiver(
+                state,
+                received('s2', { requestId: 'p1', type: 'PROBE' })
+            ).effects
+        ).toEqual([{ type: 'StartProbe' }]);
     });
 
     test('a message that did not parse is answered with an invalid-command ERROR', () => {

@@ -1,9 +1,11 @@
-import type {
-    OutgoingMessage,
-    ReceiverPhase,
-    StreamFailure,
-    StreamFailureReason,
-    StreamStatus
+import {
+    PROTOCOL_VERSION,
+    type DisplaySize,
+    type OutgoingMessage,
+    type ReceiverPhase,
+    type StreamFailure,
+    type StreamFailureReason,
+    type StreamStatus
 } from './protocol';
 import type { ProbeRow, ReceiverState } from './receiverState';
 
@@ -17,6 +19,12 @@ export interface StatusSnapshot {
     readonly phase: ReceiverPhase;
     readonly stream: StreamStatus | null;
     readonly streamFailure: StreamFailure | null;
+}
+
+/** What a STATUS says about the receiver itself, fixed from start to stop. */
+export interface ReceiverIdentity {
+    readonly display: DisplaySize | null;
+    readonly version: string;
 }
 
 export const STALLED_STATUS = 'Connection lost, waiting for the stream';
@@ -136,21 +144,23 @@ export function sameStatus(
 /**
  * Build a STATUS message from a snapshot.
  * @param status - Status snapshot.
- * @param version - Receiver version.
+ * @param identity - Screen size and receiver version.
  * @param requestId - Correlation id of the request, or null for a broadcast.
  * @returns STATUS message.
  */
 export function buildStatusMessage(
     status: StatusSnapshot,
-    version: string,
+    identity: ReceiverIdentity,
     requestId: string | null
 ): OutgoingMessage {
     return {
+        display: identity.display,
         phase: status.phase,
+        protocol: PROTOCOL_VERSION,
         requestId,
         stream: status.stream,
         streamFailure: status.streamFailure,
         type: 'STATUS',
-        version
+        version: identity.version
     };
 }

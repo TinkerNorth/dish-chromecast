@@ -41,7 +41,7 @@ sequenceDiagram
 
     Receiver->>CAF: start(urn:x-cast:com.tinkernorth.dish, idle timeout off, skipPlayersLoad)
     CAF-->>Receiver: READY (senders connected)
-    Receiver->>CAF: STATUS {phase: 'ready'} broadcast to every sender, application state 'Ready'
+    Receiver->>CAF: STATUS {phase: 'ready', protocol, display} broadcast to every sender, application state 'Ready'
     Sender->>CAF: PROBE {requestId}
     CAF->>Receiver: custom message
     Receiver->>CAF: STATUS {phase: 'probing'} broadcast
@@ -54,7 +54,7 @@ sequenceDiagram
     Receiver->>CAF: stop()
 ```
 
-`src/domain/senderPresence.ts` decides when the receiver closes: at once when the last sender leaves on purpose, after 30 seconds when the last sender vanished or none connected after start, and never while a sender is connected. The life cycle machine (below) caps overlapping pending probe waiters (`MAX_PROBE_WAITERS = 16`), binds active streaming sessions to the requesting sender so another sender cannot hijack a stream, hides the status card while a stream is live and cancels any in-flight probe, active stream engine, timer and CAF event subscription on `SHUTDOWN`, `STOP`, bound-sender disconnect or `pagehide`.
+`src/domain/senderPresence.ts` decides when the receiver closes: at once when the last sender leaves on purpose, after 30 seconds when the last sender vanished or none connected after start, and never while a sender is connected. The life cycle machine (below) caps overlapping pending probe waiters (`MAX_PROBE_WAITERS = 16`), binds active streaming sessions to the requesting sender so another sender cannot hijack a stream, close the receiver under it (`STOP`), read its metrics (`STREAM_STATS`) or start a probe that would block its main thread (`PROBE`), hides the status card while a stream is live and cancels any in-flight probe, active stream engine, timer and CAF event subscription on `SHUTDOWN`, `STOP`, bound-sender disconnect or `pagehide`.
 
 ## Capturing the Life Cycle: the Reducer FSM
 
@@ -143,7 +143,7 @@ sequenceDiagram
     Receiver->>Sender: STREAM_METRICS {sessionId, mode, state, metrics, requestId}
     Sender->>Receiver: STREAM_STOP {requestId}
     Receiver->>Stream: stop() (closes PeerConnection, VideoDecoder, AudioDecoder, audio sink, WebGL2/WebGPU, frames, HUD)
-    Receiver->>Sender: STATUS {phase: 'ready', stream: null, streamFailure: null, version, requestId}
+    Receiver->>Sender: STATUS {phase: 'ready', stream: null, streamFailure: null, protocol, display, version, requestId}
 ```
 
 A stream that fails (table above) is torn down the same way, and the `STATUS` broadcast that follows carries `streamFailure` with its reason.
@@ -235,6 +235,7 @@ src/
 │   ├── opusHead.ts          # RFC 7845 OpusHead identification header builder for multichannel Opus WebCodecs
 │   ├── overlay.ts           # Pure on-screen stats HUD phase transitions, resolution labels and frozen view models
 │   ├── protocol.ts          # Namespace, table-driven own-property command validation, streaming, keyframe and status message types
+│   ├── display.ts           # The screen in physical pixels, read once at start for STATUS
 │   ├── receiverState.ts     # Receiver life cycle state, events and effects as data, plus the schedule constants
 │   ├── receiverReducer.ts   # reduceReceiver: the pure, total life cycle machine (system, sender and command events)
 │   ├── receiverStreamReducer.ts # Stream transitions: ownership, generations, start and stall bounds, failure reasons
@@ -289,9 +290,11 @@ src/
 └── test/                    # Fakes for the browser scope, Cast runtime, screen and timers, plus the seeded Mulberry32 fuzz PRNG
 e2e/
 ├── support/server.ts        # Serves dist/, decodes reports, CAF stand-in script
+├── support/loopbackSender.ts # In-page WebRTC sender (H.264, Opus, meta pongs) without any signalling
 ├── receiver.helpers.ts      # Shared receiver page helpers and the per-spec dist/ server
 ├── receiver.lifecycle.spec.ts # CAF start, PING/PROBE, STOP, presence, SHUTDOWN, pagehide, missing CAF
 ├── receiver.webrtc-media.spec.ts # Live WebRTC Media and hybrid DC audio loopback sessions
+├── receiver.pc-sender.spec.ts # The PC sender's whole flow: version, display, picture, sound, ownership, STOP
 ├── receiver.webcodecs-dc.spec.ts # Live WebCodecs-over-DataChannel sessions
 ├── receiver.audio.spec.ts   # Live WebCodecs Opus audio over DataChannel (mstg and webaudio)
 ├── receiver.hud.spec.ts     # Intro overlay HUD lifecycle

@@ -31,13 +31,14 @@ const STOP_STREAM_EFFECTS: readonly ReceiverEffect[] = Object.freeze([
 ]);
 
 /**
- * Build the refusal for a stream command from a sender other than the owner.
+ * Build the refusal for a command from a sender other than the owner of the
+ * current stream.
  * @param state - Current state.
  * @param senderId - Requesting sender id.
  * @param requestId - Correlation id of the command.
  * @returns The refusal, or null when the sender may act.
  */
-function refuseNonOwner(
+export function refuseNonOwner(
     state: ReceiverState,
     senderId: string,
     requestId: string | null

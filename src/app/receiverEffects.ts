@@ -123,11 +123,7 @@ export function executeEffect(
             send(
                 rt,
                 effect.senderId,
-                buildStatusMessage(
-                    deriveStatus(rt.state),
-                    rt.version,
-                    effect.requestId
-                )
+                buildStatusMessage(deriveStatus(rt.state), rt, effect.requestId)
             );
             break;
         case 'Send':

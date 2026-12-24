@@ -44,7 +44,9 @@ describe('createReceiver status broadcasts', () => {
         expect(cast.broadcasts).toEqual([
             {
                 message: {
+                    display: { height: 1080, width: 1920 },
                     phase: 'ready',
+                    protocol: 1,
                     requestId: null,
                     stream: null,
                     streamFailure: null,
@@ -64,7 +66,9 @@ describe('createReceiver status broadcasts', () => {
 
         await startStream(rig);
         expect(lastBroadcast(rig)).toEqual({
+            display: { height: 1080, width: 1920 },
             phase: 'streaming',
+            protocol: 1,
             requestId: null,
             stream: {
                 mode: 'webcodecs-dc',
@@ -107,7 +111,9 @@ describe('createReceiver status broadcasts', () => {
             stream: null
         });
         expect(cast.sent.slice(-1)[0]?.message).toEqual({
+            display: { height: 1080, width: 1920 },
             phase: 'ready',
+            protocol: 1,
             requestId: 'stop-1',
             stream: null,
             streamFailure: null,
@@ -219,7 +225,9 @@ describe('createReceiver stream bounds', () => {
             'Stream could not start: no video arrived'
         ]);
         expect(lastBroadcast(rig)).toEqual({
+            display: { height: 1080, width: 1920 },
             phase: 'ready',
+            protocol: 1,
             requestId: null,
             stream: null,
             streamFailure: {

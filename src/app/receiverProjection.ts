@@ -75,7 +75,7 @@ function publishStatus(rt: ReceiverRuntime, view: ScreenView): void {
         attempt(() => {
             rt.castRuntime.broadcastCustomMessage(
                 DISH_NAMESPACE,
-                deepFreeze(buildStatusMessage(status, rt.version, null))
+                deepFreeze(buildStatusMessage(status, rt, null))
             );
         });
     }

@@ -117,6 +117,7 @@ export function setup(options: SetupOptions = {}): {
     const receiverTimers = options.timers ?? timers.port;
     const receiver = createReceiver({
         castRuntime: cast.port,
+        display: { height: 1080, width: 1920 },
         hud: createStreamHud({
             now: options.now ?? ((): number => nowMs),
             overlay: overlay.overlay,

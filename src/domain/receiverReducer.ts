@@ -29,7 +29,8 @@ import {
     reduceStreamStartFailed,
     reduceStreamStop,
     reduceStreamSyncDelay,
-    reduceStreamTimedOut
+    reduceStreamTimedOut,
+    refuseNonOwner
 } from './receiverStreamReducer';
 import {
     decideAtReady,
@@ -132,9 +133,15 @@ function reduceCommand(
                 { requestId: command.requestId, senderId, type: 'ReplyStatus' }
             ]);
         case 'PROBE':
-            return reduceProbeCommand(state, senderId, command.requestId);
+            return (
+                refuseNonOwner(state, senderId, command.requestId) ??
+                reduceProbeCommand(state, senderId, command.requestId)
+            );
         case 'STOP':
-            return shutDown(state, true);
+            return (
+                refuseNonOwner(state, senderId, command.requestId) ??
+                shutDown(state, true)
+            );
         case 'STREAM_ANSWER':
             return reduceStreamAnswer(state, senderId, command);
         case 'STREAM_ICE':
@@ -142,9 +149,16 @@ function reduceCommand(
         case 'STREAM_START':
             return reduceStreamStart(state, senderId, command);
         case 'STREAM_STATS':
-            return reduction(state, [
-                { requestId: command.requestId, senderId, type: 'ReplyMetrics' }
-            ]);
+            return (
+                refuseNonOwner(state, senderId, command.requestId) ??
+                reduction(state, [
+                    {
+                        requestId: command.requestId,
+                        senderId,
+                        type: 'ReplyMetrics'
+                    }
+                ])
+            );
         case 'STREAM_STOP':
             return reduceStreamStop(state, senderId, command.requestId);
         case 'STREAM_SYNC_DELAY':

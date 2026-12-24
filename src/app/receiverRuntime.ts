@@ -1,5 +1,9 @@
 import type { CastRuntimePort } from '../cast/types';
-import { DISH_NAMESPACE, type OutgoingMessage } from '../domain/protocol';
+import {
+    DISH_NAMESPACE,
+    type DisplaySize,
+    type OutgoingMessage
+} from '../domain/protocol';
 import {
     INITIAL_RECEIVER_STATE,
     type ReceiverEvent,
@@ -20,6 +24,7 @@ export interface TimerPort {
 
 export interface ReceiverDependencies {
     readonly castRuntime: CastRuntimePort;
+    readonly display: DisplaySize | null;
     readonly hud: StreamHudPort;
     readonly renderer: ScreenRenderer;
     readonly runProbe: ProbeRunner;

@@ -232,11 +232,18 @@ describe('receiver view: the status senders are told', () => {
         ).toBe(false);
     });
 
-    test('builds a STATUS message that carries the request id and the receiver version', () => {
+    test('builds a STATUS message that carries the request id, the protocol, the display and the receiver version', () => {
+        const identity = {
+            display: { height: 2160, width: 3840 },
+            version: '0.1.0'
+        };
+
         expect(
-            buildStatusMessage(deriveStatus(liveState()), '0.1.0', 'p1')
+            buildStatusMessage(deriveStatus(liveState()), identity, 'p1')
         ).toEqual({
+            display: { height: 2160, width: 3840 },
             phase: 'streaming',
+            protocol: 1,
             requestId: 'p1',
             stream: { mode: 'webcodecs-dc', sessionId: 's-1', stage: 'live' },
             streamFailure: null,
@@ -244,7 +251,17 @@ describe('receiver view: the status senders are told', () => {
             version: '0.1.0'
         });
         expect(
-            buildStatusMessage(deriveStatus(readyState()), '0.1.0', null)
+            buildStatusMessage(deriveStatus(readyState()), identity, null)
         ).toMatchObject({ phase: 'ready', requestId: null, stream: null });
+    });
+
+    test('says display null when the screen size is unknown, instead of leaving it out', () => {
+        expect(
+            buildStatusMessage(
+                deriveStatus(readyState()),
+                { display: null, version: '0.1.0' },
+                null
+            )
+        ).toHaveProperty('display', null);
     });
 });

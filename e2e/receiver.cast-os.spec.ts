@@ -121,7 +121,9 @@ test('refuses webcodecs-dc cleanly on a Chrome 90 Cast OS profile and still nego
             .slice(-1)
     ).toEqual([
         {
+            display: { height: 720, width: 1280 },
             phase: 'ready',
+            protocol: 1,
             requestId: null,
             stream: null,
             streamFailure: {

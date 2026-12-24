@@ -2,6 +2,12 @@ import type { CapabilityReport } from './report';
 
 export const DISH_NAMESPACE = 'urn:x-cast:com.tinkernorth.dish';
 
+/**
+ * Version of this JSON protocol, sent in every STATUS. CONTRIBUTING.md says
+ * when it rises.
+ */
+export const PROTOCOL_VERSION = 1;
+
 const ID_PATTERN = /^[A-Za-z0-9_.:-]{1,64}$/u;
 const MAX_CANDIDATE_CHARS = 2048;
 const MAX_HINT_MS = 4000;
@@ -70,6 +76,12 @@ export type ErrorCode =
     | 'probe-failed'
     | 'start-failed'
     | 'unsupported';
+
+/** The screen in physical pixels. */
+export interface DisplaySize {
+    readonly height: number;
+    readonly width: number;
+}
 
 export interface StreamStatus {
     readonly mode: StreamMode;
@@ -254,7 +266,9 @@ export type OutgoingMessage =
           readonly type: 'ERROR';
       }
     | {
+          readonly display: DisplaySize | null;
           readonly phase: ReceiverPhase;
+          readonly protocol: number;
           readonly requestId: string | null;
           readonly stream: StreamStatus | null;
           readonly streamFailure: StreamFailure | null;

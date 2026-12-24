@@ -6,6 +6,7 @@ import { createReceiver, type ProbeRunner } from './app/receiver';
 import type { StreamHudPort } from './app/streamHud';
 import { createCafRuntime } from './cast/cafRuntime';
 import './css/screen.css';
+import { measureDisplay } from './domain/display';
 import { describeError } from './domain/report';
 import { createDomStreamStage, requireStreamStage } from './stream/stage';
 import type { StreamEnginePort, StreamStagePort } from './stream/types';
@@ -83,6 +84,7 @@ try {
     );
     const receiver = createReceiver({
         castRuntime: createCafRuntime(cast),
+        display: measureDisplay(window),
         hud: createLazyStreamHud(async () => loadStreamHud(streamEngine)),
         renderer,
         runProbe: createLazyProbeRunner(loadProbeRunner),

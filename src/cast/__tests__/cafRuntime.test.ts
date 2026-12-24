@@ -179,7 +179,9 @@ function createFakeCaf(): FakeCaf {
 }
 
 const STATUS: OutgoingMessage = {
+    display: { height: 1080, width: 1920 },
     phase: 'ready',
+    protocol: 1,
     requestId: null,
     stream: null,
     streamFailure: null,

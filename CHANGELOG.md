@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Only the owner of a stream may `STOP`, `STREAM_STATS` or `PROBE` while its session is active `[wire-coordinated]` (`src/domain/receiverReducer.ts`)**: Answered another sender with `ERROR` and `not-owner`, as the other stream commands already do. Any device on the network can connect to a Cast app, so until now one could close the receiver under a running stream or start a probe that blocks the main thread. With no session active, all three behave as before.
+
+### Added
+
+- **`protocol` in `STATUS` `[wire-coordinated]` (`src/domain/protocol.ts`, `src/domain/receiverView.ts`)**: Sent the version of the JSON protocol, `1`, so a sender knows what the receiver understands. Absent means `0`: every receiver before this change. `CONTRIBUTING.md` says when it rises.
+- **`display` in `STATUS` `[wire-coordinated]` (`src/domain/display.ts`, `src/main.ts`)**: Sent the screen in physical pixels (`width`, `height`), read once at start, or `null` when it cannot be known, so a sender can choose the picture size before it starts.
+- **End-to-end spec of the PC sender's flow (`e2e/receiver.pc-sender.spec.ts`)**: Played its version check, `webrtc-media` start with sound, answer, pongs, metrics, the refusals for a second sender and its `STOP`.
+
 ## [0.11.0] - 2026-12-21
 
 ### Fixed

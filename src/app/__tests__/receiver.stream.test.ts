@@ -110,7 +110,9 @@ describe('createReceiver streaming', () => {
             senderId: 's1'
         });
         expect(cast.sent[3]?.message).toEqual({
+            display: { height: 1080, width: 1920 },
             phase: 'streaming',
+            protocol: 1,
             requestId: 'p1',
             stream: { mode: 'webrtc-media', sessionId: 's-1', stage: 'live' },
             streamFailure: null,
@@ -148,7 +150,7 @@ describe('createReceiver streaming', () => {
         });
         cast.deliver({
             data: { requestId: 'stats-1', type: 'STREAM_STATS' },
-            senderId: 's2'
+            senderId: 's1'
         });
         await flush();
 
@@ -176,7 +178,9 @@ describe('createReceiver streaming', () => {
         expect(stream.stopCalls()).toBe(1);
         expect(screen.hiddenStates.slice(-1)).toEqual([false]);
         expect(cast.sent[7]?.message).toEqual({
+            display: { height: 1080, width: 1920 },
             phase: 'ready',
+            protocol: 1,
             requestId: 'stop-1',
             stream: null,
             streamFailure: null,
@@ -373,7 +377,9 @@ describe('createReceiver streaming', () => {
             senderId: 's1'
         });
         expect(cast.sent[0]?.message).toEqual({
+            display: { height: 1080, width: 1920 },
             phase: 'starting',
+            protocol: 1,
             requestId: 'stop-idle',
             stream: null,
             streamFailure: null,

@@ -72,6 +72,7 @@ The frame path runs per video frame, per audio packet or per DataChannel message
 The Dish Cast namespace is a contract with the senders (`satellite-cast`). Its one description is the [Custom Cast protocol](README.md#custom-cast-protocol) table.
 
 - Changes are additive: a new optional field or a new message type an older sender ignores. Never rename or remove a field a shipped sender reads.
+- `protocol` in `STATUS` (`PROTOCOL_VERSION` in `src/domain/protocol.ts`) is the version of this protocol. It rises by one in every release that adds something a sender could need to detect, and never otherwise. A sender reads a missing `protocol` as `0`: `version` is only real on released builds, so it cannot serve for this.
 - Read the sender's code before assuming what it tolerates or sends, and name what you found in the test. A sender showing a static screen sends no video frames at all, for example.
 - Mark the entry `[wire-coordinated]` in `CHANGELOG.md` and land the sender side in the same release cycle.
 

@@ -129,7 +129,7 @@ function startReceiver(rt: ReceiverRuntime): void {
  * src/domain/receiverReducer.ts; this coordinator turns Cast messages, Cast
  * system events, timers and engine callbacks into events, publishes each new
  * state once and runs the effects the machine returns.
- * @param deps - Cast runtime, screen, probe runner, stream engine, timers and version.
+ * @param deps - Cast runtime, screen, probe runner, stream engine, timers, screen size and version.
  * @returns Frozen Receiver.
  */
 export function createReceiver(deps: ReceiverDependencies): Receiver {
