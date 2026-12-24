@@ -463,6 +463,31 @@ describe('CI workflow contracts', () => {
         }
     );
 
+    it.each(['ci.yml', 'release.yml'])(
+        '%s lets Chrome start its sandbox before it runs the end-to-end tests',
+        (workflow) => {
+            const text = readRepoFile(`.github/workflows/${workflow}`);
+            const allowed = text.indexOf(
+                'sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0'
+            );
+
+            expect(allowed).toBeGreaterThan(-1);
+            expect(text.indexOf('npm run test:e2e')).toBeGreaterThan(allowed);
+        }
+    );
+
+    it('has no way to run the Chrome of the stand-in without its sandbox', () => {
+        for (const path of [
+            ...WORKFLOWS,
+            ...listRepoFiles('e2e', (name) => name.endsWith('.ts')),
+            ...listRepoFiles('tools', (name) => name.endsWith('.ts'))
+        ]) {
+            expect(readRepoFile(path), path).not.toMatch(
+                /no-sandbox|unsandboxed|chromiumSandbox: (?!true)/iu
+            );
+        }
+    });
+
     it('runs the same helper-script and code gates in CI and in scripts/ci-local.sh', () => {
         const ci = readRepoFile('.github/workflows/ci.yml');
         const local = readRepoFile('scripts/ci-local.sh');

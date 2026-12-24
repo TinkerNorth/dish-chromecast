@@ -280,11 +280,11 @@ jobs:
       - name: Install Playwright Chromium
         run: ./node_modules/.bin/playwright install --with-deps chromium
 
+      # Ubuntu 24.04 denies an ordinary process the user namespace the sandbox is made of.
+      - name: Allow the user namespaces Chrome's sandbox needs
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
       - name: Run Playwright E2E suite
-        env:
-          # Ubuntu 24.04 does not let an ordinary process create the user namespace
-          # Chrome's sandbox needs. Only the cast-bridge spec reads this.
-          CAST_BRIDGE_UNSANDBOXED_IN_CI: 'true'
         run: npm run test:e2e
 
   deploy-pages:

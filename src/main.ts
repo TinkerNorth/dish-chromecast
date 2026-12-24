@@ -105,6 +105,9 @@ try {
         },
         { once: true }
     );
-} catch {
+} catch (error) {
     showScreen(renderer, null, deriveBootFailureView(words));
+
+    // The TV says one line; the remote inspector's console gets the error.
+    throw error;
 }

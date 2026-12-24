@@ -7,10 +7,7 @@ afterEach(() => {
 });
 
 describe('browser of the bridge', () => {
-    test.each([
-        ['keeps its sandbox unless told otherwise', undefined, true],
-        ['gives it up only by name', 'unsandboxed-in-ci', false]
-    ] as const)('%s', async (_case, sandbox, expected) => {
+    test('always runs in its sandbox', async () => {
         const launch = vi
             .spyOn(chromium, 'launch')
             .mockRejectedValue(new Error('not now'));
@@ -18,8 +15,7 @@ describe('browser of the bridge', () => {
         await expect(
             createPageOpener(
                 'chromium',
-                true,
-                sandbox
+                true
             )({
                 linkUrl: 'ws://127.0.0.1:1/link/x',
                 log: vi.fn<(text: string) => void>(),
@@ -27,6 +23,6 @@ describe('browser of the bridge', () => {
                 url: 'http://127.0.0.1:1/index.html'
             })
         ).rejects.toThrow('not now');
-        expect(launch.mock.calls[0]?.[0]?.chromiumSandbox).toBe(expected);
+        expect(launch.mock.calls[0]?.[0]?.chromiumSandbox).toBe(true);
     });
 });

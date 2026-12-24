@@ -47,7 +47,7 @@ Include as much detail as possible:
 
 - **This computer only by default**: The CASTV2 port, the page server and the status page listen on `127.0.0.1`. mDNS shares UDP port 5353 of the whole computer, but a datagram whose source is not a loopback address is dropped unread and answers go out on loopback only.
 - **The network only when asked**: `--lan` or `--interface` opens the CASTV2 port and mDNS on those interfaces, and mDNS reads only datagrams from their own networks. Anyone there can then launch the receiver on that computer and stream to it. The page server and the status page stay on `127.0.0.1`; the status page answers only to its own loopback names.
-- **A sandboxed Chrome**: The receiver decodes what a sender streams, so Chrome runs with its sandbox and an empty profile. Only the Linux CI lane of the end-to-end spec runs without the sandbox, by the explicit `unsandboxed-in-ci`.
+- **A sandboxed Chrome**: The receiver decodes what a sender streams, so Chrome always runs with its sandbox and an empty profile. There is no option to turn the sandbox off, and CI runs it the same way.
 - **Hostile input**: Connections, frames, mDNS datagrams and waiting bytes are bounded, malformed input is dropped, and control characters are written out before a line is logged.
 - **Development credentials**: It answers device authentication with a chain it made itself. The private keys stay in its state folder, readable by their owner only, and are never printed. No genuine sender trusts the root, and no released sender may.
 

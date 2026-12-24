@@ -106,13 +106,7 @@ test('a CASTV2 sender launches the real receiver through the bridge, streams to 
             log: (text) => {
                 log.push(text);
             },
-            openAppPage: createPageOpener(
-                'chromium',
-                true,
-                process.env['CAST_BRIDGE_UNSANDBOXED_IN_CI'] === 'true'
-                    ? 'unsandboxed-in-ci'
-                    : 'sandboxed'
-            ),
+            openAppPage: createPageOpener('chromium', true),
             openSocket: openMulticastSocket,
             timing: DEFAULT_TIMING
         }

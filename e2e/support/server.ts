@@ -30,6 +30,8 @@ export interface TestServer {
 
 export interface PageGuardCleanOptions {
     readonly allowedConsoleErrorPrefixes?: readonly string[];
+    /** Exactly the uncaught errors the test expects, by message. */
+    readonly expectedPageErrors?: readonly string[];
 }
 
 export interface PageGuards {
@@ -161,7 +163,9 @@ export function attachPageGuards(
                     !allowedPrefixes.some((prefix) => text.startsWith(prefix))
             );
 
-            expect(pageErrors, 'unexpected page errors').toEqual([]);
+            expect(pageErrors, 'unexpected page errors').toEqual(
+                options?.expectedPageErrors ?? []
+            );
             expect(
                 unexpectedConsoleErrors,
                 'unexpected console errors'

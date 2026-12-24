@@ -330,11 +330,14 @@ test('unregisters all listeners on pagehide', async ({ page }) => {
     guards.assertClean();
 });
 
-test('shows the glyph and says it cannot show the screen, without uncaught page errors, when CAF SDK fails to load', async ({
+const FAILURE = 'Cast receiver framework did not load';
+
+test('shows the glyph and says it cannot show the screen, and leaves the error with its stack to the console, when CAF SDK fails to load', async ({
     page
 }) => {
     const { baseUrl } = activeServer();
     const guards = attachPageGuards(page, baseUrl, [CAF_SDK_URL]);
+    const thrown = page.waitForEvent('pageerror', { timeout: 5000 });
 
     await page.route(CAF_SDK_URL, async (route) => {
         await route.abort();
@@ -345,7 +348,14 @@ test('shows the glyph and says it cannot show the screen, without uncaught page 
     await expect(page.locator('#status')).toHaveText(
         "Couldn't show the screen"
     );
+    await expect(page.locator('body')).not.toContainText(FAILURE);
+
+    const { message, stack } = await thrown;
+
+    expect(message).toBe(FAILURE);
+    expect(stack).toContain('/assets/index-');
     guards.assertClean({
-        allowedConsoleErrorPrefixes: ['Failed to load resource:']
+        allowedConsoleErrorPrefixes: ['Failed to load resource:'],
+        expectedPageErrors: [FAILURE]
     });
 });
