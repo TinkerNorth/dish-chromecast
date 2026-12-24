@@ -1,5 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { DISH_NAMESPACE, PROTOCOL_VERSION } from '../src/domain/protocol';
+import { STREAM_STALL_FAIL_AFTER_MS } from '../src/domain/receiverState';
+import { SENDER_GRACE_MS } from '../src/domain/senderPresence';
 import {
     openReceiver,
     sentMessages,
@@ -9,12 +11,43 @@ import {
 import {
     addSenderCandidate,
     answerOffer,
+    countAnsweredPings,
     readCandidate,
     stopSender
 } from './support/loopbackSender';
+import { declineDataChannel } from './support/sdpAnswer';
+import type { PageGuards } from './support/server';
 
 const OWNER = 'pc-sender';
 const OTHER = 'other-sender';
+
+/** End-to-end figures: they need the sender's clock, which pongs carry. */
+const NULL_WITHOUT_PINGS = [
+    'audioArrivalE2eP50Ms',
+    'e2eMinMs',
+    'e2eP50Ms',
+    'e2eP95Ms',
+    'presE2eP50Ms'
+];
+
+/** rttMs is among them: without pongs it is the round trip ICE measured. */
+const PRESENT_WITHOUT_PINGS = [
+    'audioConcealedSamples',
+    'audioJbDelayMs',
+    'audioPacketsLost',
+    'decodeMs',
+    'fps',
+    'framesDropped',
+    'framesReceived',
+    'jbDelayMs',
+    'playbackDropped',
+    'playbackTotal',
+    'processingDelayMs',
+    'rafFps',
+    'rttMs',
+    'rvfcFps',
+    'rxInternalMs'
+];
 
 test.use({
     launchOptions: { args: ['--autoplay-policy=no-user-gesture-required'] }
@@ -67,8 +100,8 @@ async function replyTo(page: Page, requestId: string): Promise<SentMessage> {
 }
 
 /**
- * Ask for metrics as the owner until they show decoded pictures, an answered
- * ping and received sound.
+ * Ask for metrics as the owner until they show decoded pictures, received
+ * sound and every rate that needs two readings.
  * @param page - Playwright page.
  * @returns The metrics.
  */
@@ -99,7 +132,10 @@ async function streamingMetrics(
                 return (
                     Number(latest['framesDecoded']) > 0 &&
                     Number(latest['audioPacketsReceived']) > 0 &&
-                    typeof latest['rttMs'] === 'number'
+                    Number(latest['fps']) > 0 &&
+                    PRESENT_WITHOUT_PINGS.every(
+                        (field) => typeof latest[field] === 'number'
+                    )
                 );
             },
             { timeout: 15_000 }
@@ -109,9 +145,23 @@ async function streamingMetrics(
     return latest;
 }
 
-test('plays the PC sender flow: version and display, picture and sound, refusals for a second sender, and STOP by the owner', async ({
-    page
-}) => {
+/**
+ * Open the receiver, connect the senders and play the PC sender's start: a
+ * webrtc-media stream with sound, answered by a sender without SCTP. It has
+ * no data channel, so its answer rejects the application section, and its
+ * picture and sound are sendonly.
+ * @param page - Playwright page.
+ * @param senders - Ids of the connected senders.
+ * @returns Page guards, session id and the video codec of the answer.
+ */
+async function startPcStream(
+    page: Page,
+    senders: readonly string[]
+): Promise<{
+    readonly guards: PageGuards;
+    readonly sessionId: unknown;
+    readonly videoCodec: string;
+}> {
     const guards = await openReceiver(page);
 
     await page.evaluate(
@@ -119,24 +169,8 @@ test('plays the PC sender flow: version and display, picture and sound, refusals
             window.__testCast?.setSenders(ids);
             window.__testCast?.emit('ready', {});
         },
-        [OWNER, OTHER]
+        [...senders]
     );
-
-    await deliver(page, OWNER, { requestId: 'ping', type: 'PING' });
-
-    const display = await page.evaluate(() => ({
-        height: Math.round(window.screen.height * window.devicePixelRatio),
-        width: Math.round(window.screen.width * window.devicePixelRatio)
-    }));
-
-    expect(display.width).toBeGreaterThan(0);
-    expect((await replyTo(page, 'ping')).message).toMatchObject({
-        display,
-        phase: 'ready',
-        protocol: PROTOCOL_VERSION,
-        type: 'STATUS'
-    });
-
     await deliver(page, OWNER, {
         audio: true,
         hintMs: 0,
@@ -152,11 +186,16 @@ test('plays the PC sender flow: version and display, picture and sound, refusals
     expect(offer['type']).toBe('STREAM_OFFER');
 
     const sessionId = offer['sessionId'];
-    const answer = await answerOffer(page, String(offer['sdp']));
+    const { sdp, videoCodec } = await answerOffer(page, String(offer['sdp']));
+    const answer = declineDataChannel(sdp);
+
+    expect(answer).toContain('\r\na=group:BUNDLE 0 1\r\n');
+    expect(answer).toContain('\r\nm=application 0 ');
+    expect(answer.match(/^a=sendonly$/gmu)).toHaveLength(2);
 
     await deliver(page, OWNER, {
         requestId: 'answer',
-        sdp: answer.sdp,
+        sdp: answer,
         sessionId,
         type: 'STREAM_ANSWER'
     });
@@ -182,11 +221,66 @@ test('plays the PC sender flow: version and display, picture and sound, refusals
         streamFailure: null
     });
 
+    return { guards, sessionId, videoCodec };
+}
+
+/**
+ * Report the owner's Cast link lost, as CAF does for a sender that vanished.
+ * @param page - Playwright page.
+ */
+async function loseCastLink(page: Page): Promise<void> {
+    await page.evaluate((senderId) => {
+        window.__testCast?.setSenders([]);
+        window.__testCast?.emit('senderdisconnected', {
+            reason: 'unknown',
+            senderId
+        });
+    }, OWNER);
+}
+
+/**
+ * Read the newest STATUS the receiver sent to everyone.
+ * @param page - Playwright page.
+ * @returns The message.
+ */
+async function lastBroadcast(page: Page): Promise<unknown> {
+    return page.evaluate(
+        () => window.__testCast?.broadcasts().slice(-1)[0]?.message
+    );
+}
+
+test('plays the PC sender flow without a data channel: version and display, picture and sound, refusals for a second sender, and STOP by the owner', async ({
+    page
+}) => {
+    const { guards, videoCodec } = await startPcStream(page, [OWNER, OTHER]);
+
+    await deliver(page, OWNER, { requestId: 'ping', type: 'PING' });
+
+    const display = await page.evaluate(() => ({
+        height: Math.round(window.screen.height * window.devicePixelRatio),
+        width: Math.round(window.screen.width * window.devicePixelRatio)
+    }));
+
+    expect(display.width).toBeGreaterThan(0);
+    expect((await replyTo(page, 'ping')).message).toMatchObject({
+        display,
+        phase: 'streaming',
+        protocol: PROTOCOL_VERSION,
+        type: 'STATUS'
+    });
+
     const metrics = await streamingMetrics(page);
 
-    expect(String(metrics['codec'])).toContain(answer.videoCodec);
+    expect(videoCodec).toBe('H264');
+    expect(metrics['codec']).toBe('video/H264');
     expect(metrics['frameWidth']).toBe(640);
     expect(metrics['frameHeight']).toBe(360);
+    expect(await countAnsweredPings(page)).toBe(0);
+
+    for (const field of NULL_WITHOUT_PINGS) {
+        expect(metrics[field], field).toBeNull();
+    }
+
     await expect(page.locator('#streamOverlay')).toBeHidden();
 
     for (const type of ['STOP', 'STREAM_STATS', 'PROBE']) {
@@ -213,5 +307,76 @@ test('plays the PC sender flow: version and display, picture and sound, refusals
     ).toEqual({ custom: 0, system: 0 });
     await expect(page.locator('#streamStage')).toBeHidden();
     await stopSender(page);
+    guards.assertClean();
+});
+
+test('says so on the TV when the PC vanishes: stalled, ended with a reason, and closed 30 seconds after its Cast link is gone', async ({
+    page
+}) => {
+    test.setTimeout(SENDER_GRACE_MS + 60_000);
+
+    const { guards, sessionId } = await startPcStream(page, [OWNER]);
+    const status = page.locator('#status');
+    const vanishedAt = Date.now();
+
+    await stopSender(page);
+
+    // Without pongs only the peer connection can tell. Chrome calls it
+    // disconnected after about 5 seconds without an answer.
+    await expect(status).toHaveText('Connection lost, waiting for the stream', {
+        timeout: 10_000
+    });
+    await expect(page.locator('#screen')).toBeVisible();
+    expect(Date.now() - vanishedAt).toBeGreaterThan(3000);
+    expect(await lastBroadcast(page)).toMatchObject({
+        phase: 'streaming',
+        stream: { sessionId, stage: 'stalled' },
+        streamFailure: null
+    });
+
+    // Chrome gives up about 10 seconds later, before the receiver's own
+    // 15 second bound on a stall.
+    await expect(status).toHaveText('Stream ended: the connection was lost', {
+        timeout: STREAM_STALL_FAIL_AFTER_MS
+    });
+    expect(await lastBroadcast(page)).toMatchObject({
+        phase: 'ready',
+        stream: null,
+        streamFailure: { reason: 'connection-failed', sessionId }
+    });
+    await expect(page.locator('#streamStage')).toBeHidden();
+
+    // The reason stays on the TV until the receiver closes itself.
+    await loseCastLink(page);
+
+    const lostAt = Date.now();
+
+    await expect(status).toHaveText('Stream ended: the connection was lost');
+    expect(await page.evaluate(() => window.__testCast?.stops())).toBe(0);
+    await expect
+        .poll(async () => page.evaluate(() => window.__testCast?.stops()), {
+            timeout: SENDER_GRACE_MS + 5000
+        })
+        .toBe(1);
+    expect(Date.now() - lostAt).toBeGreaterThan(SENDER_GRACE_MS - 1000);
+    guards.assertClean();
+});
+
+test('ends the stream at once, without a reason, when the Cast link of the vanished PC is the first to go', async ({
+    page
+}) => {
+    const { guards } = await startPcStream(page, [OWNER]);
+
+    await stopSender(page);
+    await loseCastLink(page);
+    await expect(page.locator('#status')).toHaveText('Ready');
+    await expect(page.locator('#screen')).toBeVisible();
+    await expect(page.locator('#streamStage')).toBeHidden();
+    expect(await lastBroadcast(page)).toMatchObject({
+        phase: 'ready',
+        stream: null,
+        streamFailure: null
+    });
+    expect(await page.evaluate(() => window.__testCast?.stops())).toBe(0);
     guards.assertClean();
 });

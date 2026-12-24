@@ -50,6 +50,7 @@ export async function answerOffer(
         tone.connect(sink);
         tone.start();
 
+        let answeredPings = 0;
         const pc = new RTCPeerConnection({ iceServers: [] });
         const stream = canvas.captureStream(30);
 
@@ -78,6 +79,7 @@ export async function answerOffer(
                     const id: unknown = Reflect.get(ping, 'id');
                     const t0: unknown = Reflect.get(ping, 't0');
 
+                    answeredPings += 1;
                     channel.send(
                         JSON.stringify({
                             id,
@@ -151,6 +153,7 @@ export async function answerOffer(
                 await pc.addIceCandidate(candidate);
             }
         );
+        Reflect.set(window, '__answeredPings', () => answeredPings);
         Reflect.set(window, '__stopSender', () => {
             window.clearInterval(drawTimer);
             pc.close();
@@ -177,6 +180,21 @@ export async function addSenderCandidate(
             await Reflect.apply(add, window, [input]);
         }
     }, candidate);
+}
+
+/**
+ * Count the clock pings the in-page sender got over the meta channel.
+ * @param page - Page that plays the sender.
+ * @returns Pings answered so far; 0 while the channel is not open.
+ */
+export async function countAnsweredPings(page: Page): Promise<number> {
+    return page.evaluate(() => {
+        const count: unknown = Reflect.get(window, '__answeredPings');
+
+        return typeof count === 'function'
+            ? Number(Reflect.apply(count, window, []))
+            : Number.NaN;
+    });
 }
 
 /**

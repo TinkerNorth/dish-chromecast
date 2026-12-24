@@ -89,6 +89,8 @@ Every `ERROR` carries a machine-readable `code`:
 
 A stream never waits forever. One that renders no frame within 12 seconds of `STREAM_START` is ended with `streamFailure.reason` `start-timeout`. A live stream whose link goes quiet (no answered clock ping and no frame for 5 seconds, or a disconnected peer connection) becomes `stalled`, and is ended with `stall-timeout` if it stays stalled for 15 seconds. `connection-failed` and `decoder-failed` end it at once. The TV names the reason until the next `STREAM_START` or `STREAM_STOP`.
 
+In `webrtc-media`, a sender may decline the data channel by rejecting the `m=application` section in its answer: picture and sound play all the same. The receiver then has no clock pings, so the end-to-end figures in `STREAM_METRICS` are `null`, `rttMs` is the round trip ICE measured, and only the peer connection tells it that a sender has gone quiet.
+
 The receiver closes itself when its last sender disconnects on purpose, and 30 seconds after the last sender vanished without saying so, so it is never left running on a shared TV.
 
 ## Supported devices

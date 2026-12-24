@@ -15,8 +15,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **`protocol` in `STATUS` `[wire-coordinated]` (`src/domain/protocol.ts`, `src/domain/receiverView.ts`)**: Sent the version of the JSON protocol, `1`, so a sender knows what the receiver understands. Absent means `0`: every receiver before this change. `CONTRIBUTING.md` says when it rises.
 - **`display` in `STATUS` `[wire-coordinated]` (`src/domain/display.ts`, `src/main.ts`)**: Sent the screen in physical pixels (`width`, `height`), read once at start, or `null` when it cannot be known, so a sender can choose the picture size before it starts.
-- **`npm run cast-bridge`, a stand-in Cast device for development (`tools/cast-bridge/`)**: Advertised itself over mDNS, spoke CASTV2 over TLS and ran the built receiver in a desktop Chrome, so a native sender can find it, launch it, stream to it and stop it without Cast hardware. A local JSON page says what the receiver reports and plays. It is no Cast device and no part of the shipped pages.
-- **End-to-end spec of the PC sender's flow (`e2e/receiver.pc-sender.spec.ts`)**: Played its version check, `webrtc-media` start with sound, answer, pongs, metrics, the refusals for a second sender and its `STOP`.
+- **`npm run cast-bridge`, a stand-in Cast device for development (`tools/cast-bridge/`)**: Advertised itself over mDNS, spoke CASTV2 over TLS and ran the built receiver in a desktop Chrome, so a native sender can find it, launch it, stream to it and stop it without Cast hardware. It listens on this computer only, unless `--lan` or `--interface` asks for more. A local JSON page says what the receiver reports and plays. It is no Cast device and no part of the shipped pages.
+- **End-to-end spec of the PC sender's flow (`e2e/receiver.pc-sender.spec.ts`)**: Played its version check, `webrtc-media` start with sound, an answer that declines the data channel, metrics without clock pings, the refusals for a second sender and its `STOP`, and what the TV says when the sender vanishes. `README.md` says what a sender gives up by declining the channel.
 
 ## [0.11.0] - 2026-12-21
 

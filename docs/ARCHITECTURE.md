@@ -294,10 +294,12 @@ e2e/
 ├── support/distFiles.ts     # Reads the built files (shared with tools/cast-bridge)
 ├── support/cafStub.ts       # CAF stand-in script (shared with tools/cast-bridge)
 ├── support/loopbackSender.ts # In-page WebRTC sender (H.264, Opus, meta pongs) without any signalling
+├── support/sdpAnswer.ts     # Rewrites an answer into one that declines the data channel
 ├── receiver.helpers.ts      # Shared receiver page helpers and the per-spec dist/ server
 ├── receiver.lifecycle.spec.ts # CAF start, PING/PROBE, STOP, presence, SHUTDOWN, pagehide, missing CAF
 ├── receiver.webrtc-media.spec.ts # Live WebRTC Media and hybrid DC audio loopback sessions
-├── receiver.pc-sender.spec.ts # The PC sender's whole flow: version, display, picture, sound, ownership, STOP
+├── receiver.pc-sender.spec.ts # The PC sender's whole flow without a data channel, and what the TV says when it vanishes
+├── sdp-answer.spec.ts       # Unit tests of support/sdpAnswer.ts
 ├── receiver.webcodecs-dc.spec.ts # Live WebCodecs-over-DataChannel sessions
 ├── receiver.audio.spec.ts   # Live WebCodecs Opus audio over DataChannel (mstg and webaudio)
 ├── receiver.hud.spec.ts     # Intro overlay HUD lifecycle
