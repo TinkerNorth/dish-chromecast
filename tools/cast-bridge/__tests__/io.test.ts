@@ -322,15 +322,16 @@ describe('network', () => {
         ).toEqual([
             { address: '192.0.2.7', internal: false, name: 'tun', prefix: 32 }
         ]);
-        expect(await findPrimaryAddress(LOOPBACK)).toBe(LOOPBACK);
-        expect(await findPrimaryAddress('::1')).toBeNull();
 
-        const primary = await findPrimaryAddress();
+        const bind = vi.spyOn(Socket.prototype, 'bind');
 
-        expect(
-            primary === null ||
-                listAddresses().some(({ address }) => address === primary)
-        ).toBe(true);
+        expect(await findPrimaryAddress(LOOPBACK, LOOPBACK)).toBe(LOOPBACK);
+        expect(await findPrimaryAddress('::1', LOOPBACK)).toBeNull();
+        expect(bind.mock.calls).toEqual([
+            [0, LOOPBACK],
+            [0, LOOPBACK]
+        ]);
+        bind.mockRestore();
     });
 });
 

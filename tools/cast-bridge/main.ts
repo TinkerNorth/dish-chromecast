@@ -7,7 +7,12 @@ import { createCertificate } from './certificate.ts';
 import { createPageOpener } from './chromeBrowser.ts';
 import { loadDevelopmentChain } from './developmentChain.ts';
 import { openMulticastSocket } from './multicastSocket.ts';
-import { findPrimaryAddress, listAddresses } from './network.ts';
+import {
+    ANY_ADDRESS,
+    findPrimaryAddress,
+    listAddresses,
+    SOMEWHERE_ELSE
+} from './network.ts';
 import {
     chooseInterfaces,
     defaultStateDir,
@@ -39,7 +44,9 @@ async function run(options: BridgeOptions): Promise<void> {
     const interfaces = chooseInterfaces(
         options,
         listAddresses(),
-        options.lan ? await findPrimaryAddress() : null
+        options.lan
+            ? await findPrimaryAddress(SOMEWHERE_ELSE, ANY_ADDRESS)
+            : null
     );
     const chain = await loadDevelopmentChain(
         options.stateDir ??

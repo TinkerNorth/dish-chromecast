@@ -7,6 +7,7 @@ import {
     type DeviceIdentity
 } from './advertisement.ts';
 import { encodeDnsResponse, isDnsResponse, parseDnsQuery } from './dns.ts';
+import { ANY_ADDRESS } from './network.ts';
 import type { NetworkAddress } from './options.ts';
 import type {
     Endpoint,
@@ -14,7 +15,6 @@ import type {
     OpenMulticastSocket
 } from './multicastSocket.ts';
 
-const ANY_ADDRESS = '0.0.0.0';
 const GROUP = '224.0.0.251';
 const MDNS_PORT = 5353;
 const MDNS: Endpoint = { address: GROUP, port: MDNS_PORT };
