@@ -595,6 +595,7 @@ describe('documentation agrees with the code', () => {
             ...listRepoFiles('docs', (path) => path.endsWith('.md')),
             ...listRepoFiles('src', (path) => /\.(?:ts|html|css)$/u.test(path)),
             ...listRepoFiles('e2e', (path) => path.endsWith('.ts')),
+            ...listRepoFiles('tools', (path) => path.endsWith('.ts')),
             ...listRepoFiles('scripts', (path) =>
                 /\.(?:py|sh|txt)$/u.test(path)
             ),
