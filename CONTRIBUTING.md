@@ -27,9 +27,9 @@ Installing the git hooks sets `core.hooksPath=.githooks`, which runs Prettier, E
 - **No globals, no HTML sinks, no casts, no suppressions**: Pass the browser scope and ports in through factories instead of reading globals inside modules; ESLint's `no-restricted-globals` bans browser, Cast and Node globals outside the composition roots (`src/main.ts`, `src/probe.ts`). Build DOM only with `textContent`, `createElement`, `replaceChildren` and `append`; ESLint's `no-restricted-properties` bans `innerHTML`, `outerHTML`, `insertAdjacentHTML`, `srcdoc`, `document.write` and `document.writeln`. Type assertions (`as ...`, other than `as const`) are banned by `@typescript-eslint/consistent-type-assertions`. Inline ESLint directives are disabled (`linterOptions.noInlineConfig: true`), Stylelint enforces `--report-needless-disables` and camelCase selectors, and `scripts/check_no_suppressions.py` rejects `eslint-disable`, inline `/* eslint ... */` rule disables, `stylelint-disable`, `prettier-ignore`, `shellcheck disable`, `gitleaks:allow`, `v8 ignore`, `c8 ignore`, `istanbul ignore`, `@ts-expect-error`, `@ts-ignore`, `@ts-nocheck`, `as any`, `as unknown as`, `<any>`, `noqa`, `type: ignore`, `pyright: ignore`, `mypy: ignore-errors` and `mypy: disable-error-code`.
 - **Strict booleans, size and complexity caps**: `strict-boolean-expressions` runs with every `allow*` option off, so `0`, `''` and nullable values are compared explicitly. Runtime modules stay under `complexity` 15, `max-depth` 4, `max-lines` 700, `max-lines-per-function` 100, `max-nested-callbacks` 3 and `max-params` 6 (line caps count code only, not blank lines or comments). Split the module or extract a helper instead of raising a cap. The full list is under [Enforced Gates](docs/ARCHITECTURE.md#enforced-gates).
 - **Fuzz untrusted input**: Every parser of sender JSON or DataChannel bytes has a fixed-seed fuzz suite (`*.fuzz.test.ts`) driven by the Mulberry32 generator in `src/test/prng.ts`. Extend it when you add a parser or a field, and turn any failure it finds into a deterministic regression test.
-- **Chrome 90 floor & split TypeScript configs**: Vite targets Chrome 90 for both JavaScript and CSS (`target: 'chrome90'`, `cssTarget: 'chrome90'`). TypeScript checking is split across `tsconfig.app.json` (ES2021 browser code without `@types/node`), `tsconfig.test.json` (unit tests with Node types) and `tsconfig.node.json` (Playwright E2E and config files on ES2021 + Node), all extending `tsconfig.base.json` (`strict`, `exactOptionalPropertyTypes`, `noUncheckedIndexedAccess`, `noPropertyAccessFromIndexSignature`, `erasableSyntaxOnly`). Feature-detect every post-Chrome-90 DOM API; the probe's `ProbeScope` type marks those as optional.
+- **Chrome 90 floor & split TypeScript configs**: Vite targets Chrome 90 for both JavaScript and CSS (`target: 'chrome90'`, `cssTarget: 'chrome90'`). TypeScript checking is split across `tsconfig.app.json` (ES2021 browser code without `@types/node`), `tsconfig.test.json` (unit tests with Node types) and `tsconfig.node.json` (Playwright E2E, `tools/` and config files on ES2021 + Node), all extending `tsconfig.base.json` (`strict`, `exactOptionalPropertyTypes`, `noUncheckedIndexedAccess`, `noPropertyAccessFromIndexSignature`, `erasableSyntaxOnly`). Feature-detect every post-Chrome-90 DOM API; the probe's `ProbeScope` type marks those as optional.
 - **Tests instead of comments**: Express invariants and edge cases as unit and end-to-end tests. Keep JSDoc accurate on declared functions, as `eslint-plugin-jsdoc` (`flat/recommended-typescript-error`) enforces.
-- **Coverage**: Vitest V8 coverage must stay at **100% statements, branches, functions and lines** across all modules underneath the minimal entry-point composition roots (`src/main.ts` and `src/probe.ts`), while those two entry points are verified end-to-end by Playwright Chromium against `dist/`. On Windows, open the repository through an upper-case drive letter (`D:\...`, not `d:\...`): Vitest miscounts branches when the working directory's drive letter is lower case.
+- **Coverage**: Vitest V8 coverage must stay at **100% statements, branches, functions and lines** across all modules underneath the minimal entry-point composition roots (`src/main.ts` and `src/probe.ts`), while those two entry points are verified end-to-end by Playwright Chromium against `dist/`. `tools/` has the same thresholds in `vitest.tools.config.ts`, below its entry point and the module that starts Chrome. On Windows, open the repository through an upper-case drive letter (`D:\...`, not `d:\...`): Vitest miscounts branches when the working directory's drive letter is lower case.
 
 ## Verification Commands
 
@@ -82,6 +82,28 @@ The Dish Cast namespace is a contract with the senders (`satellite-cast`). Its o
 - **Shared security workflow**: `.github/workflows/_security.yml` and the scripts it runs (`scripts/check-action-pins.sh`, `scripts/security-allowlist.py`, `scripts/osv-scan.sh`) are byte-identical copies of the ones in TinkerNorth/satellite. Sync them with `cp`; never edit them here.
 - **Vulnerability allowlist**: Never add unreviewed vulnerability ignores. A temporary exception in `.security/allowlist.yaml` needs all four fields (`cve`, a specific `reason`, `owner` and `expires` at most 90 days out), maintainer review and a linked tracking issue.
 - **Secret hygiene**: Never commit tokens, API keys, real LAN addresses of your network or personal hostnames. Use documentation addresses and synthetic fixtures. Gitleaks scans the full history on every pull request, push and release.
+
+## Developing a Sender Without Cast Hardware
+
+`npm run cast-bridge` starts a stand-in Cast device on your computer. A sender finds it over mDNS, connects with CASTV2 over TLS, launches the receiver and streams to it, and the receiver runs in a desktop Chrome.
+
+```sh
+npm run build
+npm run cast-bridge -- --name "Test TV"
+```
+
+- It serves the built `dist/`, so build again after a change. It needs `openssl` on the path and Google Chrome, or `--browser chromium` for the one Playwright downloads.
+- It listens on port 8009 of loopback and of the primary network interface, and advertises `_googlecast._tcp.local` on both. Anyone on that network can then launch the receiver on your computer: pass `--interface 127.0.0.1` to keep it to yourself. `--help` lists every option.
+- Chrome opens when a sender sends `LAUNCH` and closes on `STOP`, or when the receiver closes itself. `--headless` hides it.
+- `http://127.0.0.1:8010/status` answers with JSON: the device, its connections, the running app, the last `STATUS` the receiver sent, and under `media` what the page plays. `video` has the element's size and its `getVideoPlaybackQuality()` totals. `audio` has `flowing` (sound packets arrived in the last half second) and `audible` (they were not silence), for sound that comes over a WebRTC track; sound over a DataChannel is not measured.
+- Every message the bridge drops is a line in the terminal, with the reason.
+
+What it is not:
+
+- **Not a Cast device.** It has no device credentials: it answers a device authentication challenge with an error and logs it. A sender that insists on authentication refuses it.
+- **Not a TV.** Decoding, frame pacing, codecs, autoplay and memory are those of a desktop Chrome. A stream that works here still needs a test on [Cast hardware](#testing-on-cast-hardware).
+- **Not a whole platform.** It knows one app, answers `INVALID_REQUEST` to volume and media commands, and has no groups or idle screen. The CAF in the page is the stand-in from `e2e/support/cafStub.ts`, not Google's.
+- **Not shipped.** Nothing in `src/` may import `tools/`, and it is no part of `dist/`.
 
 ## Testing on Cast Hardware
 

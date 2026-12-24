@@ -197,6 +197,20 @@ describe('device: transport', () => {
                 }
             ],
             [
+                'bytes for the app',
+                {
+                    connectionId: 'c1',
+                    freshId: 'x',
+                    message: {
+                        destinationId: SESSION,
+                        namespace: APP_NAMESPACE,
+                        payload: { bytes: Uint8Array.of(1), kind: 'binary' },
+                        sourceId: 'sender-0'
+                    },
+                    type: 'MessageReceived'
+                }
+            ],
+            [
                 'bytes where JSON belongs',
                 {
                     connectionId: 'c1',

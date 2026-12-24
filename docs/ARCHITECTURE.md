@@ -191,7 +191,8 @@ sequenceDiagram
 tsconfig.base.json           # Shared strict TypeScript compiler options
 tsconfig.app.json            # Browser ES2021 check for runtime src/ (no @types/node)
 tsconfig.test.json           # Unit test check for src/ (with Node types)
-tsconfig.node.json           # Node ES2021 check for e2e/ and Vite/Vitest/Playwright configs
+tsconfig.node.json           # Node ES2021 check for e2e/, tools/ and Vite/Vitest/Playwright configs
+vitest.tools.config.ts       # Unit tests of tools/, with the same coverage thresholds as src/
 docs/
 ├── ARCHITECTURE.md          # Module boundaries, data flows and runtime invariants
 ├── dish-icon.svg            # Cast application icon source (vector)
@@ -289,7 +290,9 @@ src/
 │   └── screen.css           # TV-safe layout shared by both pages
 └── test/                    # Fakes for the browser scope, Cast runtime, screen and timers, plus the seeded Mulberry32 fuzz PRNG
 e2e/
-├── support/server.ts        # Serves dist/, decodes reports, CAF stand-in script
+├── support/server.ts        # Serves dist/ and decodes reports
+├── support/distFiles.ts     # Reads the built files (shared with tools/cast-bridge)
+├── support/cafStub.ts       # CAF stand-in script (shared with tools/cast-bridge)
 ├── support/loopbackSender.ts # In-page WebRTC sender (H.264, Opus, meta pongs) without any signalling
 ├── receiver.helpers.ts      # Shared receiver page helpers and the per-spec dist/ server
 ├── receiver.lifecycle.spec.ts # CAF start, PING/PROBE, STOP, presence, SHUTDOWN, pagehide, missing CAF
@@ -301,7 +304,30 @@ e2e/
 ├── receiver.cast-os.spec.ts # Chrome 90 Cast OS profile without WebCodecs or MSTG
 ├── receiver.robustness.spec.ts # Status broadcasts, the 12 s start bound and a real stall and resume over a WebRTC loopback
 ├── probe.spec.ts            # Probe page delivering its report by navigation
+├── cast-bridge.spec.ts      # A CASTV2 sender launches, streams to and stops the receiver through the bridge
 └── bundle.spec.ts           # Gzip budgets (36 KB total, 12 KB cold boot) and lazy chunk contracts
+tools/
+└── cast-bridge/             # Development only, never bundled: a stand-in Cast device around the built receiver
+    ├── main.ts              # Command line entry
+    ├── options.ts           # Flags and the choice of network interfaces
+    ├── bridge.ts            # Coordinator: runs the effects of device.ts
+    ├── device.ts            # The device as a pure reducer: connections, launch, status, stop, relay
+    ├── castServer.ts        # CASTV2 over TLS, heartbeats
+    ├── castMessage.ts       # CastMessage protobuf codec
+    ├── frames.ts            # CASTV2 length framing
+    ├── certificate.ts       # Self-signed certificate made with openssl at every start
+    ├── mdnsResponder.ts     # Announces the device and answers queries
+    ├── advertisement.ts     # The device's mDNS records
+    ├── dns.ts               # DNS packet codec
+    ├── multicastSocket.ts   # UDP multicast on one interface
+    ├── network.ts           # This computer's addresses
+    ├── appHost.ts           # Receiver pages: open, talk, measure, close
+    ├── chromeBrowser.ts     # Opens the page in a desktop Chrome through Playwright
+    ├── pageServer.ts        # Serves dist/ and the page's WebSocket on 127.0.0.1
+    ├── pageLink.ts          # Script that ties the CAF stand-in to the bridge, and its messages
+    ├── webSocketFrames.ts   # WebSocket frame codec
+    ├── statusServer.ts      # JSON status page on 127.0.0.1
+    └── listen.ts            # Start and stop a TCP server
 ```
 
 ## Runtime Invariants
@@ -337,6 +363,7 @@ The architecture test checks that every rule or option named at the start of an 
 - `complexity` 15, `max-depth` 4, `max-lines` 700, `max-lines-per-function` 100, `max-nested-callbacks` 3 and `max-params` 6 for runtime modules (tests: `max-lines` 2500, `max-depth` 4, `max-params` 6). The line caps count code only, not blank lines or comments.
 - `switch-exhaustiveness-check` makes every switch over a union list each member, so the life cycle machine rejects an event or effect nobody handles at compile time.
 - `The frame path must not import the receiver life cycle machine` is an `import-x/no-restricted-paths` zone: `src/stream` reports through its request callbacks and never dispatches.
+- `Development tools must stay out of the shipped bundle` is an `import-x/no-restricted-paths` zone: `src` may not import `tools/`.
 - `noInlineConfig` turns every inline ESLint directive into an error.
 - `allowUnreachableCode` and `allowUnusedLabels` are off on top of `strict`, `exactOptionalPropertyTypes`, `noUncheckedIndexedAccess` and `noPropertyAccessFromIndexSignature`.
 - `branches: 100` (with statements, functions and lines) is the Vitest coverage threshold.

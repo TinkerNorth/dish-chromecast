@@ -391,14 +391,12 @@ describe('type-only modules and coverage exclusions', () => {
 });
 
 describe('end-to-end specs', () => {
-    it.each(listRepoFiles('e2e', (path) => path.endsWith('.ts')))(
-        '%s never sleeps with waitForTimeout',
-        (spec) => {
-            expect(findWaitForTimeoutCalls(spec, readRepoFile(spec))).toEqual(
-                []
-            );
-        }
-    );
+    it.each([
+        ...listRepoFiles('e2e', (path) => path.endsWith('.ts')),
+        ...listRepoFiles('tools', (path) => path.endsWith('.ts'))
+    ])('%s never sleeps with waitForTimeout', (spec) => {
+        expect(findWaitForTimeoutCalls(spec, readRepoFile(spec))).toEqual([]);
+    });
 });
 
 describe('CI workflow contracts', () => {
