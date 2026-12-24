@@ -8,7 +8,8 @@ import { STREAM_STALL_AFTER_MS } from '../src/domain/streamLiveness';
 import {
     openReceiver,
     sentMessages,
-    useReceiverServer
+    useReceiverServer,
+    expectClosed
 } from './receiver.helpers';
 
 useReceiverServer();
@@ -337,7 +338,9 @@ test('ends a stream that renders nothing within its start bound and names why on
             type: 'STREAM_STOP'
         });
     }, DISH_NAMESPACE);
-    await expect(page.locator('#status')).toBeEmpty();
+    await expect(page.locator('#status')).toHaveText(
+        "Couldn't show the screen"
+    );
     guards.assertClean();
 });
 
@@ -412,6 +415,6 @@ test('marks a live stream stalled when its sender goes quiet and live again when
             type: 'STREAM_STOP'
         });
     }, DISH_NAMESPACE);
-    await expect(page.locator('#status')).toBeEmpty();
+    await expectClosed(page);
     guards.assertClean();
 });

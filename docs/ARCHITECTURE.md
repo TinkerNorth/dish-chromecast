@@ -77,7 +77,7 @@ The rules that make it robust:
 1. **Pure and total.** `reduceReceiver` performs no IO, reads no clock and touches no port, and it is defined for every state and event pair. A stopped receiver ignores every event, and an event stamped with a retired stream generation changes nothing. Its switches are exhaustive with no `default`, so the compiler rejects an event or effect nobody handles.
 2. **Effects are returned as data.** The machine decides what should happen (`Send`, `StartStream`, `ArmTimer`, `StopApplication` and the rest). The coordinator, `src/app/receiver.ts`, turns Cast messages, Cast system events, timers and engine callbacks into events, runs `reduceReceiver` and executes the effects in order. `src/app/receiverEffects.ts` and `src/app/receiverStreamEffects.ts` are the only places the receiver touches its ports. A timer only raises its event when it fires: the machine decides what an elapsed bound means.
 3. **One notify, then rebuild.** After each state-changing event the coordinator publishes the new state once (`src/app/receiverProjection.ts`). The idle screen, the `STATUS` senders read and the Cast application state text are all derived from that one snapshot, and each is written only when it changed. There are no per-effect UI callbacks that could miss a transition.
-4. **Status and failure are derived state, not events.** The status line, the screen's visibility, the `phase` and the stream stage are pure functions of the state (`src/domain/receiverView.ts`). A failed stream is state too: `streamFailure` carries a typed reason, which every `STATUS` carries until the next `STREAM_START` or `STREAM_STOP`. The TV sums it up in one of the three lines of `src/domain/words.ts`, and the Cast application state is that same line. A probe adds no line, and a session always wins over a probe in `phase`. A receiver that could not boot has no machine to ask, so `deriveBootFailureView` runs the same derivation on a failed state.
+4. **Status and failure are derived state, not events.** The status line, the screen's visibility, the `phase` and the stream stage are pure functions of the state (`src/domain/receiverView.ts`). A failed stream is state too: `streamFailure` carries a typed reason, which every `STATUS` carries until the next `STREAM_START` or until the receiver closes. The TV sums it up in one of the three lines of `src/domain/words.ts`, and the Cast application state is that same line. A probe adds no line, and a session always wins over a probe in `phase`. A receiver that could not boot has no machine to ask, so `deriveBootFailureView` runs the same derivation on a failed state.
 5. **One writer.** The state is written only by the coordinator's dispatch loop. Events run to completion one at a time: an event raised while another is being handled waits its turn, so the effects of one transition are never interleaved with the next. Async work reads the published snapshot to check that its stream generation is still the active one.
 6. **Exhaustively unit-tested.** `src/domain/__tests__/receiver*.test.ts` pins every transition with its ordered effect list and no mocks, checks totality over every state and event, and pins the schedule. A decision that cannot be tested without a port is in the wrong layer.
 
@@ -92,12 +92,13 @@ Machines that follow this pattern:
 
 The schedule lives on the machines, not in the coordinator, so it is pinned by unit tests instead of observed by waiting. The architecture test checks this table against the code.
 
-| Constant                     | Value (ms) | Why                                                                                                                       |
-| ---------------------------- | ---------: | ------------------------------------------------------------------------------------------------------------------------- |
-| `SENDER_GRACE_MS`            |      30000 | A sender that vanished gets this long to come back before the receiver closes.                                            |
-| `STREAM_START_TIMEOUT_MS`    |      12000 | The sender waits 6 s for the offer and 6 s for the connection, so the receiver never gives up first.                      |
-| `STREAM_STALL_AFTER_MS`      |       5000 | How long neither a clock pong nor a frame (with `frameKeepalive`: no frame) may arrive before the link counts as stalled. |
-| `STREAM_STALL_FAIL_AFTER_MS` |      15000 | How long a stalled stream may stay stalled before it is ended.                                                            |
+| Constant                     | Value (ms) | Why                                                                                                                        |
+| ---------------------------- | ---------: | -------------------------------------------------------------------------------------------------------------------------- |
+| `SENDER_GRACE_MS`            |      30000 | How long the TV says why a stream failed before the receiver closes, and how long a receiver with no sender waits for one. |
+| `STREAM_START_TIMEOUT_MS`    |      12000 | The sender waits 6 s for the offer and 6 s for the connection, so the receiver never gives up first.                       |
+| `STREAM_START_REFUSE_MS`     |       5000 | An owner that showed no picture in time is refused this long, so that another sender that waits is taken first.            |
+| `STREAM_STALL_AFTER_MS`      |       5000 | How long neither a clock pong nor a frame (with `frameKeepalive`: no frame) may arrive before the link counts as stalled.  |
+| `STREAM_STALL_FAIL_AFTER_MS` |      15000 | How long a stalled stream may stay stalled before it is ended.                                                             |
 
 ### Stream Stages and Failures
 
@@ -113,9 +114,11 @@ A stream session moves `starting` -> `live` on its first rendered frame, `live` 
 | `sender-failed`     | The owner sent `STOP` with `reason` `failed`: its own capture or encoder failed.                  |
 | `stall-timeout`     | The stream stayed stalled for `STREAM_STALL_FAIL_AFTER_MS`.                                       |
 
-The start bound belongs to the owner's run of starts, not to one of them: it is armed by the first start without a picture and left alone by the ones that follow, so an owner that keeps starting loses the stream, and with it the ownership, when it passes.
+**Every failure closes the receiver after `SENDER_GRACE_MS`, whoever is connected.** The state says so by itself: while `streamFailure` is set, the TV shows its line and the leave timer runs. The receiver owns those 30 seconds. A sender that connects or leaves, a `STREAM_STOP` and a `STOP` with `failed` change neither the line nor the timer, so a sender's own failure that races one the receiver found gives one line and one close. Only a `STREAM_START` takes the line's place, and a plain `STOP` closes at once.
 
-`sender-failed` is the one failure that also closes the receiver. The machine remembers it (`closing`) and arms the sender grace, so that the TV can say why: a sender that then disconnects neither shortens nor extends it, and one that connects or starts a stream calls it off.
+**A clean ending closes the receiver at once, whoever else is connected**: the owner's `STREAM_STOP` (answered first), its plain `STOP`, or its disconnect on purpose. A second sender with nothing to show does not keep a bare glyph on the TV.
+
+**The start deadline belongs to the owner, not to a stream** (`startDeadline`). Its first start without a picture arms it, and it lasts until a picture is shown, that owner leaves or it passes. A stream of the owner that fails does not clear it and its next start takes it up, so an owner that keeps starting loses the stream when it passes. That owner is then refused with `start-refused` for `STREAM_START_REFUSE_MS`, while any other sender is taken. `STREAM_STOP` is no way around it: that closes the receiver.
 
 A session can fail to hear its own link: a stall before the first picture is nothing the machine acts on, so a session whose link is down says so again once it has rendered.
 
@@ -149,11 +152,12 @@ sequenceDiagram
     Sender->>Receiver: STREAM_STATS {requestId}
     Receiver->>Sender: STREAM_METRICS {sessionId, mode, state, metrics, requestId}
     Sender->>Receiver: STREAM_STOP {requestId}
-    Receiver->>Stream: stop() (closes PeerConnection, VideoDecoder, AudioDecoder, audio sink, WebGL2/WebGPU, frames, HUD)
     Receiver->>Sender: STATUS {phase: 'ready', stream: null, streamFailure: null, protocol, display, version, requestId}
+    Receiver->>Stream: stop() (closes PeerConnection, VideoDecoder, AudioDecoder, audio sink, WebGL2/WebGPU, frames, HUD)
+    Receiver->>Receiver: closes the Cast application
 ```
 
-A stream that fails (table above) is torn down the same way, and the `STATUS` broadcast that follows carries `streamFailure` with its reason.
+A stream that fails (table above) is torn down the same way, but the receiver stays for 30 seconds, and the `STATUS` broadcast that follows carries `streamFailure` with its reason.
 
 ## The Hot Path
 
@@ -247,7 +251,7 @@ src/
 │   ├── display.ts           # The screen in physical pixels, read once at start for STATUS
 │   ├── receiverState.ts     # Receiver life cycle state, events and effects as data, plus the schedule constants
 │   ├── receiverReducer.ts   # reduceReceiver: the pure, total life cycle machine (system, sender and command events)
-│   ├── receiverStreamReducer.ts # Stream transitions: ownership, generations, start and stall bounds, failure reasons
+│   ├── receiverStreamReducer.ts # Stream transitions: ownership, generations, the owner's start deadline, the stall bound, failures
 │   ├── receiverProbeReducer.ts # Probe transitions: shared run, waiter cap, healthy-report cache, cancelling for a stream
 │   ├── receiverView.ts      # Pure projections: status line, the screen without a picture, STATUS snapshot and message
 │   ├── report.ts            # Report schema, section names, deepFreeze, cycle-safe JSON conversion
@@ -297,7 +301,7 @@ src/
 │   └── screen.ts            # Receiver status line and visibility
 ├── css/
 │   ├── dish-tokens.css      # Generated design tokens, a byte copy from dish-design; the build ships the ones screen.css uses
-│   └── screen.css           # TV-safe layout shared by both pages, every colour a token
+│   └── screen.css           # TV-safe layout shared by both pages, every colour a token but the black behind a picture
 └── test/                    # Fakes for the browser scope, Cast runtime, screen and timers, plus the seeded Mulberry32 fuzz PRNG
 e2e/
 ├── support/server.ts        # Serves dist/ and decodes reports
@@ -359,7 +363,7 @@ tools/
 - **Bounded sections and probe cancellation**: Each probe section has ten seconds (`DEFAULT_PROBE_TIMING.sectionTimeoutMs`) and receives a per-section `ProbeCancelSignal` linked to the probe-wide `ProbeCancelController`. A section that throws or times out is recorded with its error and cancelled; cancelling the probe on receiver shutdown or a stream start aborts remaining sections immediately.
 - **Resource cleanup**: Every timer and animation frame is cleared in `finally` or on cancellation; `collectWebGl` releases its temporary context via `WEBGL_lose_context`; `collectAudio` bounds both `resume()` (1 second) and `close()` and skips the settle delay if resume failed; `encodeReport` acquires both stream locks up front, aborts/cancels both sides on error and releases locks in `finally`; receiver shutdown clears leave timers and unsubscribes all CAF listeners.
 - **A session takes down only what it put up**: Two sessions can overlap for a moment (a restart, a stop during a start, an owner that drops while another sender starts). The stage has no way to clear it; every mount returns a handle that removes its own element, so a superseded or failed session cannot blank the one after it.
-- **One writer, bounded waits**: The receiver's state has one writer (the coordinator's dispatch loop), and every wait has a bound the life cycle machine owns: 30 seconds of sender grace, 12 seconds for a stream to render its first frame and 15 seconds in the stalled stage.
+- **One writer, bounded waits**: The receiver's state has one writer (the coordinator's dispatch loop), and every wait has a bound the life cycle machine owns: 30 seconds for a failure's line or for a sender to come, 12 seconds for an owner to show its first picture, 5 seconds of refusal after that and 15 seconds in the stalled stage.
 - **Deep-frozen outputs**: Reports, section outcomes, parsed commands, outgoing messages and adapter ports are deeply frozen (`deepFreeze` / `Object.freeze`).
 - **Text-only DOM writes**: `textContent`, `createElement`, `replaceChildren` and `append` only (enforced by ESLint `no-restricted-properties`).
 - **CSP, referrer isolation and minimal CAF boot**: Both HTML pages enforce strict `<meta http-equiv="Content-Security-Policy">` and `<meta name="referrer" content="no-referrer">` policies, and the receiver starts CAF with `skipPlayersLoad: true` and `disableIdleTimeout: true`.
@@ -398,7 +402,6 @@ The architecture test checks that every rule or option named at the start of an 
 
 Each entry names the decided shape, so a future change lands on it instead of reopening it.
 
-- **The failure notice stays until the next `STREAM_START` or `STREAM_STOP`.** A timed dismissal would be a `NoticeDismissed` event raised by a cold timer the machine arms.
 - **Sender fallback.** The receiver reports why a stream failed; choosing another mode stays with the sender. `unsupported` means the same mode cannot work on this device.
 - **No allocation ratchet for the frame path.** The laws cover callbacks into the receiver and timers. The decided shape for allocations is an allowance list per hot function that can only shrink, as Satellite's lock laws do for locks.
 - **The first picture is not checked on Cast hardware.** In `webrtc-media` a stream is `live` when the video element has its first picture (its one-shot `loadeddata` event or the first `requestVideoFrameCallback` frame, whichever comes first), so the glyph never gives way to an empty screen and a stream whose media never flows ends with `start-timeout`. This is tested in desktop Chromium only.

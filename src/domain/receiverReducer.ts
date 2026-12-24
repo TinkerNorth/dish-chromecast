@@ -25,10 +25,10 @@ import {
     reduceStreamIce,
     reduceStreamRendering,
     reduceStreamStart,
+    reduceStreamStallTimedOut,
     reduceStreamStartFailed,
-    reduceStreamStop,
+    reduceStreamStartTimedOut,
     reduceStreamSyncDelay,
-    reduceStreamTimedOut,
     refuseNonOwner
 } from './receiverStreamReducer';
 import {
@@ -38,23 +38,35 @@ import {
 } from './senderPresence';
 
 /**
- * Stop the receiver: drop the cached report, clear the grace close, tear down
- * any stream, cancel a probe in flight and release the Cast listeners.
+ * Stop the receiver: drop the cached report, clear the pending close and the
+ * start deadline, tear down any stream, cancel a probe in flight and release
+ * the Cast listeners.
  * @param state - Current state.
  * @param closeApplication - Whether to also ask Cast to close the application.
+ * @param first - Effects to run before anything is released.
  * @returns Reduction into the stopped state.
  */
-function shutDown(state: ReceiverState, closeApplication: boolean): Reduction {
+function shutDown(
+    state: ReceiverState,
+    closeApplication: boolean,
+    first: readonly ReceiverEffect[] = []
+): Reduction {
     const stopped = endStream(
         withState(state, {
             cachedReport: null,
             lifecycle: 'stopped',
             probe: 'idle',
-            probeWaiters: Object.freeze([])
+            probeWaiters: Object.freeze([]),
+            startDeadline: null
         }),
         null
     );
-    const effects: ReceiverEffect[] = [clearTimer('leave'), ...stopped.effects];
+    const effects: ReceiverEffect[] = [
+        ...first,
+        clearTimer('leave'),
+        clearTimer('start'),
+        ...stopped.effects
+    ];
 
     if (state.probe !== 'idle') {
         effects.push({ type: 'CancelProbe' });
@@ -70,53 +82,96 @@ function shutDown(state: ReceiverState, closeApplication: boolean): Reduction {
 }
 
 /**
- * Apply a sender presence decision on top of a reduction: close at once,
- * close after the grace period, or stay and forget any pending close.
- * @param current - Reduction so far.
+ * Apply a sender presence decision: close at once, close after the grace
+ * period, or stay and forget any pending close. While the TV says why a stream
+ * failed, its close is already due and nobody's presence moves it.
+ * @param state - Current state.
  * @param action - Presence decision.
  * @returns Reduction with the presence decision applied.
  */
-function withPresence(current: Reduction, action: PresenceAction): Reduction {
-    if (action === 'close-now') {
-        const stopped = shutDown(current.state, true);
-
-        return reduction(stopped.state, [
-            ...current.effects,
-            ...stopped.effects
-        ]);
+function applyPresence(
+    state: ReceiverState,
+    action: PresenceAction
+): Reduction {
+    if (state.streamFailure !== null) {
+        return reduction(state);
     }
 
-    return reduction(current.state, [
-        ...current.effects,
+    if (action === 'close-now') {
+        return shutDown(state, true);
+    }
+
+    return reduction(state, [
         action === 'stay' ? clearTimer('leave') : armLeaveTimer()
     ]);
 }
 
 /**
  * Handle STOP: close at once, or, when the owner says it failed, end its
- * stream with that reason and close once the TV has shown it for the grace
- * period.
+ * stream with that reason. A sender that says so after the stream has failed
+ * changes nothing: the TV already says why, and closes on its own.
  * @param state - Current state.
  * @param reason - Why the sender stops, or null.
  * @returns Reduction.
  */
 function reduceStop(state: ReceiverState, reason: 'failed' | null): Reduction {
-    return reason === null || state.session === null
-        ? shutDown(state, true)
-        : failStream(
-              withState(state, { closing: true }),
-              state.session,
-              'sender-failed',
-              null,
-              [armLeaveTimer()]
-          );
+    if (reason === 'failed') {
+        if (state.session !== null) {
+            return failStream(state, state.session, 'sender-failed');
+        }
+
+        if (state.streamFailure !== null) {
+            return reduction(state);
+        }
+    }
+
+    return shutDown(state, true);
 }
 
 /**
- * Handle a sender leaving: the stream ends when its owner left or no sender
- * remains, then the presence decision is applied. An owner that disconnected
- * on purpose ends it cleanly; one that vanished leaves the reason on the TV.
- * A receiver that is closing already closes when it said it would.
+ * Handle STREAM_STOP: answer with the resulting STATUS, and close at once when
+ * it ended a stream. Without one there is nothing to stop, and a line that says
+ * why the last one failed stays.
+ * @param state - Current state.
+ * @param senderId - Requesting sender id.
+ * @param requestId - Correlation id of the request.
+ * @returns Reduction.
+ */
+function reduceStreamStop(
+    state: ReceiverState,
+    senderId: string,
+    requestId: string | null
+): Reduction {
+    const reply: ReceiverEffect = { requestId, senderId, type: 'ReplyStatus' };
+
+    return state.session === null
+        ? reduction(state, [reply])
+        : shutDown(state, true, [reply]);
+}
+
+/**
+ * Forget the start deadline of a sender that left.
+ * @param state - Current state.
+ * @param senderId - Sender that left, or null when Cast did not say.
+ * @returns Reduction.
+ */
+function forgetStartDeadline(
+    state: ReceiverState,
+    senderId: string | null
+): Reduction {
+    if (senderId === null || state.startDeadline?.senderId !== senderId) {
+        return reduction(state);
+    }
+
+    return reduction(withState(state, { startDeadline: null }), [
+        clearTimer('start')
+    ]);
+}
+
+/**
+ * Handle a sender leaving. When the owner left, or no sender remains, a stream
+ * ends: at once and with the receiver when it left on purpose, with the reason
+ * on the TV when it vanished. Otherwise the presence decision is applied.
  * @param state - Current state.
  * @param event - Sender departure details.
  * @returns Reduction.
@@ -125,27 +180,26 @@ function reduceSenderDisconnected(
     state: ReceiverState,
     event: Extract<ReceiverEvent, { readonly type: 'SenderDisconnected' }>
 ): Reduction {
-    const { closing, session } = state;
-
-    if (closing) {
-        return reduction(state);
-    }
-
-    const action = decideWhenSenderLeaves(event.remainingSenders, event.reason);
+    const { reason, remainingSenders, senderId } = event;
+    const { effects, state: next } = forgetStartDeadline(state, senderId);
+    const { session } = next;
+    let left: Reduction;
 
     if (
         session === null ||
-        (event.senderId !== session.ownerId && event.remainingSenders > 0)
+        (senderId !== session.ownerId && remainingSenders > 0)
     ) {
-        return withPresence(reduction(state), action);
+        left = applyPresence(
+            next,
+            decideWhenSenderLeaves(remainingSenders, reason)
+        );
+    } else if (reason === 'requested') {
+        left = shutDown(next, true);
+    } else {
+        left = failStream(next, session, 'connection-failed');
     }
 
-    return withPresence(
-        event.reason === 'requested'
-            ? endStream(state, null)
-            : failStream(state, session, 'connection-failed'),
-        action
-    );
+    return reduction(left.state, [...effects, ...left.effects]);
 }
 
 /**
@@ -193,7 +247,10 @@ function reduceCommand(
                 ])
             );
         case 'STREAM_STOP':
-            return reduceStreamStop(state, senderId, command.requestId);
+            return (
+                refuseNonOwner(state, senderId, command.requestId) ??
+                reduceStreamStop(state, senderId, command.requestId)
+            );
         case 'STREAM_SYNC_DELAY':
             return reduceStreamSyncDelay(state, senderId, command);
     }
@@ -217,8 +274,8 @@ function reduceLiveEvent(
 
     switch (event.type) {
         case 'CastReady':
-            return withPresence(
-                reduction(withState(state, { lifecycle: 'ready' })),
+            return applyPresence(
+                withState(state, { lifecycle: 'ready' }),
                 decideAtReady(event.senders)
             );
         case 'CommandReceived':
@@ -235,10 +292,7 @@ function reduceLiveEvent(
         case 'LeaveGraceElapsed':
             return shutDown(state, true);
         case 'SenderConnected':
-            return reduction(
-                state.closing ? withState(state, { closing: false }) : state,
-                [clearTimer('leave')]
-            );
+            return applyPresence(state, 'stay');
         case 'SenderDisconnected':
             return reduceSenderDisconnected(state, event);
         case 'ShutdownRequested':
@@ -272,21 +326,11 @@ function reduceWorkEvent(
         case 'StreamRendering':
             return reduceStreamRendering(state, event.generation);
         case 'StreamStallTimedOut':
-            return reduceStreamTimedOut(
-                state,
-                event.generation,
-                'stalled',
-                'stall-timeout'
-            );
+            return reduceStreamStallTimedOut(state, event.generation);
         case 'StreamStartFailed':
             return reduceStreamStartFailed(state, event);
         case 'StreamStartTimedOut':
-            return reduceStreamTimedOut(
-                state,
-                state.generation,
-                'starting',
-                'start-timeout'
-            );
+            return reduceStreamStartTimedOut(state);
     }
 }
 

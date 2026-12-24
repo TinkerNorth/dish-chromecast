@@ -21,7 +21,8 @@ import { DISH_NAMESPACE } from '../src/domain/protocol';
 import {
     openReceiver,
     sentMessages,
-    useReceiverServer
+    useReceiverServer,
+    expectClosed
 } from './receiver.helpers';
 
 useReceiverServer();
@@ -928,8 +929,6 @@ test('streams WebCodecs DC with render auto, unordered video-u, pinned HUD, STRE
     }, DISH_NAMESPACE);
 
     await expect(page.locator('#streamOverlay')).toBeHidden();
-    await expect(page.locator('#streamStage')).toBeHidden();
-    await expect(page.locator('#screen')).toBeVisible();
-    await expect(page.locator('#status')).toBeEmpty();
+    await expectClosed(page);
     guards.assertClean();
 });

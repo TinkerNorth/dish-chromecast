@@ -20,6 +20,8 @@ The SDK is loaded by the receiver page only; the probe page loads nothing from o
 
 It is a generated file, copied byte for byte. Replace it with a newer copy; never edit it here.
 
+One colour is not in it yet: the black around a picture, named once in `src/css/screen.css` (`.streamStage`). It is the design's `picture-ground` role. When a newer copy brings `--dish-picture-ground`, the stylesheet takes it from there, and `src/__tests__/architecture.test.ts` fails until it does.
+
 That file is LGPL-3.0-or-later and this project is GPL-2.0-or-later; the two go together under version 3 of the GPL or later, so a build that contains the file is distributed on those terms.
 
 The texts of version 3 are in [`COPYING.GPL3`](COPYING.GPL3) and [`COPYING.LGPL3`](COPYING.LGPL3). Every build carries them in `dist/` as `COPYING.GPL3.txt` and `COPYING.LGPL3.txt`, next to this project's own license (`LICENSE.txt`) and `NOTICES.txt`, which names the source and repeats the license and copyright lines of the token file's header. The hosted pages and the release archive are that folder.

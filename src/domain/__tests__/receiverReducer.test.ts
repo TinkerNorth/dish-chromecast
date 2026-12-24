@@ -30,10 +30,10 @@ const ARM_LEAVE: ReceiverEffect = {
 };
 
 const CLEAR_LEAVE: ReceiverEffect = { timer: 'leave', type: 'ClearTimer' };
+const CLEAR_START: ReceiverEffect = { timer: 'start', type: 'ClearTimer' };
 
 const STOP_STREAM: readonly ReceiverEffect[] = [
     { type: 'StopOverlay' },
-    { timer: 'start', type: 'ClearTimer' },
     { timer: 'stall', type: 'ClearTimer' },
     { type: 'StopStream' }
 ];
@@ -194,25 +194,19 @@ describe('receiver machine: STOP because the sender failed', () => {
         }
     );
 
-    test('does not close under a sender that connects or starts meanwhile, and closes as ever after it', () => {
-        const connected = reduceReceiver(failed(), { type: 'SenderConnected' });
+    test('does not close under a sender that starts meanwhile, and closes as ever after it', () => {
         const started = reduceReceiver(failed(), received('s2', START_COMMAND));
 
-        expect(connected.effects).toEqual([CLEAR_LEAVE]);
-        expect(connected.state.streamFailure?.reason).toBe('sender-failed');
         expect(started.effects).toContainEqual(CLEAR_LEAVE);
         expect(started.state.session?.ownerId).toBe('s2');
-
-        for (const { state } of [connected, started]) {
-            expect(
-                reduceReceiver(state, {
-                    reason: 'requested',
-                    remainingSenders: 0,
-                    senderId: 's2',
-                    type: 'SenderDisconnected'
-                }).state.lifecycle
-            ).toBe('stopped');
-        }
+        expect(
+            reduceReceiver(started.state, {
+                reason: 'requested',
+                remainingSenders: 0,
+                senderId: 's2',
+                type: 'SenderDisconnected'
+            }).state.lifecycle
+        ).toBe('stopped');
     });
 
     test('closes at once like any STOP when there is no stream, and is refused to a sender that does not own it', () => {
@@ -300,6 +294,7 @@ describe('receiver machine: life cycle and senders', () => {
         expect(onPurpose.state.lifecycle).toBe('stopped');
         expect(onPurpose.effects).toEqual([
             CLEAR_LEAVE,
+            CLEAR_START,
             ...STOP_STREAM,
             { type: 'ReleaseListeners' },
             { type: 'StopApplication' }
@@ -332,7 +327,7 @@ describe('receiver machine: life cycle and senders', () => {
 
         expect(ownerLeft.state.session).toBeNull();
         expect(ownerLeft.state.generation).toBe(2);
-        expect(ownerLeft.effects).toEqual([...STOP_STREAM, CLEAR_LEAVE]);
+        expect(ownerLeft.effects).toEqual([...STOP_STREAM, ARM_LEAVE]);
         expect(lastLeft.state.session).toBeNull();
         expect(lastLeft.effects).toEqual([...STOP_STREAM, ARM_LEAVE]);
         expect(otherLeft.state.session?.sessionId).toBe('s-1');
@@ -361,9 +356,8 @@ describe('receiver machine: life cycle and senders', () => {
         expect(left('requested', 0).state.streamFailure).toBeNull();
         expect(left('requested', 1).state.streamFailure).toBeNull();
         expect(left('requested', 1).state.session).toBeNull();
-        expect(left('requested', 1).effects).toEqual([
-            ...STOP_STREAM,
-            CLEAR_LEAVE
+        expect(left('requested', 1).effects.slice(-1)).toEqual([
+            { type: 'StopApplication' }
         ]);
     });
 
@@ -406,6 +400,7 @@ describe('receiver machine: life cycle and senders', () => {
         expect(idle.state.lifecycle).toBe('stopped');
         expect(idle.effects).toEqual([
             CLEAR_LEAVE,
+            CLEAR_START,
             ...STOP_STREAM,
             { type: 'ReleaseListeners' }
         ]);
@@ -418,6 +413,7 @@ describe('receiver machine: life cycle and senders', () => {
         });
         expect(busy.effects.slice(1)).toEqual([
             CLEAR_LEAVE,
+            CLEAR_START,
             ...STOP_STREAM,
             { type: 'CancelProbe' },
             { type: 'ReleaseListeners' }
@@ -602,6 +598,7 @@ describe('receiver machine: commands', () => {
         expect(result.state.lifecycle).toBe('stopped');
         expect(result.effects).toEqual([
             CLEAR_LEAVE,
+            CLEAR_START,
             ...STOP_STREAM,
             { type: 'CancelProbe' },
             { type: 'ReleaseListeners' },
@@ -613,7 +610,7 @@ describe('receiver machine: commands', () => {
 describe('receiver machine: totality', () => {
     test('every state-event pair is total: a frozen reduction always comes back', () => {
         const lifecycles = ['created', 'ready', 'starting', 'stopped'];
-        const probes = ['idle', 'pending', 'running'];
+        const probes = ['idle', 'running'];
         const stages = ['live', 'stalled', 'starting'];
 
         for (const [name, state] of everyState()) {

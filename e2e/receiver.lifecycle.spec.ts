@@ -14,7 +14,7 @@ import {
 
 useReceiverServer();
 
-test('starts CAF on the Dish Cast namespace before start, registers listeners first and shows Ready', async ({
+test('starts CAF on the Dish Cast namespace before start, registers listeners first and shows the glyph without a line', async ({
     page
 }) => {
     const guards = await openReceiver(page);
@@ -45,6 +45,7 @@ test('starts CAF on the Dish Cast namespace before start, registers listeners fi
         window.__testCast?.emit('ready', {});
     });
 
+    await expect(page.locator('#screen svg.glyph')).toBeVisible();
     await expect(page.locator('#status')).toBeEmpty();
     expect(
         guards.requestedUrls.filter((url) =>

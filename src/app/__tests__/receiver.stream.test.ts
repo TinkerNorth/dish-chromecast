@@ -176,7 +176,7 @@ describe('createReceiver streaming', () => {
             senderId: 's1'
         });
         expect(stream.stopCalls()).toBe(1);
-        expect(screen.hiddenStates.slice(-1)).toEqual([false]);
+        expect(cast.stopCalls()).toBe(1);
         expect(cast.sent[7]?.message).toEqual({
             display: { height: 1080, width: 1920 },
             phase: 'ready',
@@ -305,10 +305,13 @@ describe('createReceiver streaming', () => {
             data: { requestId: 'mp-stop', type: 'STREAM_STOP' },
             senderId: 's1'
         });
-        expect(midProbeStop.screen.statuses.slice(-1)).toEqual(['']);
+        expect(midProbeStop.cast.stopCalls()).toBe(1);
+
+        const sentAtStop = midProbeStop.cast.sent.length;
+
         deferredProbe.resolve(REPORT);
         await flush();
-        expect(midProbeStop.screen.statuses.slice(-1)).toEqual(['']);
+        expect(midProbeStop.cast.sent).toHaveLength(sentAtStop);
 
         cast.deliver({
             data: { requestId: 'pr1', type: 'PROBE' },
@@ -444,7 +447,7 @@ describe('createReceiver streaming', () => {
             data: {
                 requestId: 'ans-fail',
                 sdp: 'v=0',
-                sessionId: 's-2',
+                sessionId: 's-1',
                 type: 'STREAM_ANSWER'
             },
             senderId: 's1'
@@ -453,7 +456,7 @@ describe('createReceiver streaming', () => {
             data: {
                 candidate: null,
                 requestId: 'ice-fail',
-                sessionId: 's-2',
+                sessionId: 's-1',
                 type: 'STREAM_ICE'
             },
             senderId: 's1'

@@ -144,6 +144,18 @@ export async function openReceiver(page: Page): Promise<PageGuards> {
 }
 
 /**
+ * Expect the receiver to have asked Cast to close it, once, with no picture
+ * left on its stage.
+ * @param page - Playwright page.
+ */
+export async function expectClosed(page: Page): Promise<void> {
+    await expect(page.locator('#streamStage')).toBeHidden();
+    await expect
+        .poll(async () => page.evaluate(() => window.__testCast?.stops()))
+        .toBe(1);
+}
+
+/**
  * Read what the receiver sent so far.
  * @param page - Playwright page.
  * @returns The sent messages.

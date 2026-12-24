@@ -9,9 +9,11 @@ import type {
 } from './protocol';
 import { cancelProbe, sendError } from './receiverProbeReducer';
 import {
+    armLeaveTimer,
     clearTimer,
     reduction,
     STREAM_STALL_FAIL_AFTER_MS,
+    STREAM_START_REFUSE_MS,
     STREAM_START_TIMEOUT_MS,
     withState,
     type ReceiverEffect,
@@ -22,10 +24,10 @@ import {
 
 const INACTIVE_SESSION = 'unknown or inactive stream session';
 const NOT_OWNER = 'stream is owned by another sender';
+const START_REFUSED = 'no picture in time, start again later';
 
 const STOP_STREAM_EFFECTS: readonly ReceiverEffect[] = Object.freeze([
     { type: 'StopOverlay' },
-    clearTimer('start'),
     clearTimer('stall'),
     { type: 'StopStream' }
 ]);
@@ -91,16 +93,15 @@ function requireSession(
 
 /**
  * End the current stream, if any: every stream generation is retired, the
- * engine is stopped and the stream timers and HUD are cleared.
+ * engine is stopped and the stall timer and HUD are cleared. The start
+ * deadline belongs to the owner, not to the stream, and runs on.
  * @param state - Current state.
  * @param streamFailure - Why the stream failed, or null for a clean end.
- * @param after - Effects to run after the teardown.
  * @returns Reduction.
  */
 export function endStream(
     state: ReceiverState,
-    streamFailure: StreamFailure | null,
-    after: readonly ReceiverEffect[] = []
+    streamFailure: StreamFailure | null
 ): Reduction {
     return reduction(
         withState(state, {
@@ -108,12 +109,13 @@ export function endStream(
             session: null,
             streamFailure
         }),
-        [...STOP_STREAM_EFFECTS, ...after]
+        STOP_STREAM_EFFECTS
     );
 }
 
 /**
- * End the current stream as failed.
+ * End the current stream as failed: the TV says why, and the receiver closes
+ * after the grace period, whoever is connected.
  * @param state - Current state.
  * @param session - The failing session.
  * @param reason - Machine-readable failure reason.
@@ -128,18 +130,38 @@ export function failStream(
     message: string | null = null,
     after: readonly ReceiverEffect[] = []
 ): Reduction {
-    return endStream(
+    const ended = endStream(
         state,
-        Object.freeze({ message, reason, sessionId: session.sessionId }),
-        after
+        Object.freeze({ message, reason, sessionId: session.sessionId })
     );
+
+    return reduction(ended.state, [
+        ...ended.effects,
+        armLeaveTimer(),
+        ...after
+    ]);
 }
 
 /**
- * Handle STREAM_START: refuse a second sender, otherwise open a new
- * generation-scoped session owned by the sender and cancel a probe. The bound
- * on the start runs from the first one without a picture, so that an owner
- * that keeps starting cannot hold the TV.
+ * Build the effect that bounds a start, or the refusal that follows it.
+ * @param delayMs - Length of the bound.
+ * @returns ArmTimer effect for the start timer.
+ */
+function armStartTimer(delayMs: number): ReceiverEffect {
+    return {
+        delayMs,
+        event: { type: 'StreamStartTimedOut' },
+        timer: 'start',
+        type: 'ArmTimer'
+    };
+}
+
+/**
+ * Handle STREAM_START: refuse a second sender, and one whose start deadline
+ * has just passed; otherwise open a new generation-scoped session owned by the
+ * sender, cancel a probe and forget a pending close. The deadline runs from
+ * the owner's first start without a picture, so that one that keeps starting
+ * cannot hold the TV.
  * @param state - Current state.
  * @param senderId - Requesting sender id.
  * @param command - STREAM_START command.
@@ -156,6 +178,19 @@ export function reduceStreamStart(
         return refusal;
     }
 
+    const isBound = state.startDeadline?.senderId === senderId;
+
+    if (isBound && state.startDeadline.elapsed) {
+        return reduction(state, [
+            sendError(
+                senderId,
+                command.requestId,
+                START_REFUSED,
+                'start-refused'
+            )
+        ]);
+    }
+
     const generation = state.generation + 1;
     const sessionId = `s-${String(generation)}`;
 
@@ -164,25 +199,16 @@ export function reduceStreamStart(
         ...probe.effects,
         { type: 'StopOverlay' },
         clearTimer('stall'),
+        clearTimer('leave'),
         { command, generation, senderId, sessionId, type: 'StartStream' }
     ];
 
-    if (state.session?.stage !== 'starting') {
-        effects.push({
-            delayMs: STREAM_START_TIMEOUT_MS,
-            event: { type: 'StreamStartTimedOut' },
-            timer: 'start',
-            type: 'ArmTimer'
-        });
-    }
-
-    if (state.closing) {
-        effects.push(clearTimer('leave'));
+    if (!isBound) {
+        effects.push(armStartTimer(STREAM_START_TIMEOUT_MS));
     }
 
     return reduction(
         withState(probe.state, {
-            closing: false,
             generation,
             session: Object.freeze({
                 generation,
@@ -192,6 +218,9 @@ export function reduceStreamStart(
                 sessionId,
                 stage: 'starting'
             }),
+            startDeadline: isBound
+                ? state.startDeadline
+                : Object.freeze({ elapsed: false, senderId }),
             streamFailure: null
         }),
         effects
@@ -293,25 +322,6 @@ export function reduceStreamSyncDelay(
 }
 
 /**
- * Handle STREAM_STOP: end the stream cleanly, forget any failure notice and
- * answer with the resulting STATUS.
- * @param state - Current state.
- * @param senderId - Requesting sender id.
- * @param requestId - Correlation id of the request.
- * @returns Reduction.
- */
-export function reduceStreamStop(
-    state: ReceiverState,
-    senderId: string,
-    requestId: string | null
-): Reduction {
-    return (
-        refuseNonOwner(state, senderId, requestId) ??
-        endStream(state, null, [{ requestId, senderId, type: 'ReplyStatus' }])
-    );
-}
-
-/**
  * Return the session a generation-stamped stream event belongs to.
  * @param state - Current state.
  * @param generation - Generation the event was stamped with.
@@ -399,7 +409,10 @@ export function reduceStreamRendering(
         });
     }
 
-    return reduction(withStage(state, session, 'live'), effects);
+    return reduction(
+        withState(withStage(state, session, 'live'), { startDeadline: null }),
+        effects
+    );
 }
 
 /**
@@ -447,25 +460,46 @@ export function reduceStreamHealth(
 }
 
 /**
- * Handle an elapsed stream bound: a stream still starting, or still stalled,
- * when its timer fires is ended with the matching reason.
+ * Handle an elapsed start timer. The first time the owner's deadline has
+ * passed: its stream, if it has one, ends, and it is refused for a while. The
+ * second time that refusal is over.
  * @param state - Current state.
- * @param generation - Generation the timer was armed for.
- * @param stage - Stage the timer bounds.
- * @param reason - Failure reason when the bound is exceeded.
  * @returns Reduction.
  */
-export function reduceStreamTimedOut(
-    state: ReceiverState,
-    generation: number,
-    stage: 'stalled' | 'starting',
-    reason: 'stall-timeout' | 'start-timeout'
-): Reduction {
-    const session = currentSession(state, generation);
+export function reduceStreamStartTimedOut(state: ReceiverState): Reduction {
+    const { session, startDeadline } = state;
 
-    if (session?.stage !== stage) {
+    if (startDeadline === null) {
         return reduction(state);
     }
 
-    return failStream(state, session, reason);
+    if (startDeadline.elapsed) {
+        return reduction(withState(state, { startDeadline: null }));
+    }
+
+    const elapsed = withState(state, {
+        startDeadline: Object.freeze({ ...startDeadline, elapsed: true })
+    });
+    const refuse = armStartTimer(STREAM_START_REFUSE_MS);
+
+    return session === null
+        ? reduction(elapsed, [refuse])
+        : failStream(elapsed, session, 'start-timeout', null, [refuse]);
+}
+
+/**
+ * Handle an elapsed stall bound: a stream still stalled ends.
+ * @param state - Current state.
+ * @param generation - Generation the timer was armed for.
+ * @returns Reduction.
+ */
+export function reduceStreamStallTimedOut(
+    state: ReceiverState,
+    generation: number
+): Reduction {
+    const session = currentSession(state, generation);
+
+    return session?.stage === 'stalled'
+        ? failStream(state, session, 'stall-timeout')
+        : reduction(state);
 }

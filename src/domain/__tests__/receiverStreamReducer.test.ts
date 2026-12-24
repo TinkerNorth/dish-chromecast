@@ -12,9 +12,15 @@ import {
     startingState
 } from './receiverMachine.helpers';
 
+const ARM_LEAVE: ReceiverEffect = {
+    delayMs: 30_000,
+    event: { type: 'LeaveGraceElapsed' },
+    timer: 'leave',
+    type: 'ArmTimer'
+};
+
 const STOP_STREAM: readonly ReceiverEffect[] = [
     { type: 'StopOverlay' },
-    { timer: 'start', type: 'ClearTimer' },
     { timer: 'stall', type: 'ClearTimer' },
     { type: 'StopStream' }
 ];
@@ -84,6 +90,7 @@ describe('receiver machine: starting a stream', () => {
         expect(result.effects).toEqual([
             { type: 'StopOverlay' },
             { timer: 'stall', type: 'ClearTimer' },
+            { timer: 'leave', type: 'ClearTimer' },
             {
                 command: START_COMMAND,
                 generation: 1,
@@ -118,6 +125,7 @@ describe('receiver machine: starting a stream', () => {
         });
         expect(result.effects.map((effect) => effect.type)).toEqual([
             'StopOverlay',
+            'ClearTimer',
             'ClearTimer',
             'StartStream',
             'ArmTimer'
@@ -180,6 +188,7 @@ describe('receiver machine: starting a stream', () => {
         });
         expect(unsupported.effects).toEqual([
             ...STOP_STREAM,
+            ARM_LEAVE,
             {
                 message: {
                     code: 'unsupported',
@@ -389,33 +398,35 @@ describe('receiver machine: session commands', () => {
         }
     });
 
-    test('STREAM_STOP ends the stream, forgets the failure notice and answers with the status', () => {
+    test('STREAM_STOP answers with the status, ends the stream and closes the receiver', () => {
         const stopped = reduceReceiver(liveState(), received('s1', STOP));
-        const failed = run(startingState(), [
-            { type: 'StreamStartTimedOut' }
-        ]).state;
-        const acknowledged = reduceReceiver(failed, received('s2', STOP));
 
         expect(stopped.state.session).toBeNull();
         expect(stopped.state.generation).toBe(2);
         expect(stopped.effects).toEqual([
+            { requestId: 'stop-1', senderId: 's1', type: 'ReplyStatus' },
+            { timer: 'leave', type: 'ClearTimer' },
+            { timer: 'start', type: 'ClearTimer' },
             ...STOP_STREAM,
-            { requestId: 'stop-1', senderId: 's1', type: 'ReplyStatus' }
+            { type: 'ReleaseListeners' },
+            { type: 'StopApplication' }
         ]);
-        expect(failed.streamFailure).not.toBeNull();
-        expect(acknowledged.state.streamFailure).toBeNull();
     });
 
-    test('every start and every stop retires a generation, so session ids never repeat', () => {
+    test('every start and every failure retires a generation, so session ids never repeat', () => {
+        const failed: IncomingCommand = {
+            reason: 'failed',
+            requestId: null,
+            type: 'STOP'
+        };
         const result = run(readyState(), [
-            received('s1', STOP),
             received('s1', START_COMMAND),
-            received('s1', STOP),
+            received('s1', failed),
             received('s2', START_COMMAND)
         ]);
 
-        expect(result.state.generation).toBe(4);
-        expect(result.state.session?.sessionId).toBe('s-4');
+        expect(result.state.generation).toBe(3);
+        expect(result.state.session?.sessionId).toBe('s-3');
         expect(result.state.session?.ownerId).toBe('s2');
     });
 });
@@ -539,7 +550,7 @@ describe('receiver machine: a running stream', () => {
                     sessionId: 's-1'
                 });
                 expect(Object.isFrozen(result.state.streamFailure)).toBe(true);
-                expect(result.effects).toEqual(STOP_STREAM);
+                expect(result.effects).toEqual([...STOP_STREAM, ARM_LEAVE]);
             }
         }
     });
@@ -556,7 +567,16 @@ describe('receiver machine: a running stream', () => {
             reason: 'start-timeout',
             sessionId: 's-1'
         });
-        expect(timedOut.effects).toEqual(STOP_STREAM);
+        expect(timedOut.effects).toEqual([
+            ...STOP_STREAM,
+            ARM_LEAVE,
+            {
+                delayMs: 5000,
+                event: { type: 'StreamStartTimedOut' },
+                timer: 'start',
+                type: 'ArmTimer'
+            }
+        ]);
         expect(reduceReceiver(live, { type: 'StreamStartTimedOut' })).toEqual({
             effects: [],
             state: live
@@ -572,7 +592,7 @@ describe('receiver machine: a running stream', () => {
 
         expect(timedOut.state.session).toBeNull();
         expect(timedOut.state.streamFailure?.reason).toBe('stall-timeout');
-        expect(timedOut.effects).toEqual(STOP_STREAM);
+        expect(timedOut.effects).toEqual([...STOP_STREAM, ARM_LEAVE]);
         expect(
             reduceReceiver(live, { generation: 1, type: 'StreamStallTimedOut' })
         ).toEqual({ effects: [], state: live });

@@ -103,11 +103,7 @@ describe('createReceiver status broadcasts', () => {
             data: { requestId: 'stop-1', type: 'STREAM_STOP' },
             senderId: 's1'
         });
-        expect(lastBroadcast(rig)).toMatchObject({
-            phase: 'ready',
-            requestId: null,
-            stream: null
-        });
+        expect(cast.stopCalls()).toBe(1);
         expect(cast.sent.slice(-1)[0]?.message).toEqual({
             display: { height: 1080, width: 1920 },
             phase: 'ready',
@@ -118,7 +114,7 @@ describe('createReceiver status broadcasts', () => {
             type: 'STATUS',
             version: '0.1.0'
         });
-        expect(cast.broadcasts.map((entry) => entry.message)).toHaveLength(6);
+        expect(cast.broadcasts.map((entry) => entry.message)).toHaveLength(5);
         expect(
             cast.broadcasts.every((entry) => Object.isFrozen(entry.message))
         ).toBe(true);
@@ -225,7 +221,7 @@ describe('createReceiver when the PC goes away', () => {
         expect(rig.screen.statuses.slice(-1)).toEqual(['Connection lost']);
     });
 
-    test('a PC that disconnected on purpose leaves the glyph alone while another sender stays', async () => {
+    test('a PC that disconnected on purpose closes the receiver, also while another sender stays', async () => {
         const rig = setup();
 
         rig.cast.emitReady(2);
@@ -238,10 +234,9 @@ describe('createReceiver when the PC goes away', () => {
         });
 
         expect(rig.stream.stopCalls()).toBe(1);
-        expect(rig.cast.stopCalls()).toBe(0);
-        expect(rig.screen.hiddenStates.slice(-1)).toEqual([false]);
+        expect(rig.cast.stopCalls()).toBe(1);
+        expect(rig.timers.pending()).toBe(0);
         expect(rig.screen.statuses.slice(-1)).toEqual(['']);
-        expect(lastBroadcast(rig)).toMatchObject({ streamFailure: null });
     });
 });
 
@@ -259,7 +254,7 @@ describe('createReceiver stream bounds', () => {
         timers.fire(12_000);
 
         expect(stream.stopCalls()).toBe(1);
-        expect(timers.pending()).toBe(0);
+        expect(timers.pendingDelays()).toEqual([30_000, 5000]);
         expect(screen.statuses.slice(-1)).toEqual(["Couldn't show the screen"]);
         expect(lastBroadcast(rig)).toEqual({
             display: { height: 1080, width: 1920 },
@@ -289,11 +284,15 @@ describe('createReceiver stream bounds', () => {
             data: { requestId: 'ack', type: 'STREAM_STOP' },
             senderId: 's1'
         });
-        expect(screen.statuses.slice(-1)).toEqual(['']);
+        expect(screen.statuses.slice(-1)).toEqual(["Couldn't show the screen"]);
         expect(cast.sent.slice(-1)[0]?.message).toMatchObject({
             requestId: 'ack',
-            streamFailure: null
+            streamFailure: { reason: 'start-timeout' }
         });
+
+        timers.fire(30_000);
+        expect(cast.stopCalls()).toBe(1);
+        expect(timers.pending()).toBe(0);
     });
 
     test('the first frame lifts the start bound, and a late start timer changes nothing', async () => {
@@ -360,7 +359,7 @@ describe('createReceiver stream bounds', () => {
         decoder.stream.starts[0]?.onHealth('decoder-failed');
 
         expect(decoder.stream.stopCalls()).toBe(1);
-        expect(decoder.timers.pending()).toBe(0);
+        expect(decoder.timers.pendingDelays()).toEqual([12_000, 30_000]);
         expect(decoder.screen.statuses.slice(-1)).toEqual([
             "Couldn't show the screen"
         ]);
@@ -388,7 +387,7 @@ describe('createReceiver stream bounds', () => {
                 type: 'ERROR'
             }
         ]);
-        expect(rig.timers.pending()).toBe(0);
+        expect(rig.timers.pendingDelays()).toEqual([12_000, 30_000]);
         expect(rig.screen.statuses.slice(-1)).toEqual([
             "Couldn't show the screen"
         ]);

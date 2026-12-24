@@ -134,7 +134,9 @@ export function deriveBootFailureView(words: ScreenWords): ScreenView {
 export function deriveStatus(state: ReceiverState): StatusSnapshot {
     const { session } = state;
     let phase: ReceiverPhase =
-        state.lifecycle === 'ready' ? 'ready' : 'starting';
+        state.lifecycle === 'created' || state.lifecycle === 'starting'
+            ? 'starting'
+            : 'ready';
 
     if (session !== null) {
         phase = 'streaming';

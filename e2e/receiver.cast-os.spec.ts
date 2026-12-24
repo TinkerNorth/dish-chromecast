@@ -4,7 +4,8 @@ import {
     assertAllSectionsOk,
     openReceiver,
     sentMessages,
-    useReceiverServer
+    useReceiverServer,
+    expectClosed
 } from './receiver.helpers';
 
 const CHROME_90_CAST_OS_USER_AGENT =
@@ -170,7 +171,7 @@ test('refuses webcodecs-dc cleanly on a Chrome 90 Cast OS profile and still nego
                 )?.message['phase']
         )
         .toBe('ready');
-    await expect(page.locator('#status')).toBeEmpty();
+    await expectClosed(page);
     guards.assertClean();
 });
 

@@ -558,7 +558,7 @@ describe('createReceiver probing', () => {
         });
 
         cast.deliver({
-            data: { requestId: 'stop', type: 'STREAM_STOP' },
+            data: { reason: 'failed', type: 'STOP' },
             senderId: 'pc'
         });
         cast.deliver({

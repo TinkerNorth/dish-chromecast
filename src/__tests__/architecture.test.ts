@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { dependencies, devDependencies, homepage } from '../../package.json';
 import {
     STREAM_STALL_FAIL_AFTER_MS,
+    STREAM_START_REFUSE_MS,
     STREAM_START_TIMEOUT_MS
 } from '../domain/receiverState';
 import { SENDER_GRACE_MS } from '../domain/senderPresence';
@@ -364,19 +365,21 @@ describe('CastOS-safe stylesheets and assets', () => {
         }
     );
 
-    it('takes every colour in src/css from the design tokens, which stay the generated file', () => {
+    it('takes every colour in src/css from the design tokens, which stay the generated file, but for the one they do not have yet', () => {
         const tokens = 'src/css/dish-tokens.css';
+        const generated = readRepoFile(tokens);
+        const literals = listRepoFiles('src/css', (path) => path !== tokens)
+            .map(readRepoFile)
+            .flatMap(findColourLiterals);
 
-        for (const stylesheet of listRepoFiles('src/css', () => true)) {
-            if (stylesheet !== tokens) {
-                expect(
-                    findColourLiterals(readRepoFile(stylesheet)),
-                    stylesheet
-                ).toEqual([]);
-            }
-        }
-
-        expect(readRepoFile(tokens)).toContain('Do not edit by hand.');
+        // The black around a picture is the design's picture-ground: once the
+        // copied file has that token, the stylesheet takes it from there.
+        expect(literals).toEqual(
+            generated.includes('--dish-picture-ground')
+                ? []
+                : ['background: #000']
+        );
+        expect(generated).toContain('Do not edit by hand.');
     });
 
     it('ships only accounted-for public files', () => {
@@ -622,6 +625,7 @@ describe('documentation agrees with the code', () => {
         expect(rows).toEqual([
             ['`SENDER_GRACE_MS`', SENDER_GRACE_MS],
             ['`STREAM_START_TIMEOUT_MS`', STREAM_START_TIMEOUT_MS],
+            ['`STREAM_START_REFUSE_MS`', STREAM_START_REFUSE_MS],
             ['`STREAM_STALL_AFTER_MS`', STREAM_STALL_AFTER_MS],
             ['`STREAM_STALL_FAIL_AFTER_MS`', STREAM_STALL_FAIL_AFTER_MS]
         ]);

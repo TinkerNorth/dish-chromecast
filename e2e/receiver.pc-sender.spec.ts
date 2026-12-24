@@ -10,6 +10,7 @@ import { SENDER_GRACE_MS } from '../src/domain/senderPresence';
 import { STREAM_STALL_AFTER_MS } from '../src/domain/streamLiveness';
 import {
     deliver,
+    expectClosed,
     openReceiver,
     replyTo,
     sentMessages,
@@ -226,6 +227,23 @@ async function lastBroadcast(page: Page): Promise<unknown> {
     );
 }
 
+/**
+ * Read why the last stream ended from the newest STATUS sent to everyone.
+ * @param page - Playwright page.
+ * @returns The reason, or null when it names none.
+ */
+async function lastFailureReason(page: Page): Promise<unknown> {
+    const last = await lastBroadcast(page);
+    const failure: unknown =
+        typeof last === 'object' && last !== null
+            ? Reflect.get(last, 'streamFailure')
+            : null;
+
+    return typeof failure === 'object' && failure !== null
+        ? Reflect.get(failure, 'reason')
+        : null;
+}
+
 test('plays the PC sender flow without a data channel: version and display, picture and sound, refusals for a second sender, and STOP by the owner', async ({
     page
 }) => {
@@ -287,55 +305,34 @@ test('plays the PC sender flow without a data channel: version and display, pict
     guards.assertClean();
 });
 
-test('says so on the TV when the PC vanishes: stalled, ended with a reason, and closed 30 seconds after its Cast link is gone', async ({
+test('says so on the TV when the PC vanishes: stalled, ended with a reason, and closed 30 seconds later though another sender stays', async ({
     page
 }) => {
-    test.setTimeout(SENDER_GRACE_MS + 60_000);
+    test.setTimeout(120_000);
+    await page.clock.install();
 
-    const { guards, sessionId } = await startPcStream(page, [OWNER]);
+    const { guards } = await startPcStream(page, [OWNER, OTHER]);
     const status = page.locator('#status');
-    const vanishedAt = Date.now();
 
+    // Without pongs only the peer connection can tell. How soon Chrome calls
+    // it disconnected, and whether it gives up before the receiver's own bound
+    // on a stall does, depends on the machine: the TV says the same.
     await stopSender(page);
-
-    // Without pongs only the peer connection can tell. Chrome calls it
-    // disconnected after about 5 seconds without an answer.
-    await expect(status).toHaveText('Connection lost', { timeout: 10_000 });
+    await expect(status).toHaveText('Connection lost', { timeout: 40_000 });
     await expect(page.locator('#screen')).toBeVisible();
-    expect(Date.now() - vanishedAt).toBeGreaterThan(3000);
-    expect(await lastBroadcast(page)).toMatchObject({
-        phase: 'streaming',
-        stream: { sessionId, stage: 'stalled' },
-        streamFailure: null
-    });
-
-    // Chrome gives up about 10 seconds later, before the receiver's own
-    // 15 second bound on a stall.
     await expect
-        .poll(async () => lastBroadcast(page), {
-            timeout: STREAM_STALL_FAIL_AFTER_MS
-        })
-        .toMatchObject({ phase: 'ready' });
-    expect(await lastBroadcast(page)).toMatchObject({
-        phase: 'ready',
-        stream: null,
-        streamFailure: { reason: 'connection-failed', sessionId }
-    });
+        .poll(async () => lastBroadcast(page), { timeout: 40_000 })
+        .toMatchObject({ phase: 'ready', stream: null });
+    expect(['connection-failed', 'stall-timeout']).toContain(
+        await lastFailureReason(page)
+    );
     await expect(page.locator('#streamStage')).toBeHidden();
 
-    // The reason stays on the TV until the receiver closes itself.
-    await disconnectOwner(page, 'unknown');
-
-    const lostAt = Date.now();
-
+    await disconnectOwner(page, 'unknown', [OTHER]);
     await expect(status).toHaveText('Connection lost');
     expect(await page.evaluate(() => window.__testCast?.stops())).toBe(0);
-    await expect
-        .poll(async () => page.evaluate(() => window.__testCast?.stops()), {
-            timeout: SENDER_GRACE_MS + 5000
-        })
-        .toBe(1);
-    expect(Date.now() - lostAt).toBeGreaterThan(SENDER_GRACE_MS - 1000);
+    await page.clock.fastForward(SENDER_GRACE_MS);
+    await expectClosed(page);
     guards.assertClean();
 });
 
@@ -378,30 +375,79 @@ test('says it could not show the screen when the PC stops because it failed, and
 
     await stopSender(page);
     await disconnectOwner(page, 'requested_by_sender');
-    await page.clock.fastForward(SENDER_GRACE_MS - 5000);
+    await page.clock.fastForward(SENDER_GRACE_MS / 2);
     await expect(status).toHaveText("Couldn't show the screen");
     expect(await page.evaluate(() => window.__testCast?.stops())).toBe(0);
-    await page.clock.fastForward(5000);
-    expect(await page.evaluate(() => window.__testCast?.stops())).toBe(1);
+    await page.clock.fastForward(SENDER_GRACE_MS / 2);
+    await expectClosed(page);
     guards.assertClean();
 });
 
-test('ends the stream quietly when the PC disconnects on purpose while another sender stays', async ({
+for (const [how, leave] of [
+    [
+        'disconnects on purpose',
+        async (page: Page): Promise<void> =>
+            disconnectOwner(page, 'requested_by_sender', [OTHER])
+    ],
+    [
+        'stops its stream',
+        async (page: Page): Promise<void> =>
+            deliver(page, OWNER, { requestId: 'stop', type: 'STREAM_STOP' })
+    ]
+] as const) {
+    test(`closes at once when the PC ${how}, also while another sender stays`, async ({
+        page
+    }) => {
+        const { guards } = await startPcStream(page, [OWNER, OTHER]);
+
+        await stopSender(page);
+        await leave(page);
+        await expectClosed(page);
+        await expect(page.locator('#status')).toBeEmpty();
+        guards.assertClean();
+    });
+}
+
+/**
+ * Read the colour the TV shows at a point where nothing is drawn: the
+ * background of the topmost element there that has one.
+ * @param page - Playwright page.
+ * @param x - Distance from the left edge.
+ * @param y - Distance from the top edge.
+ * @returns Computed CSS colour.
+ */
+async function groundAt(page: Page, x: number, y: number): Promise<string> {
+    return page.evaluate(
+        ([left, top]) =>
+            document
+                .elementsFromPoint(left, top)
+                .map(
+                    (element) =>
+                        window.getComputedStyle(element).backgroundColor
+                )
+                .find((colour) => colour !== 'rgba(0, 0, 0, 0)') ?? '',
+        [x, y] as const
+    );
+}
+
+test('puts black around a picture that does not fill the TV, and the ground back with the glyph when there is none', async ({
     page
 }) => {
-    const { guards } = await startPcStream(page, [OWNER, OTHER]);
+    await page.setViewportSize({ height: 720, width: 1600 });
 
+    const { guards } = await startPcStream(page, [OWNER]);
+    const video = page.locator('#streamStage video');
+
+    // 640x360 on 1600x720 leaves 160 pixels free on each side.
+    expect(await video.boundingBox()).toMatchObject({ width: 1600 });
+    await expect(video).toHaveCSS('object-fit', 'contain');
+    expect(await groundAt(page, 80, 360)).toBe('rgb(0, 0, 0)');
+    expect(await groundAt(page, 1520, 360)).toBe('rgb(0, 0, 0)');
+
+    await deliver(page, OWNER, { reason: 'failed', type: 'STOP' });
+    await expect(page.locator('#screen svg.glyph')).toBeVisible();
+    expect(await groundAt(page, 80, 360)).toBe('rgb(6, 8, 24)');
     await stopSender(page);
-    await disconnectOwner(page, 'requested_by_sender', [OTHER]);
-    await expect(page.locator('#screen')).toBeVisible();
-    await expect(page.locator('#streamStage')).toBeHidden();
-    await expect(page.locator('#status')).toBeEmpty();
-    expect(await lastBroadcast(page)).toMatchObject({
-        phase: 'ready',
-        stream: null,
-        streamFailure: null
-    });
-    expect(await page.evaluate(() => window.__testCast?.stops())).toBe(0);
     guards.assertClean();
 });
 
@@ -439,38 +485,88 @@ async function shownFrames(page: Page): Promise<number> {
         );
 }
 
+/**
+ * Wait until the count of shown frames has stopped rising. The page's clock
+ * must be paused, so that its sender draws nothing new.
+ * @param page - Playwright page.
+ * @returns The settled count.
+ */
+async function settledFrames(page: Page): Promise<number> {
+    let last = Number.NaN;
+
+    await expect
+        .poll(
+            async () => {
+                const frames = await shownFrames(page);
+                const settled = frames === last;
+
+                last = frames;
+
+                return settled;
+            },
+            { intervals: [500], timeout: 20_000 }
+        )
+        .toBe(true);
+
+    return last;
+}
+
+/**
+ * Let the page's paused clock run, half a second at a time, until the TV
+ * shows the line it says when the link is quiet.
+ * @param page - Playwright page.
+ * @returns How long that took on the page's clock.
+ */
+async function runUntilLost(page: Page): Promise<number> {
+    let elapsedMs = 0;
+
+    await expect
+        .poll(
+            async () => {
+                await page.clock.runFor(500);
+                elapsedMs += 500;
+
+                return page.locator('#status').textContent();
+            },
+            { intervals: [10], timeout: 30_000 }
+        )
+        .toBe('Connection lost');
+
+    return elapsedMs;
+}
+
 test('takes promised frames as proof of life: a still picture sent once a second is never called lost, and frames that stop are, until the stall limit ends the stream', async ({
     page
 }) => {
-    test.setTimeout(60_000);
+    test.setTimeout(120_000);
     await page.clock.install();
 
     const { guards, sessionId } = await startPcStream(page, [OWNER], {
         frameKeepalive: true
     });
 
+    await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 1000);
     await showPicture(page, 'still');
 
-    const stillAt = Date.now();
-    const framesBefore = await shownFrames(page);
+    let frames = await settledFrames(page);
 
-    await expect
-        .poll(async () => (await shownFrames(page)) - framesBefore, {
-            timeout: 25_000
-        })
-        .toBeGreaterThanOrEqual(13);
-    expect(Date.now() - stillAt).toBeGreaterThanOrEqual(12_000);
+    for (let secondMs = 0; secondMs < STREAM_STALL_AFTER_MS * 3;) {
+        await page.clock.runFor(1000);
+        secondMs += 1000;
+        await expect
+            .poll(async () => shownFrames(page), { timeout: 20_000 })
+            .toBeGreaterThan(frames);
+        frames = await settledFrames(page);
+    }
+
     expect(await broadcastStages(page)).toEqual([null, 'starting', 'live']);
     await expect(page.locator('#screen')).toBeHidden();
 
     await showPicture(page, 'none');
-
-    const silentAt = Date.now();
-
-    await expect(page.locator('#status')).toHaveText('Connection lost', {
-        timeout: STREAM_STALL_AFTER_MS + 4000
-    });
-    expect(Date.now() - silentAt).toBeGreaterThan(STREAM_STALL_AFTER_MS - 1500);
+    await settledFrames(page);
+    expect(await runUntilLost(page)).toBeGreaterThan(
+        STREAM_STALL_AFTER_MS - 1000
+    );
     await expect(page.locator('#screen')).toBeVisible();
     expect(await lastBroadcast(page)).toMatchObject({
         phase: 'streaming',
@@ -478,16 +574,24 @@ test('takes promised frames as proof of life: a still picture sent once a second
     });
 
     await showPicture(page, 'moving');
-    await expect(page.locator('#screen')).toBeHidden();
+    await expect
+        .poll(
+            async () => {
+                await page.clock.runFor(500);
+
+                return page.locator('#screen').isHidden();
+            },
+            { timeout: 20_000 }
+        )
+        .toBe(true);
     expect(await lastBroadcast(page)).toMatchObject({
         stream: { sessionId, stage: 'live' }
     });
 
     await showPicture(page, 'none');
-    await expect(page.locator('#status')).toHaveText('Connection lost', {
-        timeout: STREAM_STALL_AFTER_MS + 4000
-    });
-    await page.clock.fastForward(STREAM_STALL_FAIL_AFTER_MS);
+    await settledFrames(page);
+    await runUntilLost(page);
+    await page.clock.runFor(STREAM_STALL_FAIL_AFTER_MS);
     await expect(page.locator('#streamStage')).toBeHidden();
     await expect(page.locator('#status')).toHaveText('Connection lost');
     expect(await lastBroadcast(page)).toMatchObject({
