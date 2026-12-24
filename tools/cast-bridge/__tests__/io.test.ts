@@ -5,8 +5,9 @@ import { connect as connectTcp } from 'node:net';
 import { connect as connectTls } from 'node:tls';
 import { afterEach, beforeAll, describe, expect, test, vi } from 'vitest';
 import { startCastServer, type CastServer } from '../castServer.ts';
+import { createTally } from '../tally.ts';
 import { createCertificate, type Certificate } from '../certificate.ts';
-import { NAMESPACE } from '../device.ts';
+import { NAMESPACE } from '../deviceModel.ts';
 import { encodeFrame } from '../frames.ts';
 import { openMulticastSocket, type Endpoint } from '../multicastSocket.ts';
 import { findPrimaryAddress, listAddresses } from '../network.ts';
@@ -51,6 +52,7 @@ async function serve(
     const server = await startCastServer({
         addresses: [LOOPBACK],
         certificate,
+        count: createTally(log).count,
         heartbeat: NEVER,
         log,
         onLost: lost,
@@ -181,6 +183,27 @@ describe('CASTV2 server', () => {
         client.socket.write('GET / HTTP/1.1\r\n\r\n');
         await client.closed;
         expect(onMessage).not.toHaveBeenCalled();
+    });
+
+    test('hears nothing more from a connection it was told to drop', async () => {
+        const dropped: string[] = [];
+        const { onMessage, server } = await serve();
+
+        onMessage.mockImplementation((connectionId) => {
+            dropped.push(connectionId);
+            server.drop(connectionId);
+        });
+
+        const client = await connectCastClient(server.port, certificate.cert);
+
+        // Both arrive in one piece.
+        client.socket.cork();
+        client.send('receiver-0', NAMESPACE.HEARTBEAT, { type: 'PING' });
+        client.send('receiver-0', NAMESPACE.HEARTBEAT, { type: 'PING' });
+        client.socket.uncork();
+        await client.closed;
+        expect(dropped).toEqual(['connection-1']);
+        server.drop('connection-1');
     });
 
     test('pings, keeps a sender that answers and drops one that stays silent', async () => {

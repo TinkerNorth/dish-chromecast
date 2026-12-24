@@ -1,225 +1,41 @@
-import type { CastMessage, CastPayload } from './castMessage.ts';
+import { AUTH_ERROR, parseChallenge } from './deviceAuth.ts';
 import {
-    AUTH_ERROR,
-    parseChallenge,
-    type AuthChallenge
-} from './deviceAuth.ts';
-
-/** The namespaces of the Cast platform itself. */
-export const NAMESPACE = Object.freeze({
-    CONNECTION: 'urn:x-cast:com.google.cast.tp.connection',
-    DEVICE_AUTH: 'urn:x-cast:com.google.cast.tp.deviceauth',
-    HEARTBEAT: 'urn:x-cast:com.google.cast.tp.heartbeat',
-    RECEIVER: 'urn:x-cast:com.google.cast.receiver'
-});
-
-export const PLATFORM_ID = 'receiver-0';
+    drop,
+    everyConnection,
+    hasRoom,
+    NAMESPACE,
+    parseJson,
+    parseObject,
+    PLATFORM_ID,
+    samePeer,
+    send,
+    senderIdOf,
+    senderIds,
+    sendText,
+    type AppEvent,
+    type DeviceEffect,
+    type DeviceEvent,
+    type DeviceReduction,
+    type DeviceState,
+    type JsonObject,
+    type MessageReceived,
+    type Peer,
+    type PendingRequest
+} from './deviceModel.ts';
+import {
+    MAX_ASKED_APPS,
+    MAX_ID_LENGTH,
+    MAX_LAUNCHES,
+    MAX_LAUNCHES_PER_CONNECTION,
+    MAX_PEERS,
+    MAX_PEERS_PER_CONNECTION
+} from './limits.ts';
 
 const APP_NAME = 'Dish';
-const BROADCAST_ID = '*';
-
 const AUTH_PROBLEM = Object.freeze({
     malformed: 'a malformed challenge',
     unsupported: 'an unsupported algorithm'
 });
-
-type JsonObject = Readonly<Record<string, unknown>>;
-
-/** A sender endpoint: a source id on one TLS connection. */
-export interface Peer {
-    readonly connectionId: string;
-    readonly peerId: string;
-}
-
-/** The running app. Its session id is also its transport id. */
-export interface RunningApp {
-    readonly namespaces: readonly string[];
-    readonly sessionId: string;
-    readonly statusText: string;
-}
-
-interface PendingRequest extends Peer {
-    readonly requestId: number;
-}
-
-interface PendingLaunch {
-    readonly requests: readonly PendingRequest[];
-    readonly sessionId: string;
-}
-
-/** Everything the stand-in device knows. Its one writer is reduceDevice. */
-export interface DeviceState {
-    readonly app: RunningApp | null;
-    readonly appPeers: readonly Peer[];
-    readonly launch: PendingLaunch | null;
-    readonly platformPeers: readonly Peer[];
-}
-
-export const INITIAL_DEVICE_STATE: DeviceState = Object.freeze({
-    app: null,
-    appPeers: [],
-    launch: null,
-    platformPeers: []
-});
-
-export interface MessageReceived {
-    readonly connectionId: string;
-    /** An id nothing else has, for the session a LAUNCH may open. */
-    readonly freshId: string;
-    readonly message: CastMessage;
-    readonly type: 'MessageReceived';
-}
-
-export type AppEvent =
-    | {
-          readonly namespace: string;
-          readonly senderId: string | null;
-          readonly sessionId: string;
-          readonly text: string;
-          readonly type: 'AppSent';
-      }
-    | {
-          readonly namespaces: readonly string[];
-          readonly sessionId: string;
-          readonly type: 'AppStarted';
-      }
-    | {
-          readonly sessionId: string;
-          readonly text: string;
-          readonly type: 'AppStatusChanged';
-      }
-    | { readonly sessionId: string; readonly type: 'AppEnded' };
-
-export type DeviceEvent =
-    | AppEvent
-    | MessageReceived
-    | { readonly connectionId: string; readonly type: 'ConnectionLost' };
-
-/** What the bridge tells the page through the CAF stand-in. */
-export type PageCommand =
-    | {
-          readonly data: unknown;
-          readonly namespace: string;
-          readonly senderId: string;
-          readonly type: 'message';
-      }
-    | {
-          readonly reason: 'requested_by_sender' | 'unknown';
-          readonly senderId: string;
-          readonly senders: readonly string[];
-          readonly type: 'senderDisconnected';
-      }
-    | {
-          readonly senderId: string;
-          readonly senders: readonly string[];
-          readonly type: 'senderConnected';
-      }
-    | { readonly senders: readonly string[]; readonly type: 'ready' };
-
-export type DeviceEffect =
-    | {
-          readonly challenge: AuthChallenge;
-          readonly connectionId: string;
-          readonly from: string;
-          readonly to: string;
-          readonly type: 'Authenticate';
-      }
-    | { readonly command: PageCommand; readonly type: 'ToPage' }
-    | {
-          readonly connectionId: string;
-          readonly message: CastMessage;
-          readonly type: 'Send';
-      }
-    | { readonly sessionId: string; readonly type: 'CloseApp' | 'OpenApp' }
-    | { readonly text: string; readonly type: 'Log' };
-
-export interface DeviceReduction {
-    readonly effects: readonly DeviceEffect[];
-    readonly state: DeviceState;
-}
-
-/**
- * Build the Cast sender id the receiver page sees. Every sender library calls
- * itself sender-0 or similar, so the connection is part of it.
- * @param peer - Sender endpoint.
- * @returns Sender id.
- */
-function senderIdOf(peer: Peer): string {
-    return `${peer.connectionId}:${peer.peerId}`;
-}
-
-/**
- * List the ids of the senders connected to the app.
- * @param state - Device state.
- * @returns Sender ids, oldest first.
- */
-export function senderIds(state: DeviceState): readonly string[] {
-    return state.appPeers.map(senderIdOf);
-}
-
-/**
- * Compare two sender endpoints.
- * @param a - One endpoint.
- * @param b - Another endpoint.
- * @returns True when they are the same.
- */
-function samePeer(a: Peer, b: Peer): boolean {
-    return a.connectionId === b.connectionId && a.peerId === b.peerId;
-}
-
-/**
- * Build the effect that sends JSON to a sender.
- * @param to - Recipient.
- * @param from - Local endpoint it comes from.
- * @param namespace - Message namespace.
- * @param body - JSON body.
- * @returns Send effect.
- */
-function send(
-    to: Peer,
-    from: string,
-    namespace: string,
-    body: unknown
-): DeviceEffect {
-    return sendText(to, from, namespace, JSON.stringify(body));
-}
-
-/**
- * Build the effect that sends text to a sender.
- * @param to - Recipient.
- * @param from - Local endpoint it comes from.
- * @param namespace - Message namespace.
- * @param text - Message text.
- * @returns Send effect.
- */
-function sendText(
-    to: Peer,
-    from: string,
-    namespace: string,
-    text: string
-): DeviceEffect {
-    return {
-        connectionId: to.connectionId,
-        message: {
-            destinationId: to.peerId,
-            namespace,
-            payload: { kind: 'string', text },
-            sourceId: from
-        },
-        type: 'Send'
-    };
-}
-
-/**
- * Address every TLS connection some peers are on, once each.
- * @param peers - Peers.
- * @returns One broadcast recipient per connection.
- */
-function everyConnection(peers: readonly Peer[]): readonly Peer[] {
-    return [...new Set(peers.map((peer) => peer.connectionId))].map(
-        (connectionId) => ({ connectionId, peerId: BROADCAST_ID })
-    );
-}
 
 /**
  * Build a RECEIVER_STATUS body.
@@ -290,59 +106,6 @@ function broadcastStatus(
 }
 
 /**
- * Parse a payload that must be a JSON object.
- * @param payload - Message payload.
- * @returns The object, or null when it is anything else.
- */
-function parseObject(payload: CastPayload): JsonObject | null {
-    const value = payload.kind === 'string' ? parseJson(payload.text) : null;
-
-    return typeof value === 'object' && value !== null && !Array.isArray(value)
-        ? Object.fromEntries(Object.entries(value))
-        : null;
-}
-
-/**
- * Parse JSON text.
- * @param text - JSON text.
- * @returns The value, or undefined when the text is not JSON.
- */
-export function parseJson(text: string): unknown {
-    try {
-        const value: unknown = JSON.parse(text);
-
-        return value;
-    } catch {
-        return undefined;
-    }
-}
-
-/**
- * Leave the state alone and say why a message was dropped.
- * @param state - Device state.
- * @param event - The dropped message.
- * @param why - Reason.
- * @returns Reduction.
- */
-function drop(
-    state: DeviceState,
-    event: MessageReceived,
-    why: string
-): DeviceReduction {
-    const { destinationId, namespace, sourceId } = event.message;
-
-    return {
-        effects: [
-            {
-                text: `${event.connectionId}: dropped a message from ${sourceId} to ${destinationId} on ${namespace}: ${why}`,
-                type: 'Log'
-            }
-        ],
-        state
-    };
-}
-
-/**
  * Open a virtual connection to the platform or to the running app.
  * @param state - Device state.
  * @param event - The CONNECT message.
@@ -371,6 +134,31 @@ function reduceConnect(
 
     const peers = toPlatform ? state.platformPeers : state.appPeers;
     const isKnown = peers.some((known) => samePeer(known, peer));
+
+    if (
+        !isKnown &&
+        !hasRoom(
+            [...state.platformPeers, ...state.appPeers],
+            peer.connectionId,
+            MAX_PEERS,
+            MAX_PEERS_PER_CONNECTION
+        )
+    ) {
+        return {
+            effects: [
+                send(peer, destinationId, NAMESPACE.CONNECTION, {
+                    type: 'CLOSE'
+                }),
+                {
+                    kind: 'refusedConnect',
+                    text: `${peer.connectionId}: refused a CONNECT: too many virtual connections`,
+                    type: 'Count'
+                }
+            ],
+            state
+        };
+    }
+
     const joined = isKnown ? peers : [...peers, peer];
     const next = toPlatform
         ? { ...state, platformPeers: joined }
@@ -396,6 +184,7 @@ function reduceConnect(
                 senders: senderIds(next),
                 type: 'senderConnected'
             },
+            connectionId: peer.connectionId,
             type: 'ToPage'
         });
     }
@@ -428,6 +217,7 @@ function removeAppPeers(
                 senders: senderIds(next),
                 type: 'senderDisconnected'
             },
+            connectionId: null,
             type: 'ToPage'
         })),
         state: next
@@ -451,7 +241,7 @@ function reduceConnection(
     }
 
     if (body?.['type'] !== 'CLOSE') {
-        return drop(state, event, 'neither CONNECT nor CLOSE');
+        return drop(state, event, 'badRequest', 'neither CONNECT nor CLOSE');
     }
 
     const { destinationId, sourceId } = event.message;
@@ -563,8 +353,35 @@ function reduceLaunch(
         };
     }
 
+    const waiting = state.launch?.requests ?? [];
+
+    if (
+        !hasRoom(
+            waiting,
+            request.connectionId,
+            MAX_LAUNCHES,
+            MAX_LAUNCHES_PER_CONNECTION
+        )
+    ) {
+        return {
+            effects: [
+                send(request, PLATFORM_ID, NAMESPACE.RECEIVER, {
+                    reason: 'SYSTEM_ERROR',
+                    requestId: request.requestId,
+                    type: 'LAUNCH_ERROR'
+                }),
+                {
+                    kind: 'refusedLaunch',
+                    text: `${request.connectionId}: refused a LAUNCH: too many wait already`,
+                    type: 'Count'
+                }
+            ],
+            state
+        };
+    }
+
     const launch = {
-        requests: [...(state.launch?.requests ?? []), request],
+        requests: [...waiting, request],
         sessionId: state.launch?.sessionId ?? freshId
     };
 
@@ -596,12 +413,22 @@ function reduceRequest(
         peerId: event.message.sourceId
     };
 
-    if (body === null || typeof requestId !== 'number') {
-        return drop(state, event, 'not a JSON object with a requestId');
+    if (body === null || !isRequestId(requestId)) {
+        return drop(
+            state,
+            event,
+            'badRequest',
+            'not a JSON object with a requestId'
+        );
     }
 
     if (!state.platformPeers.some((known) => samePeer(known, peer))) {
-        return drop(state, event, `no CONNECT to ${PLATFORM_ID} came first`);
+        return drop(
+            state,
+            event,
+            'noConnect',
+            `no CONNECT to ${PLATFORM_ID} came first`
+        );
     }
 
     const answer = (reply: JsonObject): DeviceEffect =>
@@ -676,6 +503,18 @@ function reduceRequest(
 }
 
 /**
+ * Tell whether a request id is one a sender may use: a whole number that every
+ * JSON reader keeps exactly.
+ * @param value - The request's requestId field.
+ * @returns True for a non-negative safe integer.
+ */
+function isRequestId(value: unknown): value is number {
+    return (
+        typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
+    );
+}
+
+/**
  * Say which of the asked apps this device can run.
  * @param asked - The request's appId field, a list of ids.
  * @param appId - The receiver's Cast application id.
@@ -686,7 +525,11 @@ function readAvailability(asked: unknown, appId: string): JsonObject {
 
     return Object.fromEntries(
         ids
-            .filter((id) => typeof id === 'string')
+            .filter(
+                (id): id is string =>
+                    typeof id === 'string' && id.length <= MAX_ID_LENGTH
+            )
+            .slice(0, MAX_ASKED_APPS)
             .map((id) => [
                 id,
                 id === appId ? 'APP_AVAILABLE' : 'APP_UNAVAILABLE'
@@ -708,22 +551,32 @@ function reduceAppMessage(
     const peer: Peer = { connectionId: event.connectionId, peerId: sourceId };
 
     if (state.app?.sessionId !== destinationId) {
-        return drop(state, event, 'no such app is running');
+        return drop(state, event, 'noSuchApp', 'no such app is running');
     }
 
     if (!state.app.namespaces.includes(namespace)) {
-        return drop(state, event, 'the app did not register that namespace');
+        return drop(
+            state,
+            event,
+            'unknownNamespace',
+            'the app did not register that namespace'
+        );
     }
 
     if (!state.appPeers.some((known) => samePeer(known, peer))) {
-        return drop(state, event, 'no CONNECT to the app came first');
+        return drop(
+            state,
+            event,
+            'noConnect',
+            'no CONNECT to the app came first'
+        );
     }
 
     const data =
         payload.kind === 'string' ? parseJson(payload.text) : undefined;
 
     return data === undefined
-        ? drop(state, event, 'not JSON')
+        ? drop(state, event, 'badRequest', 'not JSON')
         : {
               effects: [
                   {
@@ -733,6 +586,7 @@ function reduceAppMessage(
                           senderId: senderIdOf(peer),
                           type: 'message'
                       },
+                      connectionId: peer.connectionId,
                       type: 'ToPage'
                   }
               ],
@@ -766,8 +620,9 @@ function answerDeviceAuth(event: MessageReceived): readonly DeviceEffect[] {
 
     return [
         {
+            kind: 'badAuthentication',
             text: `${connectionId}: asked for device authentication with ${AUTH_PROBLEM[challenge]}. Answered with an error.`,
-            type: 'Log'
+            type: 'Count'
         },
         {
             connectionId,
@@ -796,6 +651,19 @@ function reduceMessage(
 ): DeviceReduction {
     const { destinationId, namespace, payload, sourceId } = event.message;
     const peer: Peer = { connectionId: event.connectionId, peerId: sourceId };
+
+    if (
+        [sourceId, destinationId, namespace].some(
+            (id) => id.length > MAX_ID_LENGTH
+        )
+    ) {
+        return drop(
+            state,
+            event,
+            'longId',
+            `an id is longer than ${MAX_ID_LENGTH} characters`
+        );
+    }
 
     switch (namespace) {
         case NAMESPACE.CONNECTION:
@@ -858,7 +726,11 @@ function reduceAppEvent(
 
         return {
             effects: [
-                { command: { senders: [], type: 'ready' }, type: 'ToPage' },
+                {
+                    command: { senders: [], type: 'ready' },
+                    connectionId: null,
+                    type: 'ToPage'
+                },
                 ...broadcastStatus(next, appId),
                 ...launch.requests.map((request) =>
                     send(

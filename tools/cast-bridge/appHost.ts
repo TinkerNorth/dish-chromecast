@@ -1,7 +1,8 @@
-import { parseJson, type AppEvent } from './device.ts';
+import { parseJson, type AppEvent } from './deviceModel.ts';
 import { errorLines } from './logText.ts';
 import type { PageMessage } from './pageLink.ts';
-import { startPageServer } from './pageServer.ts';
+import { startPageServer, type PageServer } from './pageServer.ts';
+import type { CountEvent } from './tally.ts';
 
 /** What a browser needs to run the receiver. */
 export interface AppPage {
@@ -17,6 +18,7 @@ export interface AppPage {
 export type OpenAppPage = (page: AppPage) => Promise<() => Promise<void>>;
 
 export interface AppHostOptions {
+    readonly count: CountEvent;
     readonly distDir: string;
     /** Longest wait for the receiver to start. */
     readonly launchMs: number;
@@ -36,7 +38,7 @@ export interface AppHost {
     readonly open: (sessionId: string) => void;
     /** The last STATUS the receiver sent, or null. */
     readonly receiverStatus: () => unknown;
-    readonly send: (sessionId: string, command: unknown) => void;
+    readonly send: PageServer['send'];
 }
 
 /**
@@ -170,6 +172,7 @@ export async function startAppHost(options: AppHostOptions): Promise<AppHost> {
         onEvent(toAppEvent(sessionId, message));
     };
     const pageServer = await startPageServer({
+        count: options.count,
         distDir: options.distDir,
         log,
         onGone: (sessionId) => {

@@ -6,7 +6,9 @@ import {
 import type { Duplex } from 'node:stream';
 import { readDistFile } from '../../e2e/support/distFiles.ts';
 import { closeServer, listen } from './listen.ts';
+import { MAX_PAGE_WAITING_BYTES_IN_ALL } from './limits.ts';
 import { parsePageMessage, type PageMessage } from './pageLink.ts';
+import type { CountEvent } from './tally.ts';
 import {
     acceptKey,
     createSocketReader,
@@ -19,6 +21,7 @@ const LINK_PATH = '/link/';
 const LOOPBACK = '127.0.0.1';
 
 export interface PageServerOptions {
+    readonly count: CountEvent;
     readonly distDir: string;
     readonly log: (text: string) => void;
     /** The page of a session went away. */
@@ -33,8 +36,16 @@ export interface PageServer {
     /** Forget a session: its page may neither connect nor be heard. */
     readonly forget: (sessionId: string) => void;
     readonly pageUrl: string;
-    /** Send a command to the page of a session, if it is connected. */
-    readonly send: (sessionId: string, command: unknown) => void;
+    /**
+     * Send a command to the page of a session, if it is connected. False when
+     * more than so many bytes would then wait for it (default: all that may).
+     * A page that lets that last limit fill up is closed.
+     */
+    readonly send: (
+        sessionId: string,
+        command: unknown,
+        maxWaitingBytes?: number
+    ) => boolean;
 }
 
 /**
@@ -47,7 +58,7 @@ export interface PageServer {
 export async function startPageServer(
     options: PageServerOptions
 ): Promise<PageServer> {
-    const { distDir, log, onGone, onMessage } = options;
+    const { count, distDir, log, onGone, onMessage } = options;
     const links = new Map<string, Duplex | null>();
     // One per launch: http.Server forgets a socket once it is upgraded.
     const upgraded = new Set<Duplex>();
@@ -68,7 +79,10 @@ export async function startPageServer(
             const message = parsePageMessage(event.text);
 
             if (message === null) {
-                log('The page sent something the bridge does not know');
+                count(
+                    'unknownPageMessage',
+                    'The page sent something the bridge does not know'
+                );
             } else if (links.get(sessionId) === socket) {
                 onMessage(sessionId, message);
             }
@@ -107,15 +121,7 @@ export async function startPageServer(
         const reader = createSocketReader();
 
         links.set(sessionId, socket);
-        socket.write(
-            [
-                'HTTP/1.1 101 Switching Protocols',
-                'Upgrade: websocket',
-                'Connection: Upgrade',
-                `Sec-WebSocket-Accept: ${acceptKey(key)}`,
-                '\r\n'
-            ].join('\r\n')
-        );
+        socket.write(upgradeResponse(key));
         socket.on('data', (chunk: Buffer) => {
             for (const event of reader.push(chunk)) {
                 handle(sessionId, socket, event);
@@ -151,12 +157,64 @@ export async function startPageServer(
             socket?.end();
         },
         pageUrl: `${origin}/index.html`,
-        send: (sessionId, command): void => {
-            links
-                .get(sessionId)
-                ?.write(encodeTextFrame(JSON.stringify(command)));
+        send: (
+            sessionId,
+            command,
+            maxWaitingBytes = MAX_PAGE_WAITING_BYTES_IN_ALL
+        ): boolean => {
+            const socket = links.get(sessionId) ?? null;
+
+            return socket === null
+                ? true
+                : sendToPage(socket, command, maxWaitingBytes, log);
         }
     };
+}
+
+/**
+ * Build the answer that turns a request into a WebSocket.
+ * @param key - The request's Sec-WebSocket-Key.
+ * @returns HTTP response head.
+ */
+function upgradeResponse(key: string): string {
+    return [
+        'HTTP/1.1 101 Switching Protocols',
+        'Upgrade: websocket',
+        'Connection: Upgrade',
+        `Sec-WebSocket-Accept: ${acceptKey(key)}`,
+        '\r\n'
+    ].join('\r\n');
+}
+
+/**
+ * Send a command to a page unless too much waits for it already.
+ * @param socket - The page's link.
+ * @param command - Command.
+ * @param maxWaitingBytes - Most bytes that may wait with this one added.
+ * @param log - Writes a line.
+ * @returns False when it was not sent.
+ */
+function sendToPage(
+    socket: Duplex,
+    command: unknown,
+    maxWaitingBytes: number,
+    log: (text: string) => void
+): boolean {
+    const frame = encodeTextFrame(JSON.stringify(command));
+    const waiting = socket.writableLength + frame.byteLength;
+
+    if (waiting <= maxWaitingBytes) {
+        socket.write(frame);
+
+        return true;
+    }
+
+    if (waiting > MAX_PAGE_WAITING_BYTES_IN_ALL) {
+        log('The page does not read what it is sent');
+        socket.destroy();
+    }
+
+    return false;
 }
 
 /**

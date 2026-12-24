@@ -1,4 +1,4 @@
-import { parseJson } from './device.ts';
+import { parseJson } from './deviceModel.ts';
 
 /** What the CAF stand-in in the page tells the bridge. */
 export type PageMessage =

@@ -63,29 +63,39 @@ describe('development chain', { timeout: 30_000 }, () => {
         }
     });
 
+    test('keeps no key but the one the bridge signs with', async () => {
+        const { rootPath } = await loadDevelopmentChain(state);
+        const folder = dirname(rootPath);
+        const kept = [
+            'device.key',
+            'device.pem',
+            'intermediate.pem',
+            'openssl.cnf',
+            'root.pem'
+        ];
+
+        expect(readdirSync(folder).sort()).toEqual(kept);
+
+        // A chain made before issuers' keys were deleted.
+        writeFileSync(join(folder, 'root.key'), 'x');
+        writeFileSync(join(folder, 'intermediate.key'), 'x');
+        await loadDevelopmentChain(state);
+        expect(readdirSync(folder).sort()).toEqual(kept);
+    });
+
     test.skipIf(process.platform === 'win32')(
-        'keeps the keys for their owner, and tightens what was loosened',
+        'keeps the key for its owner, and tightens what was loosened',
         async () => {
             const { rootPath } = await loadDevelopmentChain(state);
             const folder = dirname(rootPath);
-            const keys = readdirSync(folder).filter((name) =>
-                name.endsWith('.key')
-            );
+            const key = join(folder, 'device.key');
 
-            expect(keys).toHaveLength(3);
+            expect(modeOf(key)).toBe(0o600);
             chmodSync(folder, 0o755);
-
-            for (const key of keys) {
-                expect(modeOf(join(folder, key)), key).toBe(0o600);
-                chmodSync(join(folder, key), 0o644);
-            }
-
+            chmodSync(key, 0o644);
             await loadDevelopmentChain(state);
             expect(modeOf(folder)).toBe(0o700);
-
-            for (const key of keys) {
-                expect(modeOf(join(folder, key)), key).toBe(0o600);
-            }
+            expect(modeOf(key)).toBe(0o600);
         }
     );
 

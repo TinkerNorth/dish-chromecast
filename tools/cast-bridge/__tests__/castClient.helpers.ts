@@ -6,7 +6,7 @@ import {
     type CastMessage,
     type CastPayload
 } from '../castMessage.ts';
-import { NAMESPACE } from '../device.ts';
+import { NAMESPACE } from '../deviceModel.ts';
 import { createFrameReader, encodeFrame } from '../frames.ts';
 
 const WAIT_MS = 15_000;
@@ -62,12 +62,16 @@ function readBody(message: CastMessage): JsonObject {
  * @param trusted - The one certificate to trust, PEM.
  * @param options - Client options.
  * @param options.answersPings - Whether to answer heartbeats (default true).
+ * @param options.sourceId - Reads the id it sends under (default sender-0).
  * @returns The client, once connected.
  */
 export async function connectCastClient(
     port: number,
     trusted: string,
-    options: { readonly answersPings?: boolean } = {}
+    options: {
+        readonly answersPings?: boolean;
+        readonly sourceId?: () => string;
+    } = {}
 ): Promise<CastClient> {
     const socket = connect({ ca: trusted, host: '127.0.0.1', port });
     const reader = createFrameReader();
@@ -88,7 +92,7 @@ export async function connectCastClient(
                 destinationId: to,
                 namespace,
                 payload,
-                sourceId: 'sender-0'
+                sourceId: options.sourceId?.() ?? 'sender-0'
             })
         );
 

@@ -141,6 +141,17 @@ async function makeLink(
 }
 
 /**
+ * Delete the keys that could sign more certificates: once the chain is made
+ * nothing needs them, and whoever read them could pose as any device.
+ * @param folder - Folder of the chain.
+ */
+async function removeIssuerKeys(folder: string): Promise<void> {
+    for (const name of [ROOT, INTERMEDIATE]) {
+        await rm(join(folder, `${name}.key`), { force: true });
+    }
+}
+
+/**
  * Make the whole chain, and put it in place only once it is complete.
  * @param stateFolder - State folder of the bridge.
  * @param chainFolder - Where the chain goes.
@@ -161,6 +172,7 @@ async function makeChain(
         await makeLink(folder, ROOT, null, openssl);
         await makeLink(folder, INTERMEDIATE, ROOT, openssl);
         await makeLink(folder, DEVICE, INTERMEDIATE, openssl);
+        await removeIssuerKeys(folder);
 
         // Another bridge may have been faster: then its chain is the one.
         if (!(await exists(chainFolder))) {
@@ -183,9 +195,9 @@ async function readChain(folder: string): Promise<DevelopmentChain | string> {
     try {
         await chmod(folder, OWNER_ONLY_FOLDER);
 
-        for (const name of [ROOT, INTERMEDIATE, DEVICE]) {
-            await chmod(join(folder, `${name}.key`), OWNER_ONLY_FILE);
-        }
+        await chmod(join(folder, `${DEVICE}.key`), OWNER_ONLY_FILE);
+        // Chains made by an earlier version still hold them.
+        await removeIssuerKeys(folder);
 
         const root = await readCertificate(ROOT);
         const intermediate = await readCertificate(INTERMEDIATE);

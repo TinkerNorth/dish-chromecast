@@ -11,20 +11,26 @@ import {
     type AuthChallenge,
     type DeviceCredentials
 } from './deviceAuth.ts';
+import { reduceDevice } from './device.ts';
 import {
     INITIAL_DEVICE_STATE,
     NAMESPACE,
-    reduceDevice,
     senderIds,
     type DeviceEffect,
     type DeviceEvent,
     type DeviceState
-} from './device.ts';
-import { escapeControls } from './logText.ts';
+} from './deviceModel.ts';
+import {
+    MAX_LOG_LINE_LENGTH,
+    MAX_PAGE_WAITING_BYTES,
+    MAX_PAGE_WAITING_BYTES_IN_ALL
+} from './limits.ts';
+import { clip, escapeControls } from './logText.ts';
 import { startMdnsResponder, type MdnsResponder } from './mdnsResponder.ts';
 import type { OpenMulticastSocket } from './multicastSocket.ts';
 import type { BridgeOptions, NetworkAddress } from './options.ts';
 import { startStatusServer } from './statusServer.ts';
+import { createTally, type CountEvent } from './tally.ts';
 
 export interface BridgeTiming {
     readonly announceRepeatMs: number;
@@ -63,6 +69,7 @@ interface BridgeParts {
     readonly appHost: AppHost;
     readonly authenticate: (challenge: AuthChallenge) => Uint8Array;
     readonly castServer: CastServer;
+    readonly count: CountEvent;
     readonly log: (text: string) => void;
 }
 
@@ -86,6 +93,51 @@ function describeApp(state: DeviceState): unknown {
 }
 
 /**
+ * Describe the whole bridge for the status page.
+ * @param options - Command line options.
+ * @param dependencies - App id and interfaces.
+ * @param state - Device state.
+ * @param parts - What the rest is read from.
+ * @param parts.appHost - The receiver's page.
+ * @param parts.castServer - The senders' connections.
+ * @param parts.counts - What peers caused so far, by kind.
+ * @param parts.responder - The announcement, or null without one.
+ * @returns The status.
+ */
+async function describeBridge(
+    options: BridgeOptions,
+    dependencies: BridgeDependencies,
+    state: DeviceState,
+    parts: Pick<BridgeParts, 'appHost' | 'castServer'> & {
+        readonly counts: Readonly<Record<string, number>>;
+        readonly responder: MdnsResponder | null;
+    }
+): Promise<unknown> {
+    const { appHost, castServer, counts, responder } = parts;
+
+    return {
+        app: describeApp(state),
+        connections: castServer.connections(),
+        counts,
+        device: {
+            addresses: dependencies.interfaces.map(({ address }) => address),
+            appId: dependencies.appId,
+            ...options.identity,
+            port: castServer.port
+        },
+        mdns:
+            responder === null
+                ? null
+                : { malformedDatagrams: responder.malformed() },
+        media:
+            state.app === null
+                ? null
+                : await appHost.measure(state.app.sessionId),
+        receiver: appHost.receiverStatus()
+    };
+}
+
+/**
  * Run one effect of the device state machine.
  * @param effect - Effect to run.
  * @param state - State after the event that caused it.
@@ -96,11 +148,12 @@ function runEffect(
     state: DeviceState,
     parts: BridgeParts
 ): void {
-    const { appHost, authenticate, castServer, log } = parts;
+    const { appHost, authenticate, castServer, count, log } = parts;
 
     switch (effect.type) {
         case 'Authenticate':
-            log(
+            count(
+                'authentication',
                 `${effect.connectionId}: asked for device authentication. Answered with the development credentials, which no genuine sender trusts.`
             );
             castServer.send(effect.connectionId, {
@@ -116,8 +169,8 @@ function runEffect(
         case 'CloseApp':
             appHost.close(effect.sessionId);
             break;
-        case 'Log':
-            log(effect.text);
+        case 'Count':
+            count(effect.kind, effect.text);
             break;
         case 'OpenApp':
             appHost.open(effect.sessionId);
@@ -126,7 +179,20 @@ function runEffect(
             castServer.send(effect.connectionId, effect.message);
             break;
         case 'ToPage':
-            appHost.send(String(state.app?.sessionId), effect.command);
+            if (
+                !appHost.send(
+                    String(state.app?.sessionId),
+                    effect.command,
+                    effect.connectionId === null
+                        ? MAX_PAGE_WAITING_BYTES_IN_ALL
+                        : MAX_PAGE_WAITING_BYTES
+                ) &&
+                effect.connectionId !== null
+            ) {
+                log(`${effect.connectionId}: sends more than the page reads`);
+                castServer.drop(effect.connectionId);
+            }
+
             break;
     }
 }
@@ -158,7 +224,7 @@ export async function startBridge(
 ): Promise<Bridge> {
     const { appId, timing } = dependencies;
     const log = (text: string): void => {
-        dependencies.log(escapeControls(text));
+        dependencies.log(escapeControls(clip(text, MAX_LOG_LINE_LENGTH)));
     };
     const { identity } = options;
     const addresses = dependencies.interfaces.map(({ address }) => address);
@@ -166,7 +232,12 @@ export async function startBridge(
     let responder: MdnsResponder | null = null;
     let state = INITIAL_DEVICE_STATE;
 
-    const own = { authenticate: createAuthenticator(dependencies), log };
+    const { count, counts } = createTally(log);
+    const own = {
+        authenticate: createAuthenticator(dependencies),
+        count,
+        log
+    };
     const close = async (): Promise<void> => {
         for (const cleanup of cleanups.splice(0).reverse()) {
             await cleanup();
@@ -184,6 +255,7 @@ export async function startBridge(
         responder?.update(state.app?.statusText ?? null);
     };
     const appHost = await startAppHost({
+        count,
         distDir: dependencies.distDir,
         launchMs: timing.launchMs,
         log,
@@ -199,6 +271,7 @@ export async function startBridge(
         startCastServer({
             addresses,
             certificate: dependencies.certificate,
+            count,
             heartbeat: timing.heartbeat,
             log,
             onLost: (connectionId) => {
@@ -220,25 +293,14 @@ export async function startBridge(
 
     const statusServer = await closeOnFailure(
         close,
-        startStatusServer(options.statusPort, async () => ({
-            app: describeApp(state),
-            connections: castServer.connections(),
-            device: {
-                addresses,
-                appId,
-                ...identity,
-                port: castServer.port
-            },
-            mdns:
-                responder === null
-                    ? null
-                    : { malformedDatagrams: responder.malformed() },
-            media:
-                state.app === null
-                    ? null
-                    : await appHost.measure(state.app.sessionId),
-            receiver: appHost.receiverStatus()
-        }))
+        startStatusServer(options.statusPort, async () =>
+            describeBridge(options, dependencies, state, {
+                appHost,
+                castServer,
+                counts: counts(),
+                responder
+            })
+        )
     );
 
     cleanups.push(statusServer.close);

@@ -9,7 +9,7 @@ import {
 import { DEFAULT_TIMING, startBridge } from '../tools/cast-bridge/bridge';
 import { createCertificate } from '../tools/cast-bridge/certificate';
 import { createPageOpener } from '../tools/cast-bridge/chromeBrowser';
-import { NAMESPACE } from '../tools/cast-bridge/device';
+import { NAMESPACE } from '../tools/cast-bridge/deviceModel';
 import { loadDevelopmentChain } from '../tools/cast-bridge/developmentChain';
 import { openMulticastSocket } from '../tools/cast-bridge/multicastSocket';
 import { parseOptions } from '../tools/cast-bridge/options';

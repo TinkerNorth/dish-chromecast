@@ -1,12 +1,12 @@
 import type { CastMessage } from '../castMessage.ts';
+import { reduceDevice } from '../device.ts';
 import {
     INITIAL_DEVICE_STATE,
     NAMESPACE,
-    reduceDevice,
     type DeviceEffect,
     type DeviceEvent,
     type DeviceState
-} from '../device.ts';
+} from '../deviceModel.ts';
 
 export const APP_ID = '504F4E7F';
 export const APP_NAMESPACE = 'urn:x-cast:com.example.app';

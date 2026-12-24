@@ -5,7 +5,6 @@ import { request } from 'node:http';
 import { connect as connectTcp, Server, Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { Duplex } from 'node:stream';
 import {
     afterAll,
     afterEach,
@@ -15,7 +14,7 @@ import {
     test,
     vi
 } from 'vitest';
-import type { AppPage, OpenAppPage } from '../appHost.ts';
+import type { OpenAppPage } from '../appHost.ts';
 import {
     DEFAULT_TIMING,
     startBridge,
@@ -23,14 +22,16 @@ import {
     type BridgeDependencies
 } from '../bridge.ts';
 import { createCertificate, type Certificate } from '../certificate.ts';
-import { NAMESPACE } from '../device.ts';
+import { NAMESPACE } from '../deviceModel.ts';
 import {
     loadDevelopmentChain,
     type DevelopmentChain
 } from '../developmentChain.ts';
+import { MAX_LOG_LINE_LENGTH, MAX_PAGE_WAITING_BYTES } from '../limits.ts';
 import { parseOptions } from '../options.ts';
 import { protobufFields, refuseAnswer } from './authVerifier.helpers.ts';
 import { connectCastClient, type CastClient } from './castClient.helpers.ts';
+import { FakePage, watchWaiting } from './fakePage.helpers.ts';
 import { clientFrame } from './webSocket.helpers.ts';
 
 const APP_ID = '504F4E7F';
@@ -57,6 +58,8 @@ beforeAll(async () => {
 }, 30_000);
 
 afterEach(async () => {
+    vi.restoreAllMocks();
+
     for (const cleanup of cleanups.splice(0).reverse()) {
         await cleanup();
     }
@@ -66,91 +69,6 @@ afterAll(() => {
     rmSync(distDir, { force: true, recursive: true });
     rmSync(stateDir, { force: true, recursive: true });
 });
-
-/** A receiver page without a browser: the test speaks for it. */
-class FakePage {
-    public readonly app: AppPage;
-    public closes = 0;
-    private received = Buffer.alloc(0);
-    private socket: Duplex | null = null;
-
-    public constructor(app: AppPage) {
-        this.app = app;
-    }
-
-    /**
-     * Connect as the link script does.
-     * @param origin - Origin header (default: the page's own).
-     * @param withKey - Whether to send a handshake key.
-     * @returns HTTP status of the handshake.
-     */
-    public async connect(
-        origin = new URL(this.app.url).origin,
-        withKey = true
-    ): Promise<number> {
-        const url = this.app.linkUrl.replace(/^ws:/u, 'http:');
-        const handshake = request(url, {
-            headers: {
-                Connection: 'Upgrade',
-                Origin: origin,
-                Upgrade: 'websocket',
-                ...(withKey ? { 'Sec-WebSocket-Key': 'a2V5' } : {})
-            }
-        });
-
-        return new Promise((resolve) => {
-            handshake.on('upgrade', (response, socket) => {
-                this.socket = socket;
-                socket.on('data', (chunk: Buffer) => {
-                    this.received = Buffer.concat([this.received, chunk]);
-                });
-                socket.on('error', () => socket.destroy());
-                resolve(response.statusCode ?? 0);
-            });
-            handshake.on('response', (response) => {
-                response.resume();
-                resolve(response.statusCode ?? 0);
-            });
-            handshake.end();
-        });
-    }
-
-    /**
-     * Send one message to the bridge.
-     * @param message - JSON message.
-     */
-    public tell(message: unknown): void {
-        this.write(clientFrame(0x1, JSON.stringify(message)));
-    }
-
-    /**
-     * Send raw bytes to the bridge.
-     * @param bytes - WebSocket bytes.
-     */
-    public write(bytes: Uint8Array): void {
-        this.socket?.write(bytes);
-    }
-
-    /** Drop the connection without a word. */
-    public vanish(): void {
-        this.socket?.destroy();
-    }
-
-    /** Reset the connection, as a crashed browser does. */
-    public reset(): void {
-        if (this.socket instanceof Socket) {
-            this.socket.resetAndDestroy();
-        }
-    }
-
-    /**
-     * Everything the bridge sent so far.
-     * @returns Raw text, frame headers included.
-     */
-    public heard(): string {
-        return this.received.toString('latin1');
-    }
-}
 
 interface Setup {
     readonly bridge: Bridge;
@@ -547,6 +465,112 @@ describe('bridge', () => {
                 'connection-1: dropped a message from sender-0 to app\\u{1b}[2J on evil\\u{d}\\u{a}faked line\\u{7}\\u{9b}\\u{202e}: no such app is running'
             );
         });
+    });
+
+    test('drops the sender that floods a page that does not read, and keeps the others', async () => {
+        const setup = await setUp();
+        const { bridge, log, sender } = setup;
+        const { page, sessionId } = await launch(setup);
+        const patient = await connectCastClient(
+            bridge.castPort,
+            certificate.cert
+        );
+
+        for (const client of [sender, patient]) {
+            client.send('receiver-0', NAMESPACE.CONNECTION, {
+                type: 'CONNECT'
+            });
+            client.send(sessionId, NAMESPACE.CONNECTION, { type: 'CONNECT' });
+        }
+
+        await vi.waitFor(() => {
+            expect(page.heard()).toContain(
+                '"senderId":"connection-2:sender-0"'
+            );
+        });
+        page.pause();
+
+        const waiting = watchWaiting(page);
+
+        for (let count = 0; count < 500; count += 1) {
+            sender.send(sessionId, APP_NAMESPACE, { text: 'x'.repeat(60_000) });
+        }
+
+        await sender.closed;
+        expect(waiting()).toBeGreaterThan(MAX_PAGE_WAITING_BYTES / 2);
+        expect(waiting()).toBeLessThan(MAX_PAGE_WAITING_BYTES + 1000);
+        await vi.waitFor(() => {
+            expect(log).toHaveBeenCalledWith(
+                'connection-1: sends more than the page reads'
+            );
+        });
+
+        patient.send('receiver-0', NAMESPACE.RECEIVER, {
+            requestId: 7,
+            type: 'GET_STATUS'
+        });
+        await patient.receive(({ body }) => body['requestId'] === 7);
+        expect(await status(bridge)).toMatchObject({
+            app: { senders: ['connection-2:sender-0'], state: 'running' }
+        });
+
+        page.resume();
+        await vi.waitFor(() => {
+            expect(page.heard()).toContain(
+                '"reason":"unknown","senderId":"connection-1:sender-0","senders":["connection-2:sender-0"]'
+            );
+        });
+        expect(
+            page.heard().match(/"namespace":"urn:x-cast:com.example.app"/gu)
+                ?.length
+        ).toBeLessThan(500);
+    });
+
+    test('counts a flood of dropped messages and connections instead of logging it', async () => {
+        let index = 0;
+        const { bridge, log } = await setUp();
+        const flooder = await connectCastClient(
+            bridge.castPort,
+            certificate.cert,
+            {
+                sourceId: () => {
+                    index += 1;
+
+                    return `${index}-${'x'.repeat(200)}`;
+                }
+            }
+        );
+
+        for (let count = 0; count < 3000; count += 1) {
+            flooder.send('receiver-0', NAMESPACE.CONNECTION, {
+                type: 'CONNECT'
+            });
+        }
+
+        await vi.waitFor(async () => {
+            expect(await status(bridge)).toMatchObject({
+                counts: { longId: 3000 }
+            });
+        });
+
+        const lines = log.mock.calls.filter(([line]) =>
+            line.includes('dropped a message')
+        );
+
+        expect(lines.length).toBeLessThan(100);
+        expect(Math.max(...lines.map(([line]) => line.length))).toBeLessThan(
+            400
+        );
+    });
+
+    test('cuts a line that is too long', async () => {
+        const setup = await setUp();
+        const { page } = await launch(setup);
+
+        page.app.log(`Receiver console: ${'x'.repeat(10_000)}`);
+        expect(
+            Math.max(...setup.log.mock.calls.map(([line]) => line.length))
+        ).toBe(MAX_LOG_LINE_LENGTH + 1);
     });
 
     test('measures once for requests that come close together, and only for its own names', async () => {

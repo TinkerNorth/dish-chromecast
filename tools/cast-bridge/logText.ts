@@ -14,6 +14,16 @@ export function escapeControls(text: string): string {
 }
 
 /**
+ * Cut text that may be long.
+ * @param text - Text.
+ * @param length - Longest piece to keep.
+ * @returns The text, or its start and an ellipsis.
+ */
+export function clip(text: string, length: number): string {
+    return text.length <= length ? text : `${text.slice(0, length)}…`;
+}
+
+/**
  * Split an error's text into plain lines, one log entry each.
  * @param error - What was thrown.
  * @returns Lines without colours, none of them blank.

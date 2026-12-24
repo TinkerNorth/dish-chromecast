@@ -6,9 +6,11 @@ import {
     type CastMessage
 } from './castMessage.ts';
 import type { Certificate } from './certificate.ts';
-import { NAMESPACE, PLATFORM_ID } from './device.ts';
-import { createFrameReader, encodeFrame } from './frames.ts';
+import { NAMESPACE, PLATFORM_ID } from './deviceModel.ts';
+import { createFrameReader, encodeFrame, type FrameBatch } from './frames.ts';
+import { MAX_CONNECTIONS, MAX_SENDER_WAITING_BYTES } from './limits.ts';
 import { closeServer, listen } from './listen.ts';
+import type { CountEvent } from './tally.ts';
 
 /** How often a silent connection is asked for a sign of life, and dropped. */
 export interface HeartbeatTiming {
@@ -19,6 +21,7 @@ export interface HeartbeatTiming {
 export interface CastServerOptions {
     readonly addresses: readonly string[];
     readonly certificate: Certificate;
+    readonly count: CountEvent;
     readonly heartbeat: HeartbeatTiming;
     readonly log: (text: string) => void;
     readonly onLost: (connectionId: string) => void;
@@ -29,14 +32,11 @@ export interface CastServerOptions {
 export interface CastServer {
     readonly close: () => Promise<void>;
     readonly connections: () => readonly string[];
+    /** Close a connection at once, unheard from then on. */
+    readonly drop: (connectionId: string) => void;
     readonly port: number;
     readonly send: (connectionId: string, message: CastMessage) => void;
 }
-
-/** Most connections at once, those still in their TLS handshake included. */
-const MAX_CONNECTIONS = 32;
-/** Most bytes that may wait for a sender that does not read them. */
-const MAX_QUEUED_BYTES = 1_048_576;
 
 const PING: CastMessage = {
     destinationId: '*',
@@ -54,33 +54,60 @@ const PING: CastMessage = {
 export async function startCastServer(
     options: CastServerOptions
 ): Promise<CastServer> {
-    const { certificate, heartbeat, log, onLost, onMessage } = options;
+    const { count, heartbeat, log, onLost, onMessage } = options;
     const open = new Set<Socket>();
-    const servers: Server[] = [];
     const sockets = new Map<string, TLSSocket>();
-    let count = 0;
-    let port = options.port;
+    let accepted = 0;
 
     const send = (connectionId: string, message: CastMessage): void => {
         const frame = encodeFrame(encodeCastMessage(message));
 
         if (frame === null) {
-            log(`${connectionId}: a message was too long to send`);
+            count(
+                'longMessage',
+                `${connectionId}: a message was too long to send`
+            );
         } else {
             const socket = sockets.get(connectionId);
 
             socket?.write(frame);
 
-            if (Number(socket?.writableLength) > MAX_QUEUED_BYTES) {
+            if (Number(socket?.writableLength) > MAX_SENDER_WAITING_BYTES) {
                 log(`${connectionId}: does not read what it is sent`);
                 socket?.destroy();
             }
         }
     };
-    const accept = (socket: TLSSocket): void => {
-        count += 1;
+    const read = (
+        connectionId: string,
+        socket: TLSSocket,
+        { broken, frames }: FrameBatch
+    ): void => {
+        for (const message of frames.map(decodeCastMessage)) {
+            // What it sent before it was dropped is not worth acting on.
+            if (socket.destroyed) {
+                return;
+            }
 
-        const connectionId = `connection-${count}`;
+            if (message === null) {
+                count(
+                    'malformedMessage',
+                    `${connectionId}: dropped a malformed message`
+                );
+            } else {
+                onMessage(connectionId, message);
+            }
+        }
+
+        if (broken) {
+            log(`${connectionId}: sent something that is not CASTV2`);
+            socket.destroy();
+        }
+    };
+    const accept = (socket: TLSSocket): void => {
+        accepted += 1;
+
+        const connectionId = `connection-${accepted}`;
         const reader = createFrameReader();
         const ping = setInterval(() => {
             send(connectionId, PING);
@@ -90,22 +117,7 @@ export async function startCastServer(
         log(`${connectionId}: connected from ${String(socket.remoteAddress)}`);
         socket.setNoDelay(true);
         socket.on('data', (chunk: Buffer) => {
-            const { broken, frames } = reader.push(chunk);
-
-            for (const frame of frames) {
-                const message = decodeCastMessage(frame);
-
-                if (message === null) {
-                    log(`${connectionId}: dropped a malformed message`);
-                } else {
-                    onMessage(connectionId, message);
-                }
-            }
-
-            if (broken) {
-                log(`${connectionId}: sent something that is not CASTV2`);
-                socket.destroy();
-            }
+            read(connectionId, socket, reader.push(chunk));
         });
         socket.on('error', (error) => {
             log(`${connectionId}: ${error.message}`);
@@ -122,6 +134,42 @@ export async function startCastServer(
         });
     };
 
+    const { port, servers } = await listenEverywhere(options, open, accept);
+
+    return {
+        close: async (): Promise<void> => {
+            for (const socket of open) {
+                socket.destroy();
+            }
+
+            await Promise.all(servers.map(closeServer));
+        },
+        connections: () => [...sockets.keys()],
+        drop: (connectionId): void => {
+            sockets.get(connectionId)?.destroy();
+        },
+        port,
+        send
+    };
+}
+
+/**
+ * Listen on every address, on the same port: the one asked for, or the free
+ * one the first address got.
+ * @param options - Addresses, port and certificate.
+ * @param open - Every socket, those in their handshake included.
+ * @param accept - Takes a connection once its handshake is done.
+ * @returns The port and the servers.
+ */
+async function listenEverywhere(
+    options: CastServerOptions,
+    open: Set<Socket>,
+    accept: (socket: TLSSocket) => void
+): Promise<{ readonly port: number; readonly servers: readonly Server[] }> {
+    const { certificate, count, heartbeat } = options;
+    const servers: Server[] = [];
+    let port = options.port;
+
     for (const address of options.addresses) {
         const server = createServer(
             {
@@ -132,9 +180,12 @@ export async function startCastServer(
             accept
         );
 
-        admit(server, open, log);
+        admit(server, open, count);
         server.on('tlsClientError', (error) => {
-            log(`A TLS handshake failed: ${error.message}`);
+            count(
+                'failedHandshake',
+                `A TLS handshake failed: ${error.message}`
+            );
         });
         servers.push(server);
 
@@ -149,18 +200,7 @@ export async function startCastServer(
         }
     }
 
-    return {
-        close: async (): Promise<void> => {
-            for (const socket of open) {
-                socket.destroy();
-            }
-
-            await Promise.all(servers.map(closeServer));
-        },
-        connections: () => [...sockets.keys()],
-        port,
-        send
-    };
+    return { port, servers };
 }
 
 /**
@@ -168,16 +208,15 @@ export async function startCastServer(
  * their handshake must not outlive close(), and they count for the limit.
  * @param server - Server.
  * @param open - The sockets of every address, together.
- * @param log - Writes a line.
+ * @param count - Counts a refused connection.
  */
-function admit(
-    server: Server,
-    open: Set<Socket>,
-    log: (text: string) => void
-): void {
+function admit(server: Server, open: Set<Socket>, count: CountEvent): void {
     server.on('connection', (socket) => {
         if (open.size >= MAX_CONNECTIONS) {
-            log(`Refused a connection: ${MAX_CONNECTIONS} are open already`);
+            count(
+                'refusedConnection',
+                `Refused a connection: ${MAX_CONNECTIONS} are open already`
+            );
             socket.destroy();
 
             return;

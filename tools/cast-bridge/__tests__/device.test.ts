@@ -1,12 +1,12 @@
 import { describe, expect, test } from 'vitest';
 import { AUTH_ERROR } from '../deviceAuth.ts';
+import { reduceDevice } from '../device.ts';
 import {
     INITIAL_DEVICE_STATE,
     NAMESPACE,
-    reduceDevice,
     senderIds,
     type DeviceEvent
-} from '../device.ts';
+} from '../deviceModel.ts';
 import {
     APP_ID,
     APP_NAMESPACE,
@@ -125,7 +125,7 @@ describe('device: transport', () => {
                 challenge(Buffer.from(hex, 'hex'))
             ]);
 
-            expect(effects[0]).toMatchObject({ type: 'Log' });
+            expect(effects[0]).toMatchObject({ type: 'Count' });
             expect(JSON.stringify(effects[0])).toContain(kind);
             expect(effects.slice(1)).toEqual([
                 {
@@ -147,7 +147,7 @@ describe('device: transport', () => {
             run(INITIAL_DEVICE_STATE, [
                 message(NAMESPACE.DEVICE_AUTH, {})
             ]).effects.map(({ type }) => type)
-        ).toEqual(['Log', 'Send']);
+        ).toEqual(['Count', 'Send']);
     });
 
     test.each([
@@ -290,7 +290,7 @@ describe('device: transport', () => {
             expect(
                 result.effects.map((effect) => effect.type),
                 name
-            ).toEqual(['Log']);
+            ).toEqual(['Count']);
         }
     });
 });
@@ -535,6 +535,7 @@ describe('device: the app', () => {
                     senderId: 'c1:sender-0',
                     type: 'message'
                 },
+                connectionId: 'c1',
                 type: 'ToPage'
             }
         ]);
