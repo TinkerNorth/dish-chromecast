@@ -6,8 +6,15 @@ import {
     type Plugin
 } from 'vite';
 import { pruneTokens } from './tools/design-tokens/pruneTokens.ts';
+import { buildNotices } from './tools/notices/notices.ts';
 
 const SCREEN_CSS = resolve(import.meta.dirname, 'src/css/screen.css');
+/** License texts that go out with every build, by their name in dist/. */
+const LICENSE_TEXTS = Object.entries({
+    'COPYING.GPL3.txt': 'COPYING.GPL3',
+    'COPYING.LGPL3.txt': 'COPYING.LGPL3',
+    'LICENSE.txt': 'LICENSE.md'
+});
 /**
  * What both pages load at once, in one chunk: apart, these small modules cost
  * more in requests and gzip headers than they hold.
@@ -108,6 +115,35 @@ function designTokensPlugin(): Plugin {
     };
 }
 
+/**
+ * Creates a build-only Vite plugin that puts the license texts and the notices
+ * beside the pages. No page refers to them.
+ * @returns Build-only Vite plugin.
+ */
+function noticesPlugin(): Plugin {
+    const read = (path: string): Buffer =>
+        readFileSync(resolve(import.meta.dirname, path));
+
+    return {
+        apply: 'build',
+        generateBundle(): void {
+            for (const [fileName, path] of LICENSE_TEXTS) {
+                this.emitFile({ fileName, source: read(path), type: 'asset' });
+            }
+
+            this.emitFile({
+                fileName: 'NOTICES.txt',
+                source: buildNotices(
+                    read('package.json').toString('utf8'),
+                    read('src/css/dish-tokens.css').toString('utf8')
+                ),
+                type: 'asset'
+            });
+        },
+        name: 'notices'
+    };
+}
+
 export default defineConfig({
     base: './',
     build: {
@@ -128,7 +164,7 @@ export default defineConfig({
         target: 'chrome90'
     },
     cacheDir: '../node_modules/.vite',
-    plugins: [designTokensPlugin(), probeDevCspPlugin()],
+    plugins: [designTokensPlugin(), noticesPlugin(), probeDevCspPlugin()],
     root: 'src',
     server: {
         port: 9000

@@ -318,11 +318,14 @@ e2e/
 ├── receiver.cast-os.spec.ts # Chrome 90 Cast OS profile without WebCodecs or MSTG
 ├── receiver.robustness.spec.ts # Status broadcasts, the 12 s start bound and a real stall and resume over a WebRTC loopback
 ├── probe.spec.ts            # Probe page delivering its report by navigation
+├── notices.spec.ts          # The license texts and notices in dist/
 ├── cast-bridge.spec.ts      # A CASTV2 sender launches, streams to and stops the receiver through the bridge
 └── bundle.spec.ts           # Gzip budgets (36 KB total, 12 KB cold boot, 2 KB receiver page) and lazy chunk contracts
 tools/
 ├── design-tokens/
 │   └── pruneTokens.ts       # Build step: keeps the custom properties of dish-tokens.css that screen.css uses
+├── notices/
+│   └── notices.ts           # Build step: writes NOTICES.txt from package.json and the header of dish-tokens.css
 └── cast-bridge/             # Development only, never bundled: a stand-in Cast device around the built receiver
     ├── main.ts              # Command line entry
     ├── options.ts           # Flags and the choice of network interfaces

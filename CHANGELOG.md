@@ -29,6 +29,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Every build carries its license texts and notices (`vite.config.ts`, `tools/notices/`, `COPYING.GPL3`, `COPYING.LGPL3`)**: Put this project's license, the texts of GPL and LGPL version 3 and `NOTICES.txt` into `dist/`, which is what is hosted and zipped. The notices take the license and copyright lines of the design tokens from the header of `src/css/dish-tokens.css`, and the build fails when that has none. No page refers to them, and no license changed.
 - **`reason` in `STOP` `[wire-coordinated]` (`src/domain/protocol.ts`, `src/domain/receiverReducer.ts`)**: Let the owner say with `failed` that its own capture or encoder failed. The stream ends with the new reason `sender-failed`, the TV says `Couldn't show the screen`, and the receiver closes after 30 seconds. A `STOP` without a reason, or with another one, closes at once as before.
 - **A budget for the receiver page (`e2e/bundle.spec.ts`, `src/index.html`)**: Capped `index.html` at 2,048 gzip bytes and brought the inlined glyph down without changing a pixel of it: 1,737 -> 1,514 bytes.
 - **`frameKeepalive` in `STREAM_START` `[wire-coordinated]` (`src/domain/protocol.ts`, `src/domain/streamLiveness.ts`, `src/stream/`)**: Let a sender promise at least one frame a second, also for a still picture. The receiver then calls a live stream `stalled` after 5 seconds without a new frame, from a check of its own that needs no data channel. The default, `false`, changes nothing.
