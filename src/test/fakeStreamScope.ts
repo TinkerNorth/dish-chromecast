@@ -633,7 +633,6 @@ export interface FakeAudioHandle extends StreamAudioHandle {
 
 export interface FakeStageBundle {
     readonly audioHandles: FakeAudioHandle[];
-    readonly clearCalls: () => number;
     readonly drawnFrames: unknown[];
     readonly emitFirstPicture: () => void;
     readonly emitRvfc: (now: number, meta: VideoFrameMetadataLike) => void;
@@ -644,6 +643,8 @@ export interface FakeStageBundle {
         quality: VideoPlaybackQualityLike | null
     ) => void;
     readonly srcObjects: unknown[];
+    /** How often a video or canvas was taken off the stage. */
+    readonly surfaceUnmounts: () => number;
 }
 
 export interface FakeStageOptions {
@@ -662,7 +663,6 @@ export function createFakeStage(
     const audioHandles: FakeAudioHandle[] = [];
     const drawnFrames: unknown[] = [];
     const srcObjects: unknown[] = [];
-    let clears = 0;
     let firstPictureCb: (() => void) | null = null;
     let height = 0;
     let nextRvfcId = 1;
@@ -671,6 +671,7 @@ export function createFakeStage(
     let plays = 0;
     let rvfcCb: ((now: number, meta: VideoFrameMetadataLike) => void) | null =
         null;
+    let surfaceUnmounts = 0;
     let width = 0;
 
     const canvas: StreamCanvasHandle = {
@@ -694,6 +695,9 @@ export function createFakeStage(
         resize: (nextWidth: number, nextHeight: number): void => {
             width = nextWidth;
             height = nextHeight;
+        },
+        unmount: (): void => {
+            surfaceUnmounts += 1;
         }
     };
     const video: StreamVideoHandle = {
@@ -725,12 +729,14 @@ export function createFakeStage(
         },
         setSrcObject: (stream: unknown): void => {
             srcObjects.push(stream);
+        },
+        unmount: (): void => {
+            surfaceUnmounts += 1;
         }
     };
 
     return {
         audioHandles,
-        clearCalls: (): number => clears,
         drawnFrames,
         emitFirstPicture: (): void => {
             const listener = firstPictureCb;
@@ -747,9 +753,6 @@ export function createFakeStage(
         pauseCalls: (): number => pauses,
         playCalls: (): number => plays,
         port: {
-            clear: (): void => {
-                clears += 1;
-            },
             mountAudio: (): StreamAudioHandle => {
                 const audioSrcObjects: unknown[] = [];
                 let audioPauses = 0;
@@ -786,7 +789,8 @@ export function createFakeStage(
         setPlaybackQuality: (quality): void => {
             playbackQuality = quality;
         },
-        srcObjects
+        srcObjects,
+        surfaceUnmounts: (): number => surfaceUnmounts
     };
 }
 

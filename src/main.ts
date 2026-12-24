@@ -82,9 +82,8 @@ try {
         document,
         requireStreamStage(document)
     );
-    const streamEngine = createLazyStreamEngine(
-        async () => loadStreamEngine(streamStage),
-        streamStage
+    const streamEngine = createLazyStreamEngine(async () =>
+        loadStreamEngine(streamStage)
     );
     const receiver = createReceiver({
         castRuntime: createCafRuntime(cast),

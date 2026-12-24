@@ -32,7 +32,7 @@ describe('createWebCodecsRenderer', () => {
         expect(stage.drawnFrames).toHaveLength(2);
 
         renderer.destroy();
-        expect(stage.clearCalls()).toBe(1);
+        expect(stage.surfaceUnmounts()).toBe(1);
 
         const noCtxStage = createFakeStage({ canvasContext: () => null });
 
@@ -42,7 +42,7 @@ describe('createWebCodecsRenderer', () => {
             message: '2D canvas context unavailable',
             name: 'NotSupportedError'
         });
-        expect(noCtxStage.clearCalls()).toBe(1);
+        expect(noCtxStage.surfaceUnmounts()).toBe(1);
     });
 
     test('creates webgl2 renderer, handles shader/link failures and loses context on destroy', async () => {
@@ -93,7 +93,7 @@ describe('createWebCodecsRenderer', () => {
             glBundle.ops.filter((op) => op === 'createTexture')
         ).toHaveLength(3);
         expect(glBundle.lostCount()).toBe(1);
-        expect(stage.clearCalls()).toBe(1);
+        expect(stage.surfaceUnmounts()).toBe(1);
 
         const missingStage = createFakeStage({ canvasContext: () => null });
 
@@ -203,7 +203,7 @@ describe('createWebCodecsRenderer', () => {
             name: 'NotSupportedError'
         });
         expect(gpuNoCtx.destroyedCount()).toBe(1);
-        expect(noCtxStage.clearCalls()).toBe(1);
+        expect(noCtxStage.surfaceUnmounts()).toBe(1);
 
         const gpuBundle = createFakeWebGpu(true);
         const validEnv = createFakeStreamEnv({
@@ -237,7 +237,7 @@ describe('createWebCodecsRenderer', () => {
         renderer.destroy();
         expect(gpuBundle.unconfiguredCount()).toBe(1);
         expect(gpuBundle.destroyedCount()).toBe(1);
-        expect(validStage.clearCalls()).toBe(1);
+        expect(validStage.surfaceUnmounts()).toBe(1);
 
         const gpuNoUnconfig = createFakeWebGpu(false);
         const noUnconfigEnv = createFakeStreamEnv({
@@ -382,7 +382,7 @@ describe('createWebCodecsRenderer', () => {
         await new Promise((resolve) => {
             setTimeout(resolve, 0);
         });
-        expect(failStage.clearCalls()).toBe(1);
+        expect(failStage.surfaceUnmounts()).toBe(1);
     });
 
     test('resolves auto renderer in order mstg -> webgl2 -> 2d when earlier backends are unavailable or throw', async () => {

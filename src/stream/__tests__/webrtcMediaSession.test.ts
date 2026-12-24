@@ -384,7 +384,7 @@ describe('startWebRtcMediaSession', () => {
         started.session.setSyncDelay(50);
         expect(trackStopped).toBe(2);
         expect(pc?.closed()).toBe(true);
-        expect(stage.clearCalls()).toBe(1);
+        expect(stage.surfaceUnmounts()).toBe(1);
 
         const afterStop = await started.session.getMetrics();
 
@@ -425,7 +425,7 @@ describe('startWebRtcMediaSession', () => {
         ).rejects.toThrow('too many channels');
         expect(env.pcs[0]?.closed()).toBe(true);
         expect(env.audioContexts[0]?.closeCalls()).toBe(1);
-        expect(stage.clearCalls()).toBe(1);
+        expect(stage.surfaceUnmounts()).toBe(1);
     });
 
     test('cleans up on offer failure, handles no-rVFC devices and guards post-stop callbacks', async () => {
@@ -453,7 +453,7 @@ describe('startWebRtcMediaSession', () => {
                 videoSyncDelayMs: 0
             })
         ).rejects.toThrow('offer failed');
-        expect(failStage.clearCalls()).toBe(1);
+        expect(failStage.surfaceUnmounts()).toBe(1);
 
         const env = createFakeStreamEnv();
         const stage = createFakeStage({ hasRvfc: true });

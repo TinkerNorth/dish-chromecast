@@ -1,13 +1,14 @@
 import { expect, test, type Page } from '@playwright/test';
-import { DISH_NAMESPACE, PROTOCOL_VERSION } from '../src/domain/protocol';
+import { PROTOCOL_VERSION } from '../src/domain/protocol';
 import { STREAM_STALL_FAIL_AFTER_MS } from '../src/domain/receiverState';
 import { SENDER_GRACE_MS } from '../src/domain/senderPresence';
 import { STREAM_STALL_AFTER_MS } from '../src/domain/streamLiveness';
 import {
+    deliver,
     openReceiver,
+    replyTo,
     sentMessages,
-    useReceiverServer,
-    type SentMessage
+    useReceiverServer
 } from './receiver.helpers';
 import {
     addSenderCandidate,
@@ -56,50 +57,6 @@ test.use({
 });
 
 useReceiverServer();
-
-/**
- * Deliver one Dish Cast message to the receiver.
- * @param page - Playwright page.
- * @param senderId - Cast sender id.
- * @param message - Message payload.
- */
-async function deliver(
-    page: Page,
-    senderId: string,
-    message: Readonly<Record<string, unknown>>
-): Promise<void> {
-    await page.evaluate(
-        ({ data, id, namespace }) => {
-            window.__testCast?.deliver(namespace, id, data);
-        },
-        { data: message, id: senderId, namespace: DISH_NAMESPACE }
-    );
-}
-
-/**
- * Wait for the receiver's reply to one request.
- * @param page - Playwright page.
- * @param requestId - Correlation id of the request.
- * @returns The reply.
- */
-async function replyTo(page: Page, requestId: string): Promise<SentMessage> {
-    const find = async (): Promise<SentMessage | undefined> =>
-        (await sentMessages(page)).find(
-            (entry) => entry.message['requestId'] === requestId
-        );
-
-    await expect
-        .poll(async () => (await find()) !== undefined, { timeout: 10_000 })
-        .toBe(true);
-
-    const reply = await find();
-
-    if (reply === undefined) {
-        throw new Error(`No reply to ${requestId}`);
-    }
-
-    return reply;
-}
 
 /**
  * Ask for metrics as the owner until they show decoded pictures, received

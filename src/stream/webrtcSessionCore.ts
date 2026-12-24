@@ -67,7 +67,6 @@ export interface WebRtcSessionCore {
     readonly rvfcFpsWindow: FpsWindow;
     readonly rxInternalWindow: SampleWindow;
     readonly scope: StreamScope;
-    readonly stage: StreamStagePort;
     readonly state: WebRtcSessionState;
     readonly useDcAudio: boolean;
     readonly video: StreamVideoHandle;
@@ -164,7 +163,6 @@ export function createWebRtcSessionCore(
         rvfcFpsWindow: createFpsWindow(),
         rxInternalWindow: createSampleWindow(METRIC_WINDOW_SIZE),
         scope,
-        stage,
         state,
         useDcAudio,
         video
@@ -198,7 +196,7 @@ export function notifyRendering(core: WebRtcSessionCore): void {
 
 /**
  * Tear the session down once: cancel rAF, rVFC and ping timers, close
- * channels, tracks and the peer connection, destroy audio and clear the stage.
+ * channels, tracks and the peer connection, destroy audio and unmount the video.
  * @param core - WebRTC session core.
  */
 export function stopWebRtcSession(core: WebRtcSessionCore): void {
@@ -234,5 +232,5 @@ export function stopWebRtcSession(core: WebRtcSessionCore): void {
     video.setSrcObject(null);
     closePeerConnection(core.pc);
     state.audioPipeline?.destroy();
-    core.stage.clear();
+    video.unmount();
 }

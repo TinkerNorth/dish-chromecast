@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { DISH_NAMESPACE } from '../src/domain/protocol';
 import { SECTION_NAMES } from '../src/domain/report';
 import {
     attachPageGuards,
@@ -149,4 +150,51 @@ export async function openReceiver(page: Page): Promise<PageGuards> {
  */
 export async function sentMessages(page: Page): Promise<SentMessage[]> {
     return page.evaluate(() => window.__testCast?.sent() ?? []);
+}
+
+/**
+ * Deliver one Dish Cast message to the receiver.
+ * @param page - Playwright page.
+ * @param senderId - Cast sender id.
+ * @param message - Message payload.
+ */
+export async function deliver(
+    page: Page,
+    senderId: string,
+    message: Readonly<Record<string, unknown>>
+): Promise<void> {
+    await page.evaluate(
+        ({ data, id, namespace }) => {
+            window.__testCast?.deliver(namespace, id, data);
+        },
+        { data: message, id: senderId, namespace: DISH_NAMESPACE }
+    );
+}
+
+/**
+ * Wait for the receiver's reply to one request.
+ * @param page - Playwright page.
+ * @param requestId - Correlation id of the request.
+ * @returns The reply.
+ */
+export async function replyTo(
+    page: Page,
+    requestId: string
+): Promise<SentMessage> {
+    const find = async (): Promise<SentMessage | undefined> =>
+        (await sentMessages(page)).find(
+            (entry) => entry.message['requestId'] === requestId
+        );
+
+    await expect
+        .poll(async () => (await find()) !== undefined, { timeout: 10_000 })
+        .toBe(true);
+
+    const reply = await find();
+
+    if (reply === undefined) {
+        throw new Error(`No reply to ${requestId}`);
+    }
+
+    return reply;
 }

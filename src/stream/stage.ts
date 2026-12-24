@@ -23,9 +23,13 @@ function readQualityField(quality: object, key: string): number | null {
  * Wrap an HTMLVideoElement in a Chrome 90 safe StreamVideoHandle that
  * feature-detects requestVideoFrameCallback and getVideoPlaybackQuality.
  * @param video - Mounted HTMLVideoElement.
+ * @param unmount - Takes the element off the stage.
  * @returns Frozen StreamVideoHandle.
  */
-function wrapVideoElement(video: HTMLVideoElement): StreamVideoHandle {
+function wrapVideoElement(
+    video: HTMLVideoElement,
+    unmount: () => void
+): StreamVideoHandle {
     const readRvfc = (): unknown =>
         Reflect.get(video, 'requestVideoFrameCallback');
     const readCancelRvfc = (): unknown =>
@@ -96,16 +100,21 @@ function wrapVideoElement(video: HTMLVideoElement): StreamVideoHandle {
         },
         setSrcObject: (stream: unknown): void => {
             Reflect.set(video, 'srcObject', stream);
-        }
+        },
+        unmount
     });
 }
 
 /**
  * Wrap an HTMLAudioElement in a minimal frozen StreamAudioHandle.
  * @param audio - Mounted hidden HTMLAudioElement.
+ * @param unmount - Takes the element off the stage.
  * @returns Frozen StreamAudioHandle.
  */
-function wrapAudioElement(audio: HTMLAudioElement): StreamAudioHandle {
+function wrapAudioElement(
+    audio: HTMLAudioElement,
+    unmount: () => void
+): StreamAudioHandle {
     return Object.freeze({
         pause: (): void => {
             audio.pause();
@@ -121,18 +130,20 @@ function wrapAudioElement(audio: HTMLAudioElement): StreamAudioHandle {
         setSrcObject: (stream: unknown): void => {
             Reflect.set(audio, 'srcObject', stream);
         },
-        unmount: (): void => {
-            audio.remove();
-        }
+        unmount
     });
 }
 
 /**
  * Wrap an HTMLCanvasElement in a minimal frozen StreamCanvasHandle.
  * @param canvas - Mounted HTMLCanvasElement.
+ * @param unmount - Takes the element off the stage.
  * @returns Frozen StreamCanvasHandle.
  */
-function wrapCanvasElement(canvas: HTMLCanvasElement): StreamCanvasHandle {
+function wrapCanvasElement(
+    canvas: HTMLCanvasElement,
+    unmount: () => void
+): StreamCanvasHandle {
     return Object.freeze({
         getContext: (contextId: string, options?: object): unknown =>
             canvas.getContext(contextId, options),
@@ -141,7 +152,8 @@ function wrapCanvasElement(canvas: HTMLCanvasElement): StreamCanvasHandle {
         resize: (width: number, height: number): void => {
             canvas.width = width;
             canvas.height = height;
-        }
+        },
+        unmount
     });
 }
 
@@ -161,8 +173,10 @@ export function requireStreamStage(doc: Document): HTMLElement {
 }
 
 /**
- * Create a DOM-backed StreamStagePort that mounts a fresh canvas or video
- * element per stream session and hides and clears the container on stop.
+ * Create a DOM-backed StreamStagePort that mounts fresh elements per stream
+ * session. Two sessions can overlap for a moment, so a mount never takes
+ * another element down and a handle unmounts only its own; the container
+ * hides once it is empty.
  * @param doc - Page document.
  * @param stage - Fullscreen stage container element.
  * @returns Frozen StreamStagePort.
@@ -171,29 +185,32 @@ export function createDomStreamStage(
     doc: Document,
     stage: HTMLElement
 ): StreamStagePort {
+    const mount = (element: HTMLElement): (() => void) => {
+        stage.append(element);
+        stage.hidden = false;
+
+        return (): void => {
+            element.remove();
+            stage.hidden = stage.childElementCount === 0;
+        };
+    };
+
     return Object.freeze({
-        clear: (): void => {
-            stage.replaceChildren();
-            stage.hidden = true;
-        },
         mountAudio: (): StreamAudioHandle => {
             const audio = doc.createElement('audio');
 
             audio.autoplay = true;
             audio.hidden = true;
             audio.muted = false;
-            stage.append(audio);
 
-            return wrapAudioElement(audio);
+            return wrapAudioElement(audio, mount(audio));
         },
         mountCanvas: (): StreamCanvasHandle => {
             const canvas = doc.createElement('canvas');
 
             canvas.className = 'streamSurface';
-            stage.replaceChildren(canvas);
-            stage.hidden = false;
 
-            return wrapCanvasElement(canvas);
+            return wrapCanvasElement(canvas, mount(canvas));
         },
         mountVideo: (muted: boolean): StreamVideoHandle => {
             const video = doc.createElement('video');
@@ -202,10 +219,8 @@ export function createDomStreamStage(
             video.className = 'streamSurface';
             video.muted = muted;
             video.playsInline = true;
-            stage.replaceChildren(video);
-            stage.hidden = false;
 
-            return wrapVideoElement(video);
+            return wrapVideoElement(video, mount(video));
         }
     });
 }

@@ -95,6 +95,7 @@ export interface StreamVideoHandle {
         callback: (now: number, metadata: VideoFrameMetadataLike) => void
     ) => number;
     readonly setSrcObject: (stream: unknown) => void;
+    readonly unmount: () => void;
 }
 
 export interface StreamAudioHandle {
@@ -109,10 +110,14 @@ export interface StreamCanvasHandle {
     readonly getHeight: () => number;
     readonly getWidth: () => number;
     readonly resize: (width: number, height: number) => void;
+    readonly unmount: () => void;
 }
 
+/**
+ * Where sessions put their elements. There is no way to clear it: a mount can
+ * only be undone through the handle it returned.
+ */
 export interface StreamStagePort {
-    readonly clear: () => void;
     readonly mountAudio: () => StreamAudioHandle;
     readonly mountCanvas: () => StreamCanvasHandle;
     readonly mountVideo: (muted: boolean) => StreamVideoHandle;

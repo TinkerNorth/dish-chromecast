@@ -88,7 +88,7 @@ describe('startWebCodecsDcSession', () => {
                 dcRequest({ audio: true, audioRender: 'webaudio' })
             )
         ).rejects.toThrow('VideoDecoder construction failed');
-        expect(decoderStage.clearCalls()).toBe(1);
+        expect(decoderStage.surfaceUnmounts()).toBe(1);
         expect(decoderEnv.audioContexts[0]?.closeCalls()).toBe(1);
 
         const pcEnv = createFakeStreamEnv();
@@ -102,7 +102,7 @@ describe('startWebCodecsDcSession', () => {
             )
         ).rejects.toThrow('RTCPeerConnection construction failed');
         expect(pcEnv.decoders[0]?.closedCount()).toBe(1);
-        expect(pcStage.clearCalls()).toBe(1);
+        expect(pcStage.surfaceUnmounts()).toBe(1);
 
         const dcEnv = createFakeStreamEnv({
             pcOptions: {
@@ -116,7 +116,7 @@ describe('startWebCodecsDcSession', () => {
         ).rejects.toThrow('too many channels');
         expect(dcEnv.pcs[0]?.closed()).toBe(true);
         expect(dcEnv.decoders[0]?.closedCount()).toBe(1);
-        expect(dcStage.clearCalls()).toBe(1);
+        expect(dcStage.surfaceUnmounts()).toBe(1);
     });
     test('handles offer failure, unsupported decoder configs and stop during async configure', async () => {
         const offerFailEnv = createFakeStreamEnv({
