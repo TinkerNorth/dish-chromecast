@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { randomUUID, X509Certificate } from 'node:crypto';
 import { startAppHost, type AppHost, type OpenAppPage } from './appHost.ts';
 import {
     startCastServer,
@@ -7,7 +7,13 @@ import {
 } from './castServer.ts';
 import type { Certificate } from './certificate.ts';
 import {
+    answerChallenge,
+    type AuthChallenge,
+    type DeviceCredentials
+} from './deviceAuth.ts';
+import {
     INITIAL_DEVICE_STATE,
+    NAMESPACE,
     reduceDevice,
     senderIds,
     type DeviceEffect,
@@ -37,6 +43,7 @@ export const DEFAULT_TIMING: BridgeTiming = Object.freeze({
 export interface BridgeDependencies {
     readonly appId: string;
     readonly certificate: Certificate;
+    readonly credentials: DeviceCredentials;
     readonly distDir: string;
     readonly interfaces: readonly NetworkAddress[];
     readonly log: (text: string) => void;
@@ -49,6 +56,14 @@ export interface Bridge {
     readonly castPort: number;
     readonly close: () => Promise<void>;
     readonly statusUrl: string;
+}
+
+/** What the effects of the device state machine act on. */
+interface BridgeParts {
+    readonly appHost: AppHost;
+    readonly authenticate: (challenge: AuthChallenge) => Uint8Array;
+    readonly castServer: CastServer;
+    readonly log: (text: string) => void;
 }
 
 /**
@@ -74,18 +89,30 @@ function describeApp(state: DeviceState): unknown {
  * Run one effect of the device state machine.
  * @param effect - Effect to run.
  * @param state - State after the event that caused it.
- * @param castServer - Connections to senders.
- * @param appHost - The receiver page.
- * @param log - Writes a line.
+ * @param parts - What the effects act on.
  */
 function runEffect(
     effect: DeviceEffect,
     state: DeviceState,
-    castServer: CastServer,
-    appHost: AppHost,
-    log: (text: string) => void
+    parts: BridgeParts
 ): void {
+    const { appHost, authenticate, castServer, log } = parts;
+
     switch (effect.type) {
+        case 'Authenticate':
+            log(
+                `${effect.connectionId}: asked for device authentication. Answered with the development credentials, which no genuine sender trusts.`
+            );
+            castServer.send(effect.connectionId, {
+                destinationId: effect.to,
+                namespace: NAMESPACE.DEVICE_AUTH,
+                payload: {
+                    bytes: authenticate(effect.challenge),
+                    kind: 'binary'
+                },
+                sourceId: effect.from
+            });
+            break;
         case 'CloseApp':
             appHost.close(effect.sessionId);
             break;
@@ -102,6 +129,20 @@ function runEffect(
             appHost.send(String(state.app?.sessionId), effect.command);
             break;
     }
+}
+
+/**
+ * Answer challenges for the TLS certificate the bridge presents.
+ * @param dependencies - That certificate and the device credentials.
+ * @returns Function from a challenge to the answer's bytes.
+ */
+function createAuthenticator(
+    dependencies: BridgeDependencies
+): BridgeParts['authenticate'] {
+    const presented = new X509Certificate(dependencies.certificate.cert).raw;
+
+    return (challenge) =>
+        answerChallenge(challenge, dependencies.credentials, presented);
 }
 
 /**
@@ -125,6 +166,7 @@ export async function startBridge(
     let responder: MdnsResponder | null = null;
     let state = INITIAL_DEVICE_STATE;
 
+    const own = { authenticate: createAuthenticator(dependencies), log };
     const close = async (): Promise<void> => {
         for (const cleanup of cleanups.splice(0).reverse()) {
             await cleanup();
@@ -136,7 +178,7 @@ export async function startBridge(
         state = reduction.state;
 
         for (const effect of reduction.effects) {
-            runEffect(effect, state, castServer, appHost, log);
+            runEffect(effect, state, { ...own, appHost, castServer });
         }
 
         responder?.update(state.app?.statusText ?? null);
@@ -184,9 +226,7 @@ export async function startBridge(
             device: {
                 addresses,
                 appId,
-                id: identity.id,
-                model: identity.model,
-                name: identity.name,
+                ...identity,
                 port: castServer.port
             },
             mdns:

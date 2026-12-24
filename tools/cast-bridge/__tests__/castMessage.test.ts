@@ -1,7 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import {
     decodeCastMessage,
-    DEVICE_AUTH_ERROR,
     encodeCastMessage,
     type CastMessage
 } from '../castMessage.ts';
@@ -120,8 +119,4 @@ describe('CastMessage codec', () => {
             ).toBeNull();
         }
     );
-
-    test('answers a device authentication challenge with error INTERNAL_ERROR', () => {
-        expect(Buffer.from(DEVICE_AUTH_ERROR).toString('hex')).toBe('1a020800');
-    });
 });

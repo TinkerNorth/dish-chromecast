@@ -1,5 +1,6 @@
+import { randomBytes, X509Certificate } from 'node:crypto';
 import { once } from 'node:events';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { connect as connectTcp, Server, Socket } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -23,7 +24,12 @@ import {
 } from '../bridge.ts';
 import { createCertificate, type Certificate } from '../certificate.ts';
 import { NAMESPACE } from '../device.ts';
+import {
+    loadDevelopmentChain,
+    type DevelopmentChain
+} from '../developmentChain.ts';
 import { parseOptions } from '../options.ts';
+import { protobufFields, refuseAnswer } from './authVerifier.helpers.ts';
 import { connectCastClient, type CastClient } from './castClient.helpers.ts';
 import { clientFrame } from './webSocket.helpers.ts';
 
@@ -37,14 +43,18 @@ const LOOPBACK = {
 };
 
 let certificate: Certificate;
+let chain: DevelopmentChain;
 let distDir = '';
+let stateDir = '';
 const cleanups: (() => Promise<void>)[] = [];
 
 beforeAll(async () => {
     certificate = await createCertificate('test-device');
     distDir = mkdtempSync(join(tmpdir(), 'cast-bridge-test-'));
     writeFileSync(join(distDir, 'index.html'), '<p>receiver</p>');
-});
+    stateDir = mkdtempSync(join(tmpdir(), 'cast-bridge-state-'));
+    chain = await loadDevelopmentChain(stateDir);
+}, 30_000);
 
 afterEach(async () => {
     for (const cleanup of cleanups.splice(0).reverse()) {
@@ -54,6 +64,7 @@ afterEach(async () => {
 
 afterAll(() => {
     rmSync(distDir, { force: true, recursive: true });
+    rmSync(stateDir, { force: true, recursive: true });
 });
 
 /** A receiver page without a browser: the test speaks for it. */
@@ -178,6 +189,7 @@ async function setUp(
         {
             appId: APP_ID,
             certificate,
+            credentials: chain.credentials,
             distDir,
             interfaces: [LOOPBACK],
             log,
@@ -564,6 +576,87 @@ describe('bridge', () => {
         expect(await askAs('127.0.0.1:1')).toBe(421);
     });
 
+    test.each([
+        ['SHA-256', '1801', 1],
+        ['the default of an older sender, SHA-1', '', 0]
+    ])(
+        'proves itself with development credentials on this connection only, with %s',
+        async (_case, algorithm, hash) => {
+            const { log, sender } = await setUp();
+            const root = readFileSync(chain.rootPath, 'utf8');
+            const nonce = randomBytes(16);
+            const challenge = Buffer.concat([
+                Uint8Array.of(0x12, nonce.byteLength),
+                nonce,
+                Buffer.from(algorithm, 'hex')
+            ]);
+
+            sender.sendBytes(
+                'receiver-0',
+                NAMESPACE.DEVICE_AUTH,
+                Buffer.concat([
+                    Uint8Array.of(0x0a, challenge.byteLength),
+                    challenge
+                ])
+            );
+
+            const { bytes, from } = await sender.receive(
+                ({ namespace }) => namespace === NAMESPACE.DEVICE_AUTH
+            );
+            const answer = bytes ?? expect.fail('no bytes');
+            const peer =
+                sender.socket.getPeerX509Certificate()?.raw ??
+                expect.fail('no certificate');
+            const elsewhere = new X509Certificate(
+                (await createCertificate('test-device')).cert
+            ).raw;
+            const fields = protobufFields(answer).get(2);
+
+            expect(from).toBe('receiver-0');
+            expect(refuseAnswer(answer, nonce, peer, root)).toBeNull();
+            expect(refuseAnswer(answer, randomBytes(16), peer, root)).toBe(
+                'nonce'
+            );
+            expect(refuseAnswer(answer, nonce, elsewhere, root)).toBe(
+                'signature'
+            );
+            expect(refuseAnswer(answer, nonce, peer, certificate.cert)).toBe(
+                'chain'
+            );
+            expect(
+                Buffer.isBuffer(fields) &&
+                    [4, 6].map((field) => protobufFields(fields).get(field))
+            ).toEqual([1, hash]);
+            expect(log).toHaveBeenCalledWith(
+                'connection-1: asked for device authentication. Answered with the development credentials, which no genuine sender trusts.'
+            );
+        }
+    );
+
+    test('answers a challenge without a nonce with a signature of the certificate alone', async () => {
+        const { sender } = await setUp();
+
+        sender.sendBytes(
+            'receiver-0',
+            NAMESPACE.DEVICE_AUTH,
+            Uint8Array.of(0x0a, 0)
+        );
+
+        const { bytes } = await sender.receive(
+            ({ namespace }) => namespace === NAMESPACE.DEVICE_AUTH
+        );
+
+        expect(
+            refuseAnswer(
+                bytes ?? expect.fail('no bytes'),
+                new Uint8Array(),
+                sender.socket.getPeerX509Certificate()?.raw ??
+                    expect.fail('no certificate'),
+                readFileSync(chain.rootPath, 'utf8')
+            )
+        ).toBeNull();
+    });
+
     test('answers a WebSocket ping and shrugs at a message it does not know', async () => {
         const setup = await setUp();
         const { page } = await launch(setup);
@@ -666,6 +759,7 @@ describe('bridge', () => {
                 {
                     appId: APP_ID,
                     certificate,
+                    credentials: chain.credentials,
                     distDir,
                     interfaces: [LOOPBACK],
                     log: vi.fn<(text: string) => void>(),

@@ -1,8 +1,9 @@
+import type { CastMessage, CastPayload } from './castMessage.ts';
 import {
-    DEVICE_AUTH_ERROR,
-    type CastMessage,
-    type CastPayload
-} from './castMessage.ts';
+    AUTH_ERROR,
+    parseChallenge,
+    type AuthChallenge
+} from './deviceAuth.ts';
 
 /** The namespaces of the Cast platform itself. */
 export const NAMESPACE = Object.freeze({
@@ -16,6 +17,11 @@ export const PLATFORM_ID = 'receiver-0';
 
 const APP_NAME = 'Dish';
 const BROADCAST_ID = '*';
+
+const AUTH_PROBLEM = Object.freeze({
+    malformed: 'a malformed challenge',
+    unsupported: 'an unsupported algorithm'
+});
 
 type JsonObject = Readonly<Record<string, unknown>>;
 
@@ -111,6 +117,13 @@ export type PageCommand =
     | { readonly senders: readonly string[]; readonly type: 'ready' };
 
 export type DeviceEffect =
+    | {
+          readonly challenge: AuthChallenge;
+          readonly connectionId: string;
+          readonly from: string;
+          readonly to: string;
+          readonly type: 'Authenticate';
+      }
     | { readonly command: PageCommand; readonly type: 'ToPage' }
     | {
           readonly connectionId: string;
@@ -728,6 +741,48 @@ function reduceAppMessage(
 }
 
 /**
+ * Answer a device authentication challenge with the development credentials,
+ * or with an error when it cannot be answered.
+ * @param event - Received message.
+ * @returns Effects.
+ */
+function answerDeviceAuth(event: MessageReceived): readonly DeviceEffect[] {
+    const { connectionId } = event;
+    const { destinationId, namespace, payload, sourceId } = event.message;
+    const challenge =
+        payload.kind === 'binary' ? parseChallenge(payload.bytes) : 'malformed';
+
+    if (typeof challenge !== 'string') {
+        return [
+            {
+                challenge,
+                connectionId,
+                from: destinationId,
+                to: sourceId,
+                type: 'Authenticate'
+            }
+        ];
+    }
+
+    return [
+        {
+            text: `${connectionId}: asked for device authentication with ${AUTH_PROBLEM[challenge]}. Answered with an error.`,
+            type: 'Log'
+        },
+        {
+            connectionId,
+            message: {
+                destinationId: sourceId,
+                namespace,
+                payload: { bytes: AUTH_ERROR[challenge], kind: 'binary' },
+                sourceId: destinationId
+            },
+            type: 'Send'
+        }
+    ];
+}
+
+/**
  * Handle one CASTV2 message.
  * @param state - Device state.
  * @param event - Received message.
@@ -746,28 +801,7 @@ function reduceMessage(
         case NAMESPACE.CONNECTION:
             return reduceConnection(state, event);
         case NAMESPACE.DEVICE_AUTH:
-            return {
-                effects: [
-                    {
-                        text: `${event.connectionId}: asked for device authentication. Answered with an error: the bridge is not a genuine Cast device and has no credentials.`,
-                        type: 'Log'
-                    },
-                    {
-                        connectionId: event.connectionId,
-                        message: {
-                            destinationId: sourceId,
-                            namespace,
-                            payload: {
-                                bytes: DEVICE_AUTH_ERROR,
-                                kind: 'binary'
-                            },
-                            sourceId: destinationId
-                        },
-                        type: 'Send'
-                    }
-                ],
-                state
-            };
+            return { effects: answerDeviceAuth(event), state };
         case NAMESPACE.HEARTBEAT:
             return {
                 effects:

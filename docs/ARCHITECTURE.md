@@ -307,8 +307,9 @@ e2e/
 ├── support/sdpAnswer.ts     # Rewrites an answer into one that declines the data channel
 ├── receiver.helpers.ts      # Shared receiver page helpers and the per-spec dist/ server
 ├── receiver.lifecycle.spec.ts # CAF start, PING/PROBE, STOP, presence, SHUTDOWN, pagehide, missing CAF
+├── receiver.restart.spec.ts # Restarts, owners that drop mid-start and owners that never show a picture
 ├── receiver.webrtc-media.spec.ts # Live WebRTC Media and hybrid DC audio loopback sessions
-├── receiver.pc-sender.spec.ts # The PC sender's whole flow without a data channel, promised frames, and what the TV says when it vanishes
+├── receiver.pc-sender.spec.ts # The PC sender's flow, played by Chrome's own WebRTC: no data channel, promised frames, and what the TV says when it fails or vanishes
 ├── receiver.screen.spec.ts  # The glyph and its line at both TV sizes, on the dark ground, in every language
 ├── sdp-answer.spec.ts       # Unit tests of support/sdpAnswer.ts
 ├── receiver.webcodecs-dc.spec.ts # Live WebCodecs-over-DataChannel sessions
@@ -318,7 +319,7 @@ e2e/
 ├── receiver.robustness.spec.ts # Status broadcasts, the 12 s start bound and a real stall and resume over a WebRTC loopback
 ├── probe.spec.ts            # Probe page delivering its report by navigation
 ├── cast-bridge.spec.ts      # A CASTV2 sender launches, streams to and stops the receiver through the bridge
-└── bundle.spec.ts           # Gzip budgets (36 KB total, 12 KB cold boot) and lazy chunk contracts
+└── bundle.spec.ts           # Gzip budgets (36 KB total, 12 KB cold boot, 2 KB receiver page) and lazy chunk contracts
 tools/
 ├── design-tokens/
 │   └── pruneTokens.ts       # Build step: keeps the custom properties of dish-tokens.css that screen.css uses
@@ -327,21 +328,25 @@ tools/
     ├── options.ts           # Flags and the choice of network interfaces
     ├── bridge.ts            # Coordinator: runs the effects of device.ts
     ├── device.ts            # The device as a pure reducer: connections, launch, status, stop, relay
-    ├── castServer.ts        # CASTV2 over TLS, heartbeats
+    ├── castServer.ts        # CASTV2 over TLS, heartbeats, limits on connections and unread bytes
     ├── castMessage.ts       # CastMessage protobuf codec
+    ├── deviceAuth.ts        # Reads a device authentication challenge and signs the answer
+    ├── developmentChain.ts  # Root, intermediate and device certificate, made once with openssl and kept in the state folder
+    ├── protobuf.ts          # The protobuf wire format both of them need
     ├── frames.ts            # CASTV2 length framing
     ├── certificate.ts       # Self-signed certificate made with openssl at every start, naming the addresses it listens on
-    ├── mdnsResponder.ts     # Announces the device and answers queries
+    ├── mdnsResponder.ts     # Announces the device and answers queries from the interface's own network
     ├── advertisement.ts     # The device's mDNS records
     ├── dns.ts               # DNS packet codec
     ├── multicastSocket.ts   # UDP multicast on one interface
     ├── network.ts           # This computer's addresses
     ├── appHost.ts           # Receiver pages: open, talk, measure, close
-    ├── chromeBrowser.ts     # Opens the page in a desktop Chrome through Playwright
+    ├── chromeBrowser.ts     # Opens the page in a sandboxed desktop Chrome through Playwright
     ├── pageServer.ts        # Serves dist/ and the page's WebSocket on 127.0.0.1
     ├── pageLink.ts          # Script that ties the CAF stand-in to the bridge, and its messages
     ├── webSocketFrames.ts   # WebSocket frame codec
     ├── statusServer.ts      # JSON status page on 127.0.0.1
+    ├── logText.ts           # Writes control characters out before text is logged
     └── listen.ts            # Start and stop a TCP server
 ```
 

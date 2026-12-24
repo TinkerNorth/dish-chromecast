@@ -3,7 +3,8 @@ import { connect, type TLSSocket } from 'node:tls';
 import {
     decodeCastMessage,
     encodeCastMessage,
-    type CastMessage
+    type CastMessage,
+    type CastPayload
 } from '../castMessage.ts';
 import { NAMESPACE } from '../device.ts';
 import { createFrameReader, encodeFrame } from '../frames.ts';
@@ -14,6 +15,8 @@ type JsonObject = Readonly<Record<string, unknown>>;
 
 export interface ReceivedJson {
     readonly body: JsonObject;
+    /** The payload when it is bytes. */
+    readonly bytes: Uint8Array | null;
     readonly from: string;
     readonly namespace: string;
     readonly to: string;
@@ -29,6 +32,11 @@ export interface CastClient {
         matches: (message: ReceivedJson) => boolean
     ) => Promise<ReceivedJson>;
     readonly send: (to: string, namespace: string, body: unknown) => void;
+    readonly sendBytes: (
+        to: string,
+        namespace: string,
+        bytes: Uint8Array
+    ) => void;
     readonly socket: TLSSocket;
 }
 
@@ -70,12 +78,16 @@ export async function connectCastClient(
             resolve();
         });
     });
-    const send = (to: string, namespace: string, body: unknown): void => {
+    const sendPayload = (
+        to: string,
+        namespace: string,
+        payload: CastPayload
+    ): void => {
         const frame = encodeFrame(
             encodeCastMessage({
                 destinationId: to,
                 namespace,
-                payload: { kind: 'string', text: JSON.stringify(body) },
+                payload,
                 sourceId: 'sender-0'
             })
         );
@@ -83,6 +95,12 @@ export async function connectCastClient(
         if (frame !== null) {
             socket.write(frame);
         }
+    };
+    const send = (to: string, namespace: string, body: unknown): void => {
+        sendPayload(to, namespace, {
+            kind: 'string',
+            text: JSON.stringify(body)
+        });
     };
 
     socket.on('error', () => {
@@ -97,6 +115,10 @@ export async function connectCastClient(
 
                 received.push({
                     body,
+                    bytes:
+                        message.payload.kind === 'binary'
+                            ? message.payload.bytes
+                            : null,
                     from: message.sourceId,
                     namespace: message.namespace,
                     to: message.destinationId
@@ -146,6 +168,9 @@ export async function connectCastClient(
             }),
         received,
         send,
+        sendBytes: (to, namespace, bytes): void => {
+            sendPayload(to, namespace, { bytes, kind: 'binary' });
+        },
         socket
     };
 }

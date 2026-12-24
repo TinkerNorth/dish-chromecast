@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { isAbsolute, join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { instanceLabel, type DeviceIdentity } from './advertisement.ts';
 import { MAX_LABEL_BYTES } from './dns.ts';
@@ -21,6 +22,8 @@ export interface BridgeOptions {
     readonly mdns: boolean;
     /** CASTV2 port, or 0 for a free one. */
     readonly port: number;
+    /** Where the development credentials live, or null for the usual place. */
+    readonly stateDir: string | null;
     /** Port of the status page, or 0 for a free one. */
     readonly statusPort: number;
 }
@@ -44,6 +47,8 @@ Usage: npm run cast-bridge -- [options]
   --id <32 hex digits>  Device id (default: made from the name and this computer)
   --port <n>            CASTV2 port (default 8009, 0 for a free one)
   --status-port <n>     Port of the status page on 127.0.0.1 (default 8010)
+  --state-dir <folder>  Where the development credentials are kept (default
+                        ~/.local/state/dish-cast-bridge)
   --lan                 Also listen on the network this computer is connected to
                         (default: this computer only)
   --interface <x>       Listen on exactly this interface, by name or IPv4
@@ -166,6 +171,7 @@ export function parseOptions(
             name: { type: 'string' },
             'no-mdns': { type: 'boolean' },
             port: { type: 'string' },
+            'state-dir': { type: 'string' },
             'status-port': { type: 'string' }
         }
     });
@@ -196,12 +202,34 @@ export function parseOptions(
         lan: values.lan === true,
         mdns: values['no-mdns'] !== true,
         port: readPort('port', values.port, DEFAULT_PORT),
+        stateDir:
+            values['state-dir'] === undefined
+                ? null
+                : readName('state-dir', values['state-dir'], ''),
         statusPort: readPort(
             'status-port',
             values['status-port'],
             DEFAULT_STATUS_PORT
         )
     };
+}
+
+/**
+ * Find the folder that keeps what must outlive one run.
+ * @param stateHome - The XDG_STATE_HOME variable, or undefined.
+ * @param home - Home folder of the user.
+ * @returns Folder of the bridge.
+ */
+export function defaultStateDir(
+    stateHome: string | undefined,
+    home: string
+): string {
+    return join(
+        stateHome !== undefined && isAbsolute(stateHome)
+            ? stateHome
+            : join(home, '.local', 'state'),
+        'dish-cast-bridge'
+    );
 }
 
 /**

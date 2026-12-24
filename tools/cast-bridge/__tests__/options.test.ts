@@ -1,6 +1,8 @@
+import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
 import {
     chooseInterfaces,
+    defaultStateDir,
     describeListening,
     parseOptions,
     USAGE
@@ -39,6 +41,7 @@ describe('bridge options', () => {
             lan: false,
             mdns: true,
             port: 8009,
+            stateDir: null,
             statusPort: 8010
         });
     });
@@ -62,6 +65,7 @@ describe('bridge options', () => {
                     '--browser',
                     'chromium',
                     '--headless',
+                    '--state-dir=/x/y',
                     '--no-mdns',
                     '--help'
                 ],
@@ -80,6 +84,7 @@ describe('bridge options', () => {
             lan: false,
             mdns: false,
             port: 18009,
+            stateDir: '/x/y',
             statusPort: 0
         });
     });
@@ -110,6 +115,7 @@ describe('bridge options', () => {
         [['--id', 'abc'], '--id'],
         [['--name', ''], '--name'],
         [['--model', ''], '--model'],
+        [['--state-dir', ''], '--state-dir'],
         [['--model', '漢'.repeat(11)], '--model'],
         [['--browser', 'firefox'], '--browser'],
         [['--what'], '--what']
@@ -125,6 +131,16 @@ describe('bridge options', () => {
         expect(model('x'.repeat(200))).toBe('x'.repeat(200));
     });
 
+    test('keep credentials in the state folder of the user', () => {
+        const usual = join('/home/u', '.local', 'state', 'dish-cast-bridge');
+
+        expect(defaultStateDir(undefined, '/home/u')).toBe(usual);
+        expect(defaultStateDir('relative', '/home/u')).toBe(usual);
+        expect(defaultStateDir('/s', '/home/u')).toBe(
+            join('/s', 'dish-cast-bridge')
+        );
+    });
+
     test('are all in the help text', () => {
         for (const flag of [
             'name',
@@ -132,6 +148,7 @@ describe('bridge options', () => {
             'id',
             'port',
             'status-port',
+            'state-dir',
             'interface',
             'lan',
             'browser',

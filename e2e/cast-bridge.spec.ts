@@ -10,6 +10,7 @@ import { DEFAULT_TIMING, startBridge } from '../tools/cast-bridge/bridge';
 import { createCertificate } from '../tools/cast-bridge/certificate';
 import { createPageOpener } from '../tools/cast-bridge/chromeBrowser';
 import { NAMESPACE } from '../tools/cast-bridge/device';
+import { loadDevelopmentChain } from '../tools/cast-bridge/developmentChain';
 import { openMulticastSocket } from '../tools/cast-bridge/multicastSocket';
 import { parseOptions } from '../tools/cast-bridge/options';
 import {
@@ -86,14 +87,18 @@ async function launchApp(client: CastClient): Promise<string> {
 
 test('a CASTV2 sender launches the real receiver through the bridge, streams to it and stops it', async ({
     page
-}) => {
+}, testInfo) => {
     const certificate = await createCertificate('e2e');
+    const { credentials } = await loadDevelopmentChain(
+        testInfo.outputPath('state')
+    );
     const log: string[] = [];
     const bridge = await startBridge(
         parseOptions(['--port=0', '--status-port=0', '--no-mdns'], 'e2e'),
         {
             appId: APP_ID,
             certificate,
+            credentials,
             distDir: resolvePath(process.cwd(), 'dist'),
             interfaces: [
                 { address: '127.0.0.1', internal: true, name: 'lo', prefix: 8 }

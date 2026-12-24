@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { DEVICE_AUTH_ERROR } from '../castMessage.ts';
+import { AUTH_ERROR } from '../deviceAuth.ts';
 import {
     INITIAL_DEVICE_STATE,
     NAMESPACE,
@@ -70,6 +70,25 @@ function bodies(result: ReturnType<typeof run>): readonly unknown[] {
     return sentJson(result.effects).map((entry) => entry.body);
 }
 
+/**
+ * Build the event a device authentication message becomes.
+ * @param bytes - DeviceAuthMessage bytes.
+ * @returns MessageReceived event.
+ */
+function challenge(bytes: Uint8Array): DeviceEvent {
+    return {
+        connectionId: 'c1',
+        freshId: 'x',
+        message: {
+            destinationId: 'receiver-0',
+            namespace: NAMESPACE.DEVICE_AUTH,
+            payload: { bytes: Uint8Array.from(bytes), kind: 'binary' },
+            sourceId: 'sender-0'
+        },
+        type: 'MessageReceived'
+    };
+}
+
 describe('device: transport', () => {
     test('answers a heartbeat PING with PONG, before any CONNECT, and leaves PONG alone', () => {
         const ping = run(INITIAL_DEVICE_STATE, [
@@ -92,35 +111,72 @@ describe('device: transport', () => {
         ).toEqual([]);
     });
 
-    test('answers device authentication with an error and says why in the log', () => {
-        const { effects } = run(INITIAL_DEVICE_STATE, [
-            {
-                connectionId: 'c1',
-                freshId: 'x',
-                message: {
-                    destinationId: 'receiver-0',
-                    namespace: NAMESPACE.DEVICE_AUTH,
-                    payload: { bytes: Uint8Array.of(0x0a, 0), kind: 'binary' },
-                    sourceId: 'sender-0'
-                },
-                type: 'MessageReceived'
-            }
-        ]);
+    test.each([
+        ['is no message', '0aff', 'malformed'],
+        ['is an answer', '12020800', 'malformed'],
+        ['is a challenge and an error', '0a001a020800', 'malformed'],
+        ['has a challenge that is no message', '0a01ff', 'malformed'],
+        ['asks for RSASSA-PSS', '0a020802', 'unsupported'],
+        ['asks for an unknown hash', '0a021807', 'unsupported']
+    ] as const)(
+        'answers device authentication with an error, and says so, when it %s',
+        (_case, hex, kind) => {
+            const { effects } = run(INITIAL_DEVICE_STATE, [
+                challenge(Buffer.from(hex, 'hex'))
+            ]);
 
-        expect(effects[0]).toMatchObject({ type: 'Log' });
-        expect(JSON.stringify(effects[0])).toContain(
-            'not a genuine Cast device'
-        );
-        expect(effects.slice(1)).toEqual([
+            expect(effects[0]).toMatchObject({ type: 'Log' });
+            expect(JSON.stringify(effects[0])).toContain(kind);
+            expect(effects.slice(1)).toEqual([
+                {
+                    connectionId: 'c1',
+                    message: {
+                        destinationId: 'sender-0',
+                        namespace: NAMESPACE.DEVICE_AUTH,
+                        payload: { bytes: AUTH_ERROR[kind], kind: 'binary' },
+                        sourceId: 'receiver-0'
+                    },
+                    type: 'Send'
+                }
+            ]);
+        }
+    );
+
+    test('answers text on the device authentication namespace with an error', () => {
+        expect(
+            run(INITIAL_DEVICE_STATE, [
+                message(NAMESPACE.DEVICE_AUTH, {})
+            ]).effects.map(({ type }) => type)
+        ).toEqual(['Log', 'Send']);
+    });
+
+    test.each([
+        ['an older sender, which asks for nothing', '0a00', 'sha1', null],
+        ['SHA-1 by name', '0a021800', 'sha1', null],
+        ['no signature algorithm in particular', '0a020800', 'sha1', null],
+        [
+            'SHA-256 with a nonce',
+            '0a08080112020102'.concat('1801'),
+            'sha256',
+            '0102'
+        ]
+    ])('has %s answered with credentials', (_case, hex, hash, nonce) => {
+        expect(
+            run(INITIAL_DEVICE_STATE, [challenge(Buffer.from(hex, 'hex'))])
+                .effects
+        ).toEqual([
             {
-                connectionId: 'c1',
-                message: {
-                    destinationId: 'sender-0',
-                    namespace: NAMESPACE.DEVICE_AUTH,
-                    payload: { bytes: DEVICE_AUTH_ERROR, kind: 'binary' },
-                    sourceId: 'receiver-0'
+                challenge: {
+                    hash,
+                    nonce:
+                        nonce === null
+                            ? null
+                            : Uint8Array.from(Buffer.from(nonce, 'hex'))
                 },
-                type: 'Send'
+                connectionId: 'c1',
+                from: 'receiver-0',
+                to: 'sender-0',
+                type: 'Authenticate'
             }
         ]);
     });

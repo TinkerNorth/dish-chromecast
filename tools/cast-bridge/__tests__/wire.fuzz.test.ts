@@ -5,8 +5,10 @@ import {
     encodeCastMessage,
     type CastMessage
 } from '../castMessage.ts';
+import { parseChallenge } from '../deviceAuth.ts';
 import { DNS_TYPE, encodeName, parseDnsQuery } from '../dns.ts';
 import { createFrameReader, encodeFrame } from '../frames.ts';
+import { bytesField, varintField } from '../protobuf.ts';
 import { createSocketReader } from '../webSocketFrames.ts';
 import { queryPacket, SERVICE } from './dns.helpers.ts';
 import { GROUP, LOOPBACK, respond } from './mdns.helpers.ts';
@@ -286,5 +288,34 @@ describe('bridge wire format fuzzing', () => {
 
         expect(hostile).toBeGreaterThan(ITERATIONS / 20);
         await close();
+    });
+
+    it('reads damaged and random challenges to one it can answer or to an error, never throwing', () => {
+        const prng = createPrng(SEED + 6);
+
+        for (let index = 0; index < ITERATIONS; index += 1) {
+            const label = `seed ${prng.seed} iteration ${index}`;
+            const nonce = prng.bytes(40);
+            const challenge = bytesField(
+                1,
+                Buffer.concat([
+                    bytesField(2, nonce),
+                    varintField(1, prng.int(0, 1)),
+                    varintField(3, prng.int(0, 1))
+                ])
+            );
+
+            expect(parseChallenge(challenge), label).toMatchObject({ nonce });
+
+            const parsed = parseChallenge(
+                prng.bool(0.7) ? damage(prng, challenge) : prng.bytes(60)
+            );
+
+            if (typeof parsed === 'string') {
+                expect(['malformed', 'unsupported'], label).toContain(parsed);
+            } else {
+                expect(['sha1', 'sha256'], label).toContain(parsed.hash);
+            }
+        }
     });
 });
