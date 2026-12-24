@@ -2,6 +2,7 @@ export interface ScreenRenderer {
     readonly addRow: (label: string, text: string) => void;
     readonly clearRows: () => void;
     readonly setHidden: (hidden: boolean) => void;
+    readonly setReport: (report: boolean) => void;
     readonly setStatus: (text: string) => void;
     readonly setVersion: (text: string) => void;
 }
@@ -23,8 +24,9 @@ function requireElement(doc: Document, id: string): HTMLElement {
 }
 
 /**
- * Create the renderer for the receiver and probe screens. Text is only ever
- * set through textContent.
+ * Create the renderer for the receiver and probe screens. The receiver's
+ * screen is the glyph and the status line, or a probe's report. Text is only
+ * ever set through textContent.
  * @param doc - The page document.
  * @returns Frozen ScreenRenderer.
  */
@@ -55,6 +57,9 @@ export function createScreenRenderer(doc: Document): ScreenRenderer {
             if (screen !== null) {
                 screen.hidden = hidden;
             }
+        },
+        setReport: (report: boolean): void => {
+            screen?.classList.toggle('report', report);
         },
         setStatus: (text: string): void => {
             status.textContent = text;

@@ -34,15 +34,31 @@ export async function answerOffer(
 
         const ctx = canvas.getContext('2d');
         let frameIndex = 0;
-        const drawTimer = window.setInterval(() => {
+        let drawTimer = 0;
+        const draw = (): void => {
             if (ctx !== null) {
                 ctx.fillStyle = frameIndex % 2 === 0 ? '#112233' : '#224466';
                 ctx.fillRect(0, 0, canvas.width, canvas.height);
                 ctx.fillStyle = '#00f5d4';
                 ctx.fillRect((frameIndex * 11) % 600, 80, 40, 200);
-                frameIndex += 1;
             }
-        }, 33);
+        };
+        const show = (picture: 'moving' | 'none' | 'still'): void => {
+            window.clearInterval(drawTimer);
+
+            if (picture === 'moving') {
+                drawTimer = window.setInterval(() => {
+                    frameIndex += 1;
+                    draw();
+                }, 33);
+            } else if (picture === 'still') {
+                drawTimer = window.setInterval(draw, 1000);
+            }
+        };
+
+        draw();
+        show('moving');
+
         const audioContext = new AudioContext({ sampleRate: 48_000 });
         const tone = audioContext.createOscillator();
         const sink = audioContext.createMediaStreamDestination();
@@ -154,6 +170,7 @@ export async function answerOffer(
             }
         );
         Reflect.set(window, '__answeredPings', () => answeredPings);
+        Reflect.set(window, '__showPicture', show);
         Reflect.set(window, '__stopSender', () => {
             window.clearInterval(drawTimer);
             pc.close();
@@ -195,6 +212,26 @@ export async function countAnsweredPings(page: Page): Promise<number> {
             ? Number(Reflect.apply(count, window, []))
             : Number.NaN;
     });
+}
+
+/**
+ * Choose what the in-page sender's picture does: move at 30 frames a second,
+ * stand still and be sent again once a second, or not be sent at all while
+ * the connection stays up.
+ * @param page - Page that plays the sender.
+ * @param picture - What the picture does from now on.
+ */
+export async function showPicture(
+    page: Page,
+    picture: 'moving' | 'none' | 'still'
+): Promise<void> {
+    await page.evaluate((next) => {
+        const show: unknown = Reflect.get(window, '__showPicture');
+
+        if (typeof show === 'function') {
+            Reflect.apply(show, window, [next]);
+        }
+    }, picture);
 }
 
 /**

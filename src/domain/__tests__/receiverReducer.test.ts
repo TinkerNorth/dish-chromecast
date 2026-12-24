@@ -245,12 +245,57 @@ describe('receiver machine: life cycle and senders', () => {
 
         expect(ownerLeft.state.session).toBeNull();
         expect(ownerLeft.state.generation).toBe(2);
-        expect(ownerLeft.state.streamFailure).toBeNull();
         expect(ownerLeft.effects).toEqual([...STOP_STREAM, CLEAR_LEAVE]);
         expect(lastLeft.state.session).toBeNull();
         expect(lastLeft.effects).toEqual([...STOP_STREAM, ARM_LEAVE]);
         expect(otherLeft.state.session?.sessionId).toBe('s-1');
         expect(otherLeft.effects).toEqual([CLEAR_LEAVE]);
+    });
+
+    test('an owner that vanished leaves connection-failed behind, and one that left on purpose leaves nothing', () => {
+        const left = (
+            reason: 'other' | 'requested',
+            remainingSenders: number
+        ): ReturnType<typeof reduceReceiver> =>
+            reduceReceiver(liveState(), {
+                reason,
+                remainingSenders,
+                senderId: 's1',
+                type: 'SenderDisconnected'
+            });
+        const lost = {
+            message: null,
+            reason: 'connection-failed',
+            sessionId: 's-1'
+        };
+
+        expect(left('other', 0).state.streamFailure).toEqual(lost);
+        expect(left('other', 1).state.streamFailure).toEqual(lost);
+        expect(left('requested', 0).state.streamFailure).toBeNull();
+        expect(left('requested', 1).state.streamFailure).toBeNull();
+        expect(left('requested', 1).state.session).toBeNull();
+        expect(left('requested', 1).effects).toEqual([
+            ...STOP_STREAM,
+            CLEAR_LEAVE
+        ]);
+    });
+
+    test('a sender that does not own the stream, or that leaves without a stream, leaves no reason behind', () => {
+        const other = reduceReceiver(liveState(), {
+            reason: 'other',
+            remainingSenders: 1,
+            senderId: 's2',
+            type: 'SenderDisconnected'
+        });
+        const idle = reduceReceiver(readyState(), {
+            reason: 'other',
+            remainingSenders: 0,
+            senderId: 's1',
+            type: 'SenderDisconnected'
+        });
+
+        expect(other.state.streamFailure).toBeNull();
+        expect(idle.state.streamFailure).toBeNull();
     });
 
     test('the grace close elapsing closes the application', () => {

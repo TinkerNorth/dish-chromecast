@@ -12,6 +12,14 @@ The pages ship with **zero runtime npm dependencies** (`dependencies: {}`).
 
 The SDK is loaded by the receiver page only; the probe page loads nothing from other origins.
 
+## Files Copied from the Dish Design System
+
+| File                      | Source                                                       | License           |
+| ------------------------- | ------------------------------------------------------------ | ----------------- |
+| `src/css/dish-tokens.css` | `tokens/dist/web/dish-tokens.css` in TinkerNorth/dish-design | LGPL-3.0-or-later |
+
+It is a generated file, copied byte for byte. Replace it with a newer copy; never edit it here.
+
 ## Development, Build, and Security Tooling
 
 A verified CycloneDX Software Bill of Materials (`dish-chromecast-<version>.cdx.json`) is published with every tagged GitHub Release and documents the full build, test and verification toolchain alongside the zero runtime npm dependencies and external Google CAF v3 SDK. GitHub Actions security tooling includes OSV-Scanner, Gitleaks and CodeQL.

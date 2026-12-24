@@ -5,14 +5,17 @@ import { createLazyStreamHud } from './app/lazyStreamHud';
 import { createReceiver, type ProbeRunner } from './app/receiver';
 import type { StreamHudPort } from './app/streamHud';
 import { createCafRuntime } from './cast/cafRuntime';
+import './css/dish-tokens.css';
 import './css/screen.css';
 import { measureDisplay } from './domain/display';
 import { describeError } from './domain/report';
+import { chooseScreenWords } from './domain/words';
 import { createDomStreamStage, requireStreamStage } from './stream/stage';
 import type { StreamEnginePort, StreamStagePort } from './stream/types';
 import { createScreenRenderer } from './ui/screen';
 
 const renderer = createScreenRenderer(document);
+const words = chooseScreenWords(window.navigator.languages);
 const timers = {
     clear: (id: number): void => {
         window.clearTimeout(id);
@@ -67,6 +70,7 @@ async function loadStreamHud(
     });
 }
 
+document.documentElement.lang = words.lang;
 renderer.setVersion(`Dish Cast receiver ${version}`);
 
 try {
@@ -90,7 +94,8 @@ try {
         runProbe: createLazyProbeRunner(loadProbeRunner),
         streamEngine,
         timers,
-        version
+        version,
+        words
     });
 
     receiver.start();
@@ -102,5 +107,6 @@ try {
         { once: true }
     );
 } catch (error) {
-    renderer.setStatus(`Receiver failed to start: ${describeError(error)}`);
+    renderer.setStatus(words.unshown);
+    renderer.addRow('start', describeError(error));
 }

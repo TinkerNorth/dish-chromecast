@@ -41,7 +41,7 @@ sequenceDiagram
 
     Receiver->>CAF: start(urn:x-cast:com.tinkernorth.dish, idle timeout off, skipPlayersLoad)
     CAF-->>Receiver: READY (senders connected)
-    Receiver->>CAF: STATUS {phase: 'ready', protocol, display} broadcast to every sender, application state 'Ready'
+    Receiver->>CAF: STATUS {phase: 'ready', protocol, display} broadcast to every sender, application state ''
     Sender->>CAF: PROBE {requestId}
     CAF->>Receiver: custom message
     Receiver->>CAF: STATUS {phase: 'probing'} broadcast
@@ -54,7 +54,7 @@ sequenceDiagram
     Receiver->>CAF: stop()
 ```
 
-`src/domain/senderPresence.ts` decides when the receiver closes: at once when the last sender leaves on purpose, after 30 seconds when the last sender vanished or none connected after start, and never while a sender is connected. The life cycle machine (below) caps overlapping pending probe waiters (`MAX_PROBE_WAITERS = 16`), binds active streaming sessions to the requesting sender so another sender cannot hijack a stream, close the receiver under it (`STOP`), read its metrics (`STREAM_STATS`) or start a probe that would block its main thread (`PROBE`), hides the status card while a stream is live and cancels any in-flight probe, active stream engine, timer and CAF event subscription on `SHUTDOWN`, `STOP`, bound-sender disconnect or `pagehide`.
+`src/domain/senderPresence.ts` decides when the receiver closes: at once when the last sender leaves on purpose, after 30 seconds when the last sender vanished or none connected after start, and never while a sender is connected. The life cycle machine (below) caps overlapping pending probe waiters (`MAX_PROBE_WAITERS = 16`), binds active streaming sessions to the requesting sender so another sender cannot hijack a stream, close the receiver under it (`STOP`), read its metrics (`STREAM_STATS`) or start a probe that would block its main thread (`PROBE`), hides the glyph and the status line while a stream is live and cancels any in-flight probe, active stream engine, timer and CAF event subscription on `SHUTDOWN`, `STOP`, bound-sender disconnect or `pagehide`.
 
 ## Capturing the Life Cycle: the Reducer FSM
 
@@ -77,7 +77,7 @@ The rules that make it robust:
 1. **Pure and total.** `reduceReceiver` performs no IO, reads no clock and touches no port, and it is defined for every state and event pair. A stopped receiver ignores every event, and an event stamped with a retired stream generation changes nothing. Its switches are exhaustive with no `default`, so the compiler rejects an event or effect nobody handles.
 2. **Effects are returned as data.** The machine decides what should happen (`Send`, `StartStream`, `ArmTimer`, `StopApplication` and the rest). The coordinator, `src/app/receiver.ts`, turns Cast messages, Cast system events, timers and engine callbacks into events, runs `reduceReceiver` and executes the effects in order. `src/app/receiverEffects.ts` and `src/app/receiverStreamEffects.ts` are the only places the receiver touches its ports. A timer only raises its event when it fires: the machine decides what an elapsed bound means.
 3. **One notify, then rebuild.** After each state-changing event the coordinator publishes the new state once (`src/app/receiverProjection.ts`). The idle screen, the `STATUS` senders read and the Cast application state text are all derived from that one snapshot, and each is written only when it changed. There are no per-effect UI callbacks that could miss a transition.
-4. **Status and failure are derived state, not events.** The status line, the screen's visibility, the `phase` and the stream stage are pure functions of the state (`src/domain/receiverView.ts`). A failed stream is state too: `streamFailure` carries a typed reason, which the TV names and every `STATUS` carries until the next `STREAM_START` or `STREAM_STOP`.
+4. **Status and failure are derived state, not events.** The status line, the screen's visibility, the `phase` and the stream stage are pure functions of the state (`src/domain/receiverView.ts`). A failed stream is state too: `streamFailure` carries a typed reason, which every `STATUS` carries until the next `STREAM_START` or `STREAM_STOP`. The TV sums it up in one of the three lines of `src/domain/words.ts`, and the Cast application state is that same line.
 5. **One writer.** The state is written only by the coordinator's dispatch loop. Events run to completion one at a time: an event raised while another is being handled waits its turn, so the effects of one transition are never interleaved with the next. Async work reads the published snapshot to check that its stream generation is still the active one.
 6. **Exhaustively unit-tested.** `src/domain/__tests__/receiver*.test.ts` pins every transition with its ordered effect list and no mocks, checks totality over every state and event, and pins the schedule. A decision that cannot be tested without a port is in the wrong layer.
 
@@ -92,25 +92,25 @@ Machines that follow this pattern:
 
 The schedule lives on the machines, not in the coordinator, so it is pinned by unit tests instead of observed by waiting. The architecture test checks this table against the code.
 
-| Constant                     | Value (ms) | Why                                                                                                  |
-| ---------------------------- | ---------: | ---------------------------------------------------------------------------------------------------- |
-| `SENDER_GRACE_MS`            |      30000 | A sender that vanished gets this long to come back before the receiver closes.                       |
-| `STREAM_START_TIMEOUT_MS`    |      12000 | The sender waits 6 s for the offer and 6 s for the connection, so the receiver never gives up first. |
-| `STREAM_STALL_AFTER_MS`      |       5000 | How long neither a clock pong nor a frame may arrive before the link counts as stalled.              |
-| `STREAM_STALL_FAIL_AFTER_MS` |      15000 | How long a stalled stream may stay stalled before it is ended.                                       |
+| Constant                     | Value (ms) | Why                                                                                                                       |
+| ---------------------------- | ---------: | ------------------------------------------------------------------------------------------------------------------------- |
+| `SENDER_GRACE_MS`            |      30000 | A sender that vanished gets this long to come back before the receiver closes.                                            |
+| `STREAM_START_TIMEOUT_MS`    |      12000 | The sender waits 6 s for the offer and 6 s for the connection, so the receiver never gives up first.                      |
+| `STREAM_STALL_AFTER_MS`      |       5000 | How long neither a clock pong nor a frame (with `frameKeepalive`: no frame) may arrive before the link counts as stalled. |
+| `STREAM_STALL_FAIL_AFTER_MS` |      15000 | How long a stalled stream may stay stalled before it is ended.                                                            |
 
 ### Stream Stages and Failures
 
-A stream session moves `starting` -> `live` on its first rendered frame, `live` <-> `stalled` as its session reports health, and ends either cleanly (`STREAM_STOP`, its owner leaving, a restart) or with a failure reason:
+A stream session moves `starting` -> `live` on its first rendered frame, `live` <-> `stalled` as its session reports health, and ends either cleanly (`STREAM_STOP`, its owner disconnecting on purpose, a restart) or with a failure reason:
 
-| Reason              | When                                                                                       |
-| ------------------- | ------------------------------------------------------------------------------------------ |
-| `unsupported`       | The engine refused the start with a `NotSupportedError`: this device cannot run that mode. |
-| `start-failed`      | The engine refused the start for another reason.                                           |
-| `start-timeout`     | No frame rendered within `STREAM_START_TIMEOUT_MS`.                                        |
-| `connection-failed` | The peer connection reported `failed`.                                                     |
-| `decoder-failed`    | The video decoder kept failing after its recovery attempts.                                |
-| `stall-timeout`     | The stream stayed stalled for `STREAM_STALL_FAIL_AFTER_MS`.                                |
+| Reason              | When                                                                                              |
+| ------------------- | ------------------------------------------------------------------------------------------------- |
+| `unsupported`       | The engine refused the start with a `NotSupportedError`: this device cannot run that mode.        |
+| `start-failed`      | The engine refused the start for another reason.                                                  |
+| `start-timeout`     | No frame rendered within `STREAM_START_TIMEOUT_MS`.                                               |
+| `connection-failed` | The peer connection reported `failed`, or the owner's Cast connection was lost without it asking. |
+| `decoder-failed`    | The video decoder kept failing after its recovery attempts.                                       |
+| `stall-timeout`     | The stream stayed stalled for `STREAM_STALL_FAIL_AFTER_MS`.                                       |
 
 ## Streaming Session Flow
 
@@ -122,7 +122,7 @@ sequenceDiagram
     participant Receiver as "src/app/receiver.ts"
     participant Stream as "src/stream/streamEngine.ts"
 
-    Sender->>Receiver: STREAM_START {mode, render, present, audio, audioRender, dcAudio, unorderedVideo, overlay, hintMs, videoSyncDelayMs, requestId}
+    Sender->>Receiver: STREAM_START {mode, render, present, audio, audioRender, dcAudio, frameKeepalive, unorderedVideo, overlay, hintMs, videoSyncDelayMs, requestId}
     Receiver->>Sender: STATUS {phase: 'streaming', stream: {stage: 'starting'}} broadcast
     Receiver->>Stream: start(sessionId, callbacks), start bound armed (12 s)
     Stream-->>Receiver: SDP offer + local ICE candidates
@@ -156,9 +156,9 @@ The frame path is everything that runs per video frame, per audio packet or per 
 
 - **No dispatch per frame.** State machine events are for the life cycle (start, first frame, stalled, live, failed, stop). A session reaches the receiver only through its request callbacks: `onRendering` once, `onHealth` on a change of health, `onIceCandidate` while negotiating and `onKeyframeRequest` at most every 250 ms.
 - **Relays read, they never dispatch.** A keyframe request can be raised from inside the frame path. The ICE and keyframe relays and the engine replies read the published state snapshot to check ownership and generation, then send (`relayToOwner`, `isCurrentGeneration`).
-- **No timer per frame, and every wait has a bound.** The bounds are cold one-shot timers the machine arms: the start bound and the stall bound. Liveness is checked on each session's existing steady ping tick (1 Hz or 2 Hz), not on a timer of its own.
+- **No timer per frame, and every wait has a bound.** The bounds are cold one-shot timers the machine arms: the start bound and the stall bound. Liveness is checked on each session's existing steady ping tick (1 Hz or 2 Hz). Only a session whose sender set `frameKeepalive` has a check of its own, one 2 Hz interval armed at setup, because its ping channel may never open.
 - **No new work per frame.** The liveness check reads counters the session already keeps: frames decoded (or taken by the video element) and pings answered. The one counter this needed, `ClockSyncTracker.totalSamples`, is written once per answered ping, a few times a second at most. A new per-frame or per-packet counter needs its case made in its pull request.
-- **Frames alone never prove a stall.** A sender showing a static screen sends no video at all while it keeps answering pings. A link is stalled only when both went quiet, and only once the sender has answered at least one ping.
+- **Missing frames prove a stall only when frames were promised.** A sender showing a static screen sends no video at all while it keeps answering pings. A link is stalled only when both went quiet, and only once the sender has answered at least one ping. With `frameKeepalive` the sender promises frames for a still picture too, so from the first picture on frames are the only evidence and pongs excuse nothing.
 - **Telemetry stays cold.** `STREAM_METRICS` is pulled by the sender and the HUD refreshes on its own timer. Neither feeds the state machine, and the HUD's code loads with the stream bundle, so the idle receiver never parses it.
 
 These are enforced, not hoped for:
@@ -236,16 +236,17 @@ src/
 │   ├── opusHead.ts          # RFC 7845 OpusHead identification header builder for multichannel Opus WebCodecs
 │   ├── overlay.ts           # Pure on-screen stats HUD phase transitions, resolution labels and frozen view models
 │   ├── protocol.ts          # Namespace, table-driven own-property command validation, streaming, keyframe and status message types
+│   ├── words.ts             # The TV's three lines in six languages and the choice by browser language
 │   ├── display.ts           # The screen in physical pixels, read once at start for STATUS
 │   ├── receiverState.ts     # Receiver life cycle state, events and effects as data, plus the schedule constants
 │   ├── receiverReducer.ts   # reduceReceiver: the pure, total life cycle machine (system, sender and command events)
 │   ├── receiverStreamReducer.ts # Stream transitions: ownership, generations, start and stall bounds, failure reasons
 │   ├── receiverProbeReducer.ts # Probe transitions: shared run, waiter cap, healthy-report cache, rows
-│   ├── receiverView.ts      # Pure projections: status line, idle screen view, STATUS snapshot and message
+│   ├── receiverView.ts      # Pure projections: status line, the screen without a picture, STATUS snapshot and message
 │   ├── report.ts            # Report schema, section names, deepFreeze, cycle-safe JSON conversion
 │   ├── reportTarget.ts      # Device label, canonical private-IPv4 report policy, ordered report URL
 │   ├── senderPresence.ts    # When the receiver closes
-│   ├── streamLiveness.ts    # Transport liveness monitor: stalled only after 5 s with no clock pong and no frame
+│   ├── streamLiveness.ts    # Transport liveness monitor: stalled only after 5 s with no clock pong and no frame, or no frame alone when frames are promised
 │   └── webrtcStats.ts       # WebRTC RTCStatsReport extraction (modern + Chrome 90 fallback, media-playout, zero-delta retention) and meta matching
 ├── probe/
 │   ├── types.ts             # ProbeScope and ProbeCancelSignal: browser surface read by the probe
@@ -269,7 +270,7 @@ src/
 │   ├── audioMstgSink.ts     # MediaStreamTrackGenerator audio sink with backpressure and drift shedding
 │   ├── webAudioSink.ts      # Web Audio (f32-planar) audio sink with bounded jitter scheduling
 │   ├── peerControl.ts       # Local ICE forwarding, pre-answer ICE queueing, rAF FPS tracker and shared teardown helpers
-│   ├── sessionHealth.ts     # Session health from the ping-tick liveness check, peer state events and decoder failure; reports changes only
+│   ├── sessionHealth.ts     # Session health from the liveness check (ping tick or frame check), peer state events and decoder failure; reports changes only
 │   ├── webrtcMediaSession.ts # WebRTC Media session (recvonly transceivers, latency hints, track handling, offer/answer)
 │   ├── webrtcSessionCore.ts # WebRTC session state record, optional DC audio pipeline and idempotent teardown
 │   ├── webrtcDataChannels.ts # 'meta' ping/pong and frame matching plus the hybrid 'audio' DataChannel
@@ -285,9 +286,10 @@ src/
 │   └── streamEngine.ts      # Single-session coordinator with clean restart and cancellation
 ├── ui/
 │   ├── overlay.ts           # Text-only #streamOverlay HUD DOM projector (isolated from src/domain)
-│   └── screen.ts            # Status, rows, visibility and version via textContent, createElement, replaceChildren & append
+│   └── screen.ts            # Status, rows, report layout, visibility and version via textContent, createElement, replaceChildren & append
 ├── css/
-│   └── screen.css           # TV-safe layout shared by both pages
+│   ├── dish-tokens.css      # Generated design tokens, a byte copy from dish-design; the build ships the ones screen.css uses
+│   └── screen.css           # TV-safe layout shared by both pages, every colour a token
 └── test/                    # Fakes for the browser scope, Cast runtime, screen and timers, plus the seeded Mulberry32 fuzz PRNG
 e2e/
 ├── support/server.ts        # Serves dist/ and decodes reports
@@ -298,7 +300,8 @@ e2e/
 ├── receiver.helpers.ts      # Shared receiver page helpers and the per-spec dist/ server
 ├── receiver.lifecycle.spec.ts # CAF start, PING/PROBE, STOP, presence, SHUTDOWN, pagehide, missing CAF
 ├── receiver.webrtc-media.spec.ts # Live WebRTC Media and hybrid DC audio loopback sessions
-├── receiver.pc-sender.spec.ts # The PC sender's whole flow without a data channel, and what the TV says when it vanishes
+├── receiver.pc-sender.spec.ts # The PC sender's whole flow without a data channel, promised frames, and what the TV says when it vanishes
+├── receiver.screen.spec.ts  # The glyph and its line at both TV sizes, on the dark ground, in every language
 ├── sdp-answer.spec.ts       # Unit tests of support/sdpAnswer.ts
 ├── receiver.webcodecs-dc.spec.ts # Live WebCodecs-over-DataChannel sessions
 ├── receiver.audio.spec.ts   # Live WebCodecs Opus audio over DataChannel (mstg and webaudio)
@@ -309,6 +312,8 @@ e2e/
 ├── cast-bridge.spec.ts      # A CASTV2 sender launches, streams to and stops the receiver through the bridge
 └── bundle.spec.ts           # Gzip budgets (36 KB total, 12 KB cold boot) and lazy chunk contracts
 tools/
+├── design-tokens/
+│   └── pruneTokens.ts       # Build step: keeps the custom properties of dish-tokens.css that screen.css uses
 └── cast-bridge/             # Development only, never bundled: a stand-in Cast device around the built receiver
     ├── main.ts              # Command line entry
     ├── options.ts           # Flags and the choice of network interfaces
@@ -376,9 +381,8 @@ The architecture test checks that every rule or option named at the start of an 
 
 Each entry names the decided shape, so a future change lands on it instead of reopening it.
 
-- **On-TV error and reconnect card.** Stalls and failures are shown on the existing status line. The decided shape is a view derived from `streamFailure` and the stream stage in `src/domain/receiverView.ts` and rendered by `src/ui/`, with no new state.
 - **The failure notice stays until the next `STREAM_START` or `STREAM_STOP`.** A timed dismissal would be a `NoticeDismissed` event raised by a cold timer the machine arms.
 - **Sender fallback.** The receiver reports why a stream failed; choosing another mode stays with the sender. `unsupported` means the same mode cannot work on this device.
 - **No allocation ratchet for the frame path.** The laws cover callbacks into the receiver and timers. The decided shape for allocations is an allowance list per hot function that can only shrink, as Satellite's lock laws do for locks.
-- **In `webrtc-media`, a stream is `live` when its video track arrives, not at its first frame.** A stream whose answer was applied but whose media never flows is therefore bounded by the peer connection reporting `failed` (about 30 seconds in Chrome), not by the start bound. The decided shape is to report rendering from the first `requestVideoFrameCallback` frame where the device has it, once that is checked on Cast hardware.
-- **Liveness needs a sender that answers pings.** With a sender that never answers a clock ping, a silent link is only noticed through the peer connection's state.
+- **The first picture is not checked on Cast hardware.** In `webrtc-media` a stream is `live` when the video element has its first picture (its one-shot `loadeddata` event or the first `requestVideoFrameCallback` frame, whichever comes first), so the glyph never gives way to an empty screen and a stream whose media never flows ends with `start-timeout`. This is tested in desktop Chromium only.
+- **Liveness needs a sender that answers pings or sets `frameKeepalive`.** With a sender that does neither, a silent link is only noticed through the peer connection's state.

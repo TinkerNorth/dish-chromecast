@@ -46,7 +46,7 @@ test('starts CAF on the Dish Cast namespace before start, registers listeners fi
         window.__testCast?.emit('ready', {});
     });
 
-    await expect(page.locator('#status')).toHaveText('Ready');
+    await expect(page.locator('#status')).toBeEmpty();
     await expect(page.locator('#version')).toHaveText(
         /^Dish Cast receiver \d+\.\d+\.\d+/u
     );
@@ -152,7 +152,7 @@ test('answers PING and overlapping PROBE requests from two senders within CAF pa
     }
 
     await expect(page.locator('#rows > li')).toHaveCount(SECTION_NAMES.length);
-    await expect(page.locator('#status')).toHaveText('Ready');
+    await expect(page.locator('#status')).toBeEmpty();
 
     await page.evaluate((namespace) => {
         window.__testCast?.deliver(namespace, 'sender-1', {
@@ -178,7 +178,7 @@ test('answers PING and overlapping PROBE requests from two senders within CAF pa
         namespace: DISH_NAMESPACE,
         senderId: 'sender-1'
     });
-    await expect(page.locator('#status')).toHaveText('Ready');
+    await expect(page.locator('#status')).toBeEmpty();
     expect(
         guards.requestedUrls.some((url) =>
             /\/assets\/runProbe-[^/]+\.js$/u.test(url)
@@ -346,7 +346,10 @@ test('displays version and failure status without uncaught page errors when CAF 
         /^Dish Cast receiver \d+\.\d+\.\d+/u
     );
     await expect(page.locator('#status')).toHaveText(
-        'Receiver failed to start: Cast receiver framework did not load'
+        "Couldn't show the screen"
+    );
+    await expect(page.locator('#rows .rowText')).toHaveText(
+        'Cast receiver framework did not load'
     );
     guards.assertClean({
         allowedConsoleErrorPrefixes: ['Failed to load resource:']

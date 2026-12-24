@@ -5,6 +5,7 @@ import type {
     CastSystemCallbacks
 } from '../../cast/types';
 import { DISH_NAMESPACE } from '../../domain/protocol';
+import { chooseScreenWords } from '../../domain/words';
 import {
     createFakeOverlayRenderer,
     createFakeRenderer,
@@ -31,7 +32,7 @@ describe('createReceiver lifecycle', () => {
         ]);
         expect(cast.startedWith).toEqual([DISH_NAMESPACE]);
         expect(screen.versions).toEqual(['Dish Cast receiver 0.1.0']);
-        expect(screen.statuses).toEqual(['Starting']);
+        expect(screen.statuses).toEqual(['']);
 
         cast.deliver(
             { data: { type: 'PING' }, senderId: 's1' },
@@ -187,7 +188,8 @@ describe('createReceiver lifecycle', () => {
                 runProbe: async () => Promise.resolve(REPORT),
                 streamEngine: stream.port,
                 timers: timers.port,
-                version: '0.1.0'
+                version: '0.1.0',
+                words: chooseScreenWords(['en'])
             });
 
             return {
@@ -227,7 +229,7 @@ describe('createReceiver lifecycle', () => {
         });
 
         expect(stopCase.sent).toEqual([]);
-        expect(stopCase.screen.statuses).toEqual(['Starting']);
+        expect(stopCase.screen.statuses).toEqual(['']);
         expect(stopCase.timers.pending()).toBe(0);
         expect(stopCase.stopCalls()).toBe(1);
 

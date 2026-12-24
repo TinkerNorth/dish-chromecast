@@ -554,7 +554,7 @@ async function verifyWebCodecsAudioLoopback(
     }, DISH_NAMESPACE);
 
     await expect(page.locator('#screen')).toBeVisible();
-    await expect(page.locator('#status')).toHaveText('Ready');
+    await expect(page.locator('#status')).toBeEmpty();
     await expect(page.locator('#streamStage')).toBeHidden();
     guards.assertClean();
 }

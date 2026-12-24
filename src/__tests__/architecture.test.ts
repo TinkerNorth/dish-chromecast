@@ -8,6 +8,7 @@ import { SENDER_GRACE_MS } from '../domain/senderPresence';
 import { STREAM_STALL_AFTER_MS } from '../domain/streamLiveness';
 import {
     findCastOsCssViolations,
+    findColourLiterals,
     findWaitForTimeoutCalls,
     functionBodyText,
     inlineCodeSpans,
@@ -100,6 +101,35 @@ describe('architecture helpers detect what they claim to detect', () => {
                     '.b { filter: drop-shadow(0 2px 8px #000); }',
                     '@keyframes fade { 0% { opacity: 0; transform: scale(0.9); } 100% { opacity: 1; } }',
                     '.c { transition: opacity 1.2s ease-out, transform 2s; }'
+                ].join('\n')
+            )
+        ).toEqual([]);
+    });
+
+    it('finds colours written as literals and accepts tokens', () => {
+        expect(
+            findColourLiterals(
+                [
+                    '.a { color: #fff; margin: 0 }',
+                    '.b { background: rgb(0 0 0 / 50%); }',
+                    '.c { border: 1px solid hsl(200deg 10% 10%); }',
+                    '.d { outline: 1px solid White; }',
+                    '.e { --shade: #06081880; }'
+                ].join('\n')
+            )
+        ).toEqual([
+            'color: #fff',
+            'background: rgb(0 0 0 / 50%)',
+            'border: 1px solid hsl(200deg 10% 10%)',
+            'outline: 1px solid White',
+            '--shade: #06081880'
+        ]);
+        expect(
+            findColourLiterals(
+                [
+                    '/* #fff in a comment is fine */',
+                    '#screen { color: var(--dish-pad-face-green); }',
+                    '.a { background: transparent; white-space: nowrap; }'
                 ].join('\n')
             )
         ).toEqual([]);
@@ -333,6 +363,21 @@ describe('CastOS-safe stylesheets and assets', () => {
             );
         }
     );
+
+    it('takes every colour in src/css from the design tokens, which stay the generated file', () => {
+        const tokens = 'src/css/dish-tokens.css';
+
+        for (const stylesheet of listRepoFiles('src/css', () => true)) {
+            if (stylesheet !== tokens) {
+                expect(
+                    findColourLiterals(readRepoFile(stylesheet)),
+                    stylesheet
+                ).toEqual([]);
+            }
+        }
+
+        expect(readRepoFile(tokens)).toContain('Do not edit by hand.');
+    });
 
     it('ships only accounted-for public files', () => {
         expect(listRepoFiles('src/public', () => true)).toEqual([

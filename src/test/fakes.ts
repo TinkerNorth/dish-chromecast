@@ -66,6 +66,7 @@ export interface FakeRenderer {
     readonly clearCalls: () => number;
     readonly hiddenStates: boolean[];
     readonly renderer: ScreenRenderer;
+    readonly reportStates: boolean[];
     readonly rows: [string, string][];
     readonly statuses: string[];
     readonly versions: string[];
@@ -287,6 +288,7 @@ export function createFakeOverlayRenderer(): FakeOverlayRenderer {
  */
 export function createFakeRenderer(): FakeRenderer {
     const hiddenStates: boolean[] = [];
+    const reportStates: boolean[] = [];
     const rows: [string, string][] = [];
     const statuses: string[] = [];
     const versions: string[] = [];
@@ -306,6 +308,9 @@ export function createFakeRenderer(): FakeRenderer {
             setHidden: (hidden): void => {
                 hiddenStates.push(hidden);
             },
+            setReport: (report): void => {
+                reportStates.push(report);
+            },
             setStatus: (text): void => {
                 statuses.push(text);
             },
@@ -313,6 +318,7 @@ export function createFakeRenderer(): FakeRenderer {
                 versions.push(text);
             }
         },
+        reportStates,
         rows,
         statuses,
         versions

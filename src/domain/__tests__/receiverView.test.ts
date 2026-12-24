@@ -5,12 +5,13 @@ import {
     deriveScreenView,
     deriveStatus,
     deriveStatusText,
-    sameStatus,
-    STALLED_STATUS
+    sameStatus
 } from '../receiverView';
+import { chooseScreenWords, SCREEN_LANGUAGES } from '../words';
 import {
     liveState,
     readyState,
+    START_COMMAND,
     received,
     run,
     stalledState,
@@ -39,105 +40,167 @@ function probeRunningOn(state: ReceiverState): ReceiverState {
     ]).state;
 }
 
+const EN = chooseScreenWords(['en']);
+
+/**
+ * Apply one event and read the line the TV then shows.
+ * @param state - Starting state.
+ * @param event - Event to apply.
+ * @returns The status line.
+ */
+function lineAfter(
+    state: ReceiverState,
+    event: Parameters<typeof run>[1][number]
+): string {
+    return deriveStatusText(run(state, [event]).state, EN);
+}
+
 describe('receiver view: the status line', () => {
-    test('reads Starting until Cast is ready, then Ready', () => {
-        expect(deriveStatusText(INITIAL_RECEIVER_STATE)).toBe('Starting');
+    test('is empty while nobody asked for a stream, before Cast is ready and after', () => {
+        expect(deriveStatusText(INITIAL_RECEIVER_STATE, EN)).toBe('');
         expect(
             deriveStatusText(
-                run(INITIAL_RECEIVER_STATE, [{ type: 'Started' }]).state
+                run(INITIAL_RECEIVER_STATE, [{ type: 'Started' }]).state,
+                EN
             )
-        ).toBe('Starting');
-        expect(deriveStatusText(readyState())).toBe('Ready');
+        ).toBe('');
+        expect(deriveStatusText(readyState(), EN)).toBe('');
     });
 
-    test('follows the stream stage', () => {
-        expect(deriveStatusText(startingState())).toBe('Starting stream');
-        expect(deriveStatusText(liveState())).toBe('Streaming');
-        expect(deriveStatusText(stalledState())).toBe(STALLED_STATUS);
-        expect(STALLED_STATUS).toBe('Connection lost, waiting for the stream');
+    test('says a stream is starting or its connection is lost, and nothing over the picture', () => {
+        expect(deriveStatusText(startingState(), EN)).toBe('Starting…');
+        expect(deriveStatusText(liveState(), EN)).toBe('');
+        expect(deriveStatusText(stalledState(), EN)).toBe('Connection lost');
     });
 
-    test('a running probe wins over the stream, and a requested one changes nothing yet', () => {
-        expect(deriveStatusText(probeRunningOn(readyState()))).toBe(
+    test('names a running probe only while there is no stream, and a requested one not at all', () => {
+        expect(deriveStatusText(probeRunningOn(readyState()), EN)).toBe(
             'Probing this device'
         );
-        expect(deriveStatusText(probeRunningOn(liveState()))).toBe(
-            'Probing this device'
+        expect(deriveStatusText(probeRunningOn(startingState()), EN)).toBe(
+            'Starting…'
         );
-        expect(deriveStatusText(probePending())).toBe('Ready');
+        expect(deriveStatusText(probeRunningOn(liveState()), EN)).toBe('');
+        expect(deriveStatusText(probePending(), EN)).toBe('');
     });
 
-    test('names why the last stream failed until the next start or stop', () => {
-        const textAfter = (
-            state: ReceiverState,
-            event: Parameters<typeof run>[1][number]
-        ): string => deriveStatusText(run(state, [event]).state);
-
+    test('says the connection was lost when that ended the stream', () => {
         expect(
-            textAfter(startingState(), {
-                generation: 1,
-                type: 'StreamStartTimedOut'
-            })
-        ).toBe('Stream could not start: no video arrived');
-        expect(
-            textAfter(stalledState(), {
+            lineAfter(stalledState(), {
                 generation: 1,
                 type: 'StreamStallTimedOut'
             })
-        ).toBe('Stream ended: the connection was lost');
+        ).toBe('Connection lost');
         expect(
-            textAfter(liveState(), {
+            lineAfter(liveState(), {
                 generation: 1,
                 health: 'connection-failed',
                 type: 'StreamHealthChanged'
             })
-        ).toBe('Stream ended: the connection was lost');
+        ).toBe('Connection lost');
+    });
+
+    test('says the screen could not be shown for every other failure, without the detail', () => {
+        const failed = "Couldn't show the screen";
+
         expect(
-            textAfter(liveState(), {
+            lineAfter(startingState(), {
+                generation: 1,
+                type: 'StreamStartTimedOut'
+            })
+        ).toBe(failed);
+        expect(
+            lineAfter(liveState(), {
                 generation: 1,
                 health: 'decoder-failed',
                 type: 'StreamHealthChanged'
             })
-        ).toBe('Stream ended: this device could not decode it');
-        expect(
-            textAfter(startingState(), {
-                generation: 1,
-                message: 'VideoDecoder is not supported on this device',
-                requestId: 'start-1',
-                type: 'StreamStartFailed',
-                unsupported: true
-            })
-        ).toBe(
-            'Stream could not start: VideoDecoder is not supported on this device'
-        );
-        expect(
-            textAfter(startingState(), {
-                generation: 1,
-                message: 'failed to create SDP offer',
-                requestId: 'start-1',
-                type: 'StreamStartFailed',
-                unsupported: false
-            })
-        ).toBe('Stream could not start: failed to create SDP offer');
+        ).toBe(failed);
+
+        for (const unsupported of [true, false]) {
+            expect(
+                lineAfter(startingState(), {
+                    generation: 1,
+                    message: 'failed to create SDP offer',
+                    requestId: 'start-1',
+                    type: 'StreamStartFailed',
+                    unsupported
+                })
+            ).toBe(failed);
+        }
+    });
+
+    test('is said in the words it is given', () => {
+        for (const words of SCREEN_LANGUAGES) {
+            expect(deriveStatusText(startingState(), words)).toBe(
+                words.starting
+            );
+            expect(deriveStatusText(stalledState(), words)).toBe(words.lost);
+        }
     });
 });
 
-describe('receiver view: the idle screen', () => {
-    test('is hidden only while a stream is live, and carries the probe rows', () => {
-        const rows = run(probeRunningOn(readyState()), [
-            { label: 'screen', text: 'ok', type: 'ProbeSectionReported' }
+describe('receiver view: the screen without a picture', () => {
+    const reported = run(probeRunningOn(readyState()), [
+        { label: 'screen', text: 'ok', type: 'ProbeSectionReported' },
+        { message: 'later sections crashed', type: 'ProbeFailed' }
+    ]).state;
+
+    test('is hidden only while a stream is live', () => {
+        expect(deriveScreenView(readyState(), EN)).toEqual({
+            hidden: false,
+            report: false,
+            rows: [],
+            status: ''
+        });
+        expect(deriveScreenView(startingState(), EN).hidden).toBe(false);
+        expect(deriveScreenView(liveState(), EN).hidden).toBe(true);
+        expect(deriveScreenView(stalledState(), EN).hidden).toBe(false);
+        expect(Object.isFrozen(deriveScreenView(readyState(), EN))).toBe(true);
+    });
+
+    test('is the report from the start of a probe on, and stays it with the rows', () => {
+        expect(deriveScreenView(probeRunningOn(readyState()), EN).report).toBe(
+            true
+        );
+        expect(deriveScreenView(reported, EN).report).toBe(true);
+        expect(deriveScreenView(reported, EN).rows).toBe(reported.probeRows);
+    });
+
+    test('is never the report while a stream is asked for or after one failed', () => {
+        const started = run(reported, [received('s1', START_COMMAND)]).state;
+        const failed = run(started, [
+            {
+                generation: started.generation,
+                type: 'StreamStartTimedOut'
+            }
         ]).state;
 
-        expect(deriveScreenView(readyState())).toEqual({
-            hidden: false,
+        expect(deriveScreenView(probeRunningOn(liveState()), EN).report).toBe(
+            false
+        );
+        expect(deriveScreenView(started, EN)).toMatchObject({
+            report: false,
             rows: [],
-            status: 'Ready'
+            status: 'Starting…'
         });
-        expect(deriveScreenView(startingState()).hidden).toBe(false);
-        expect(deriveScreenView(liveState()).hidden).toBe(true);
-        expect(deriveScreenView(stalledState()).hidden).toBe(false);
-        expect(deriveScreenView(rows).rows).toBe(rows.probeRows);
-        expect(Object.isFrozen(deriveScreenView(rows))).toBe(true);
+        expect(deriveScreenView(failed, EN).report).toBe(false);
+    });
+
+    test('is not the report when a probe reports rows after a stream failed', () => {
+        const failed = run(startingState(), [
+            { generation: 1, type: 'StreamStartTimedOut' }
+        ]).state;
+        const probed = run(probeRunningOn(failed), [
+            { label: 'screen', text: 'ok', type: 'ProbeSectionReported' },
+            { message: 'later sections crashed', type: 'ProbeFailed' }
+        ]).state;
+
+        expect(probed.probeRows).toHaveLength(1);
+        expect(deriveScreenView(probed, EN)).toMatchObject({
+            report: false,
+            status: "Couldn't show the screen"
+        });
     });
 });
 

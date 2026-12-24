@@ -204,7 +204,7 @@ describe('createReceiver streaming', () => {
         await flush();
 
         cast.emitReady(2);
-        expect(screen.statuses.slice(-1)).toEqual(['Starting stream']);
+        expect(screen.statuses.slice(-1)).toEqual(['Starting…']);
 
         cast.deliver({
             data: {
@@ -310,14 +310,14 @@ describe('createReceiver streaming', () => {
         ]);
         deferredProbe.resolve(REPORT);
         await flush();
-        expect(midProbeStop.screen.statuses.slice(-1)).toEqual(['Ready']);
+        expect(midProbeStop.screen.statuses.slice(-1)).toEqual(['']);
 
         cast.deliver({
             data: { requestId: 'pr1', type: 'PROBE' },
             senderId: 's1'
         });
         await flush();
-        expect(screen.statuses.slice(-1)).toEqual(['Starting stream']);
+        expect(screen.statuses.slice(-1)).toEqual(['Starting…']);
 
         cast.emitSenderDisconnected({
             reason: 'other',
@@ -332,7 +332,7 @@ describe('createReceiver streaming', () => {
             senderId: 's1'
         });
         expect(stream.stopCalls()).toBe(1);
-        expect(screen.statuses.slice(-1)).toEqual(['Ready']);
+        expect(screen.statuses.slice(-1)).toEqual(['Connection lost']);
 
         cast.deliver({
             data: {
@@ -507,7 +507,7 @@ describe('createReceiver streaming', () => {
             }
         ]);
         expect(failingStart.screen.statuses.slice(-1)).toEqual([
-            'Stream could not start: no decoder'
+            "Couldn't show the screen"
         ]);
         expect(screen.statuses.length).toBeGreaterThan(0);
     });

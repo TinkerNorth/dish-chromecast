@@ -12,6 +12,7 @@ import {
 } from '../domain/receiverState';
 import type { ScreenView, StatusSnapshot } from '../domain/receiverView';
 import { deepFreeze } from '../domain/report';
+import type { ScreenWords } from '../domain/words';
 import type { ProbeCancelController, ProbeRunner } from '../probe/runProbe';
 import type { StreamEnginePort } from '../stream/types';
 import type { ScreenRenderer } from '../ui/screen';
@@ -31,6 +32,7 @@ export interface ReceiverDependencies {
     readonly streamEngine: StreamEnginePort;
     readonly timers: TimerPort;
     readonly version: string;
+    readonly words: ScreenWords;
 }
 
 /**

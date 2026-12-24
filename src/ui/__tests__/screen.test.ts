@@ -105,6 +105,31 @@ describe('createScreenRenderer', () => {
         ]);
     });
 
+    test('lays #screen out as a report or not when present and is a safe no-op when absent', () => {
+        mountElements(['status', 'rows', 'version']);
+
+        const withoutScreen = createScreenRenderer(document);
+
+        expect(() => {
+            withoutScreen.setReport(true);
+        }).not.toThrow();
+
+        const screen = document.createElement('main');
+
+        screen.id = 'screen';
+        screen.className = 'screen';
+        document.body.prepend(screen);
+
+        const withScreen = createScreenRenderer(document);
+
+        withScreen.setReport(true);
+        withScreen.setReport(true);
+        expect(screen.className).toBe('screen report');
+
+        withScreen.setReport(false);
+        expect(screen.className).toBe('screen');
+    });
+
     test('toggles #screen hidden state when present and is a safe no-op when absent', () => {
         mountElements(['status', 'rows', 'version']);
 

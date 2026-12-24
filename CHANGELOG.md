@@ -7,12 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **A PC that vanished no longer ends its stream without a reason (`src/domain/receiverReducer.ts`)**: Ended the stream with `connection-failed`, and `Connection lost` on the TV, when the Cast connection of its owner is lost without the owner asking. A disconnect on purpose still ends it quietly.
+- **The glyph stays until there is a picture in `webrtc-media` (`src/stream/webrtcMediaSession.ts`, `src/stream/stage.ts`)**: Reported a stream as `live` at the first picture of the video element instead of when the video track arrives. A stream whose media never flows now ends with `start-timeout`, as in `webcodecs-dc`.
+
 ### Changed
+
+- **The TV shows the Dish glyph and at most one line when there is no picture (`src/index.html`, `src/css/screen.css`, `src/domain/words.ts`, `src/domain/receiverView.ts`)**: Replaced the status card with the glyph on the dark ground and `Starting…`, `Connection lost` or `Couldn't show the screen`, in the device's language out of six. The Cast application state is the same line, or empty. The detailed reason still goes to the senders in `STATUS`, and a probe keeps its report.
+- **Colours come from the design tokens (`src/css/dish-tokens.css`, `tools/design-tokens/`, `vite.config.ts`)**: Copied the generated token file and shipped only the custom properties the pages use. A test refuses a colour literal in `src/css`.
 
 - **Only the owner of a stream may `STOP`, `STREAM_STATS` or `PROBE` while its session is active `[wire-coordinated]` (`src/domain/receiverReducer.ts`)**: Answered another sender with `ERROR` and `not-owner`, as the other stream commands already do. Any device on the network can connect to a Cast app, so until now one could close the receiver under a running stream or start a probe that blocks the main thread. With no session active, all three behave as before.
 
 ### Added
 
+- **`frameKeepalive` in `STREAM_START` `[wire-coordinated]` (`src/domain/protocol.ts`, `src/domain/streamLiveness.ts`, `src/stream/`)**: Let a sender promise at least one frame a second, also for a still picture. The receiver then calls a live stream `stalled` after 5 seconds without a new frame, from a check of its own that needs no data channel. The default, `false`, changes nothing.
 - **`protocol` in `STATUS` `[wire-coordinated]` (`src/domain/protocol.ts`, `src/domain/receiverView.ts`)**: Sent the version of the JSON protocol, `1`, so a sender knows what the receiver understands. Absent means `0`: every receiver before this change. `CONTRIBUTING.md` says when it rises.
 - **`display` in `STATUS` `[wire-coordinated]` (`src/domain/display.ts`, `src/main.ts`)**: Sent the screen in physical pixels (`width`, `height`), read once at start, or `null` when it cannot be known, so a sender can choose the picture size before it starts.
 - **`npm run cast-bridge`, a stand-in Cast device for development (`tools/cast-bridge/`)**: Advertised itself over mDNS, spoke CASTV2 over TLS and ran the built receiver in a desktop Chrome, so a native sender can find it, launch it, stream to it and stop it without Cast hardware. It listens on this computer only, unless `--lan` or `--interface` asks for more. A local JSON page says what the receiver reports and plays. It is no Cast device and no part of the shipped pages.

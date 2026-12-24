@@ -38,11 +38,7 @@ describe('createReceiver probing', () => {
             true
         );
         expect(screen.rows).toEqual([['screen', 'error: run-1']]);
-        expect(screen.statuses).toEqual([
-            'Starting',
-            'Probing this device',
-            'Starting'
-        ]);
+        expect(screen.statuses).toEqual(['', 'Probing this device', '']);
 
         cast.emitReady(1);
         cast.deliver({
@@ -53,12 +49,7 @@ describe('createReceiver probing', () => {
         expect(calls).toBe(1);
         expect(screen.clearCalls()).toBe(1);
         expect(screen.rows).toEqual([['screen', 'error: run-1']]);
-        expect(screen.statuses).toEqual([
-            'Starting',
-            'Probing this device',
-            'Starting',
-            'Ready'
-        ]);
+        expect(screen.statuses).toEqual(['', 'Probing this device', '']);
         expect(cast.sent.slice(-1)[0]).toEqual({
             message: {
                 report: REPORT,
@@ -202,11 +193,7 @@ describe('createReceiver probing', () => {
         deferred.resolve(REPORT);
         await flush();
 
-        expect(screen.statuses).toEqual([
-            'Starting',
-            'Probing this device',
-            'Ready'
-        ]);
+        expect(screen.statuses).toEqual(['', 'Probing this device', '']);
 
         cast.deliver({
             data: { requestId: 'p2', type: 'PING' },
@@ -248,11 +235,7 @@ describe('createReceiver probing', () => {
         });
         await flush();
 
-        expect(screen.statuses).toEqual([
-            'Starting',
-            'Probing this device',
-            'Starting'
-        ]);
+        expect(screen.statuses).toEqual(['', 'Probing this device', '']);
         cast.deliver({
             data: { requestId: 'p1', type: 'PING' },
             senderId: 's1'
@@ -266,12 +249,11 @@ describe('createReceiver probing', () => {
         await flush();
 
         expect(screen.statuses).toEqual([
-            'Starting',
+            '',
             'Probing this device',
-            'Starting',
-            'Ready',
+            '',
             'Probing this device',
-            'Ready'
+            ''
         ]);
         cast.deliver({
             data: { requestId: 'p2', type: 'PING' },
@@ -320,10 +302,7 @@ describe('createReceiver probing', () => {
             { report: REPORT, requestId: 'r3', type: 'CAPABILITIES' }
         ]);
         expect(screen.clearCalls()).toBe(3);
-        expect(screen.statuses.slice(-2)).toEqual([
-            'Probing this device',
-            'Ready'
-        ]);
+        expect(screen.statuses.slice(-2)).toEqual(['Probing this device', '']);
 
         cast.deliver({
             data: { requestId: 'r4', type: 'PROBE' },
@@ -506,7 +485,7 @@ describe('createReceiver probing', () => {
 
         expect(syncStopProbeCalls).toBe(0);
         expect(syncStopCase.screen.clearCalls()).toBe(0);
-        expect(syncStopCase.screen.statuses).toEqual(['Starting']);
+        expect(syncStopCase.screen.statuses).toEqual(['']);
         expect(syncStopCase.cast.sent).toEqual([]);
         expect(syncStopCase.screen.rows).toEqual([]);
     });

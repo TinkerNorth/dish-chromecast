@@ -21,6 +21,7 @@ import {
 } from './receiverState';
 import {
     endStream,
+    failStream,
     reduceStreamAnswer,
     reduceStreamHealth,
     reduceStreamIce,
@@ -95,7 +96,8 @@ function withPresence(current: Reduction, action: PresenceAction): Reduction {
 
 /**
  * Handle a sender leaving: the stream ends when its owner left or no sender
- * remains, then the presence decision is applied.
+ * remains, then the presence decision is applied. An owner that disconnected
+ * on purpose ends it cleanly; one that vanished leaves the reason on the TV.
  * @param state - Current state.
  * @param event - Sender departure details.
  * @returns Reduction.
@@ -105,13 +107,20 @@ function reduceSenderDisconnected(
     event: Extract<ReceiverEvent, { readonly type: 'SenderDisconnected' }>
 ): Reduction {
     const { session } = state;
-    const ownerLeft =
-        session !== null &&
-        (event.senderId === session.ownerId || event.remainingSenders === 0);
+    const action = decideWhenSenderLeaves(event.remainingSenders, event.reason);
+
+    if (
+        session === null ||
+        (event.senderId !== session.ownerId && event.remainingSenders > 0)
+    ) {
+        return withPresence(reduction(state), action);
+    }
 
     return withPresence(
-        ownerLeft ? endStream(state, null) : reduction(state),
-        decideWhenSenderLeaves(event.remainingSenders, event.reason)
+        event.reason === 'requested'
+            ? endStream(state, null)
+            : failStream(state, session, 'connection-failed'),
+        action
     );
 }
 

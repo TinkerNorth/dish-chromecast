@@ -1,5 +1,6 @@
 import { version } from '../package.json';
 import { runProbePage } from './app/probePage';
+import './css/dish-tokens.css';
 import './css/screen.css';
 import { describeError } from './domain/report';
 import { encodeReport } from './probe/encodeReport';

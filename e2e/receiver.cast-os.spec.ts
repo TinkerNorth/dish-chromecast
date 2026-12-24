@@ -113,7 +113,7 @@ test('refuses webcodecs-dc cleanly on a Chrome 90 Cast OS profile and still nego
     await expect(page.locator('#screen')).toBeVisible();
     await expect(page.locator('#streamStage')).toBeHidden();
     await expect(page.locator('#status')).toHaveText(
-        'Stream could not start: VideoDecoder is not supported on this device'
+        "Couldn't show the screen"
     );
     expect(
         (await page.evaluate(() => window.__testCast?.broadcasts() ?? []))
@@ -170,7 +170,7 @@ test('refuses webcodecs-dc cleanly on a Chrome 90 Cast OS profile and still nego
                 )?.message['phase']
         )
         .toBe('ready');
-    await expect(page.locator('#status')).toHaveText('Ready');
+    await expect(page.locator('#status')).toBeEmpty();
     guards.assertClean();
 });
 

@@ -56,7 +56,7 @@ describe('createReceiver status broadcasts', () => {
                 namespace: DISH_NAMESPACE
             }
         ]);
-        expect(cast.applicationStates).toEqual(['Ready']);
+        expect(cast.applicationStates).toEqual(['']);
 
         cast.deliver({
             data: { requestId: 'p', type: 'PING' },
@@ -93,9 +93,7 @@ describe('createReceiver status broadcasts', () => {
             stream: { stage: 'stalled' }
         });
         expect(screen.hiddenStates.slice(-1)).toEqual([false]);
-        expect(screen.statuses.slice(-1)).toEqual([
-            'Connection lost, waiting for the stream'
-        ]);
+        expect(screen.statuses.slice(-1)).toEqual(['Connection lost']);
 
         stream.starts[0]?.onHealth('live');
         expect(lastBroadcast(rig)).toMatchObject({ stream: { stage: 'live' } });
@@ -125,12 +123,11 @@ describe('createReceiver status broadcasts', () => {
             cast.broadcasts.every((entry) => Object.isFrozen(entry.message))
         ).toBe(true);
         expect(cast.applicationStates).toEqual([
-            'Ready',
-            'Starting stream',
-            'Streaming',
-            'Connection lost, waiting for the stream',
-            'Streaming',
-            'Ready'
+            '',
+            'Starting…',
+            '',
+            'Connection lost',
+            ''
         ]);
     });
 
@@ -154,7 +151,7 @@ describe('createReceiver status broadcasts', () => {
         stream.starts[0]?.onHealth('stalled');
         cast.emitReady(1);
         expect(cast.broadcasts).toHaveLength(1);
-        expect(cast.applicationStates).toEqual(['Starting stream']);
+        expect(cast.applicationStates).toEqual(['Starting…']);
     });
 
     test('a probe changes the status senders read to probing and back', async () => {
@@ -180,9 +177,9 @@ describe('createReceiver status broadcasts', () => {
         expect(lastBroadcast(rig)).toMatchObject({ phase: 'ready' });
         expect(rig.cast.broadcasts).toHaveLength(3);
         expect(rig.cast.applicationStates).toEqual([
-            'Ready',
+            '',
             'Probing this device',
-            'Ready'
+            ''
         ]);
     });
 
@@ -206,6 +203,55 @@ describe('createReceiver status broadcasts', () => {
     });
 });
 
+describe('createReceiver when the PC goes away', () => {
+    test('a PC that vanished ends the stream with connection-failed, and the TV says so until the receiver closes', async () => {
+        const rig = setup();
+
+        rig.cast.emitReady(1);
+        await startStream(rig);
+        rig.stream.starts[0]?.onRendering();
+        rig.cast.emitSenderDisconnected({
+            reason: 'other',
+            remainingSenders: 0,
+            senderId: 's1'
+        });
+
+        expect(rig.stream.stopCalls()).toBe(1);
+        expect(rig.screen.hiddenStates.slice(-1)).toEqual([false]);
+        expect(rig.screen.statuses.slice(-1)).toEqual(['Connection lost']);
+        expect(rig.cast.applicationStates.slice(-1)).toEqual([
+            'Connection lost'
+        ]);
+        expect(lastBroadcast(rig)).toMatchObject({
+            stream: null,
+            streamFailure: { reason: 'connection-failed', sessionId: 's-1' }
+        });
+
+        rig.timers.fire(30_000);
+        expect(rig.cast.stopCalls()).toBe(1);
+        expect(rig.screen.statuses.slice(-1)).toEqual(['Connection lost']);
+    });
+
+    test('a PC that disconnected on purpose leaves the glyph alone while another sender stays', async () => {
+        const rig = setup();
+
+        rig.cast.emitReady(2);
+        await startStream(rig);
+        rig.stream.starts[0]?.onRendering();
+        rig.cast.emitSenderDisconnected({
+            reason: 'requested',
+            remainingSenders: 1,
+            senderId: 's1'
+        });
+
+        expect(rig.stream.stopCalls()).toBe(1);
+        expect(rig.cast.stopCalls()).toBe(0);
+        expect(rig.screen.hiddenStates.slice(-1)).toEqual([false]);
+        expect(rig.screen.statuses.slice(-1)).toEqual(['']);
+        expect(lastBroadcast(rig)).toMatchObject({ streamFailure: null });
+    });
+});
+
 describe('createReceiver stream bounds', () => {
     test('bounds a starting stream at twelve seconds and names the timeout on the TV and to senders', async () => {
         const rig = setup();
@@ -221,9 +267,7 @@ describe('createReceiver stream bounds', () => {
 
         expect(stream.stopCalls()).toBe(1);
         expect(timers.pending()).toBe(0);
-        expect(screen.statuses.slice(-1)).toEqual([
-            'Stream could not start: no video arrived'
-        ]);
+        expect(screen.statuses.slice(-1)).toEqual(["Couldn't show the screen"]);
         expect(lastBroadcast(rig)).toEqual({
             display: { height: 1080, width: 1920 },
             phase: 'ready',
@@ -252,7 +296,7 @@ describe('createReceiver stream bounds', () => {
             data: { requestId: 'ack', type: 'STREAM_STOP' },
             senderId: 's1'
         });
-        expect(screen.statuses.slice(-1)).toEqual(['Ready']);
+        expect(screen.statuses.slice(-1)).toEqual(['']);
         expect(cast.sent.slice(-1)[0]?.message).toMatchObject({
             requestId: 'ack',
             streamFailure: null
@@ -270,7 +314,7 @@ describe('createReceiver stream bounds', () => {
 
         rig.timers.fireAll();
         expect(rig.stream.stopCalls()).toBe(0);
-        expect(rig.screen.statuses.slice(-1)).toEqual(['Streaming']);
+        expect(rig.screen.statuses.slice(-1)).toEqual(['']);
     });
 
     test('bounds a stall at fifteen seconds: resuming lifts the bound, exceeding it ends the stream', async () => {
@@ -293,9 +337,7 @@ describe('createReceiver stream bounds', () => {
         timers.fire(15_000);
 
         expect(stream.stopCalls()).toBe(1);
-        expect(screen.statuses.slice(-1)).toEqual([
-            'Stream ended: the connection was lost'
-        ]);
+        expect(screen.statuses.slice(-1)).toEqual(['Connection lost']);
         expect(lastBroadcast(rig)).toMatchObject({
             phase: 'ready',
             stream: null,
@@ -313,9 +355,7 @@ describe('createReceiver stream bounds', () => {
 
         expect(lost.stream.stopCalls()).toBe(1);
         expect(lost.screen.hiddenStates.slice(-1)).toEqual([false]);
-        expect(lost.screen.statuses.slice(-1)).toEqual([
-            'Stream ended: the connection was lost'
-        ]);
+        expect(lost.screen.statuses.slice(-1)).toEqual(['Connection lost']);
         expect(lastBroadcast(lost)).toMatchObject({
             streamFailure: { reason: 'connection-failed' }
         });
@@ -329,7 +369,7 @@ describe('createReceiver stream bounds', () => {
         expect(decoder.stream.stopCalls()).toBe(1);
         expect(decoder.timers.pending()).toBe(0);
         expect(decoder.screen.statuses.slice(-1)).toEqual([
-            'Stream ended: this device could not decode it'
+            "Couldn't show the screen"
         ]);
     });
 
@@ -357,7 +397,7 @@ describe('createReceiver stream bounds', () => {
         ]);
         expect(rig.timers.pending()).toBe(0);
         expect(rig.screen.statuses.slice(-1)).toEqual([
-            'Stream could not start: VideoDecoder is not supported on this device'
+            "Couldn't show the screen"
         ]);
         expect(lastBroadcast(rig)).toMatchObject({
             phase: 'ready',

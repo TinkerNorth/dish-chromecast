@@ -38,19 +38,25 @@ function applyRows(
 }
 
 /**
- * Write the screen view, touching only what changed since the last write.
+ * Write the screen view, touching only what changed since the last write. The
+ * screen is shown before its line is written: a live region is only read aloud
+ * when its text changes while it is on the page.
  * @param rt - Receiver runtime.
  * @param view - Screen view derived from the state.
  */
 function applyScreen(rt: ReceiverRuntime, view: ScreenView): void {
     const previous = rt.screenView;
 
-    if (previous?.status !== view.status) {
-        rt.renderer.setStatus(view.status);
+    if (previous?.report !== view.report) {
+        rt.renderer.setReport(view.report);
     }
 
     if (previous?.hidden !== view.hidden) {
         rt.renderer.setHidden(view.hidden);
+    }
+
+    if (previous?.status !== view.status) {
+        rt.renderer.setStatus(view.status);
     }
 
     applyRows(
@@ -102,7 +108,7 @@ export function publish(rt: ReceiverRuntime): void {
         return;
     }
 
-    const view = deriveScreenView(rt.state);
+    const view = deriveScreenView(rt.state, rt.words);
 
     applyScreen(rt, view);
 

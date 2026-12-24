@@ -121,7 +121,7 @@ export function endStream(
  * @param after - Effects to run after the teardown.
  * @returns Reduction.
  */
-function failStream(
+export function failStream(
     state: ReceiverState,
     session: StreamSessionState,
     reason: StreamFailureReason,
@@ -137,7 +137,8 @@ function failStream(
 
 /**
  * Handle STREAM_START: refuse a second sender, otherwise open a new
- * generation-scoped session owned by the sender and bound its start.
+ * generation-scoped session owned by the sender and bound its start. The rows
+ * of an earlier probe leave the TV.
  * @param state - Current state.
  * @param senderId - Requesting sender id.
  * @param command - STREAM_START command.
@@ -160,6 +161,7 @@ export function reduceStreamStart(
     return reduction(
         withState(state, {
             generation,
+            probeRows: Object.freeze([]),
             session: Object.freeze({
                 generation,
                 mode: command.mode,

@@ -379,7 +379,7 @@ test('streams live WebCodecs-over-DataChannel (DHWC + DHPP) in webgl2 mode and t
     }, DISH_NAMESPACE);
 
     await expect(page.locator('#screen')).toBeVisible();
-    await expect(page.locator('#status')).toHaveText('Ready');
+    await expect(page.locator('#status')).toHaveText('Connection lost');
     await expect(page.locator('#streamStage')).toBeHidden();
 
     await expect
@@ -930,6 +930,6 @@ test('streams WebCodecs DC with render auto, unordered video-u, pinned HUD, STRE
     await expect(page.locator('#streamOverlay')).toBeHidden();
     await expect(page.locator('#streamStage')).toBeHidden();
     await expect(page.locator('#screen')).toBeVisible();
-    await expect(page.locator('#status')).toHaveText('Ready');
+    await expect(page.locator('#status')).toBeEmpty();
     guards.assertClean();
 });

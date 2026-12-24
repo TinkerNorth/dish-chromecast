@@ -1,10 +1,21 @@
+import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import {
     defineConfig,
     type IndexHtmlTransformContext,
     type Plugin
 } from 'vite';
+import { pruneTokens } from './tools/design-tokens/pruneTokens.ts';
 
+const SCREEN_CSS = resolve(import.meta.dirname, 'src/css/screen.css');
+/**
+ * What both pages load at once, in one chunk: apart, these small modules cost
+ * more in requests and gzip headers than they hold.
+ */
+const BOTH_PAGES_CHUNK = {
+    name: 'screen',
+    test: /\/(?:package\.json|src\/(?:domain\/report|probe\/(?:cancel|summary)|ui\/screen)\.ts)$/u
+};
 const CSP_META_RE =
     /(<meta\b[^>]*http-equiv="Content-Security-Policy"[^>]*content=")([^"]*)(")/i;
 
@@ -76,6 +87,27 @@ function probeDevCspPlugin(): Plugin {
     };
 }
 
+/**
+ * Creates a Vite plugin that ships only the design tokens screen.css reads.
+ * src/css/dish-tokens.css stays the design system's file, byte for byte.
+ * @returns Vite plugin.
+ */
+function designTokensPlugin(): Plugin {
+    return {
+        enforce: 'pre',
+        name: 'design-tokens',
+        transform(code: string, id: string): string | null {
+            if (!id.endsWith('/dish-tokens.css')) {
+                return null;
+            }
+
+            this.addWatchFile(SCREEN_CSS);
+
+            return pruneTokens(code, readFileSync(SCREEN_CSS, 'utf8'));
+        }
+    };
+}
+
 export default defineConfig({
     base: './',
     build: {
@@ -88,12 +120,15 @@ export default defineConfig({
             input: {
                 index: resolve(import.meta.dirname, 'src/index.html'),
                 probe: resolve(import.meta.dirname, 'src/probe.html')
+            },
+            output: {
+                codeSplitting: { groups: [BOTH_PAGES_CHUNK] }
             }
         },
         target: 'chrome90'
     },
     cacheDir: '../node_modules/.vite',
-    plugins: [probeDevCspPlugin()],
+    plugins: [designTokensPlugin(), probeDevCspPlugin()],
     root: 'src',
     server: {
         port: 9000

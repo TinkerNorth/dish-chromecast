@@ -312,7 +312,7 @@ test('streams live WebRTC Media over loopback PeerConnection, enforces ownership
         )
     ).toBe(true);
     await expect(page.locator('#screen')).toBeVisible();
-    await expect(page.locator('#status')).toHaveText('Ready');
+    await expect(page.locator('#status')).toBeEmpty();
     await expect(page.locator('#streamStage')).toBeHidden();
     guards.assertClean();
 });
