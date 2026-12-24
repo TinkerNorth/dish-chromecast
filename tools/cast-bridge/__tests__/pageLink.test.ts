@@ -1,6 +1,7 @@
+import { Script } from 'node:vm';
 import { describe, expect, test } from 'vitest';
 import { createPrng, objectPrototypeKeys } from '../../../src/test/prng.ts';
-import { buildLinkScript, parsePageMessage } from '../pageLink.ts';
+import { LINK_SCRIPT, parsePageMessage } from '../pageLink.ts';
 
 const SEED = 0x70_61_67_65;
 
@@ -74,10 +75,11 @@ describe('page link', () => {
         expect(objectPrototypeKeys()).toEqual(before);
     });
 
-    test('the script is valid JavaScript that names its socket', () => {
-        const script = buildLinkScript('ws://127.0.0.1:5/link/abc');
-
-        expect(script).toContain('"ws://127.0.0.1:5/link/abc"');
-        expect(() => Reflect.construct(Function, [script])).not.toThrow();
+    test('the script is valid JavaScript that reads its address from the page and holds none', () => {
+        expect(LINK_SCRIPT).toContain(
+            'new WebSocket(window.__bridgeSocketUrl)'
+        );
+        expect(LINK_SCRIPT).not.toContain('ws:');
+        expect(() => new Script(LINK_SCRIPT)).not.toThrow();
     });
 });

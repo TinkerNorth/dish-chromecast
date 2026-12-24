@@ -49,22 +49,19 @@ function readBody(message: CastMessage): JsonObject {
 }
 
 /**
- * Open a TLS connection to a Cast device, as a sender does: without checking
- * the self-signed certificate.
+ * Open a validated TLS connection to a Cast device on this computer.
  * @param port - CASTV2 port on this computer.
+ * @param trusted - The one certificate to trust, PEM.
  * @param options - Client options.
  * @param options.answersPings - Whether to answer heartbeats (default true).
  * @returns The client, once connected.
  */
 export async function connectCastClient(
     port: number,
+    trusted: string,
     options: { readonly answersPings?: boolean } = {}
 ): Promise<CastClient> {
-    const socket = connect({
-        host: '127.0.0.1',
-        port,
-        rejectUnauthorized: false
-    });
+    const socket = connect({ ca: trusted, host: '127.0.0.1', port });
     const reader = createFrameReader();
     const received: ReceivedJson[] = [];
     const waiting = new Set<() => void>();

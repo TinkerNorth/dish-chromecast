@@ -14,18 +14,26 @@ export interface Certificate {
 
 /**
  * Make a self-signed certificate with the system's openssl, as Cast devices
- * make their own. The files live in a private directory for a moment only.
+ * make their own. It names every address the stand-in listens on, so a client
+ * that trusts this certificate can validate the connection. The files live in
+ * a private directory for a moment only.
  * @param commonName - Subject of the certificate.
+ * @param addresses - IPv4 addresses to name next to 127.0.0.1 and localhost.
  * @param openssl - The openssl program.
  * @returns Key and certificate.
  */
 export async function createCertificate(
     commonName: string,
+    addresses: readonly string[] = [],
     openssl = 'openssl'
 ): Promise<Certificate> {
     const directory = await mkdtemp(join(tmpdir(), 'cast-bridge-'));
     const certPath = join(directory, 'cert.pem');
     const keyPath = join(directory, 'key.pem');
+    const names = [
+        'DNS:localhost',
+        ...new Set(['127.0.0.1', ...addresses].map((ip) => `IP:${ip}`))
+    ];
 
     try {
         await runFile(openssl, [
@@ -38,6 +46,8 @@ export async function createCertificate(
             '2',
             '-subj',
             `/CN=${commonName}`,
+            '-addext',
+            `subjectAltName=${names.join(',')}`,
             '-keyout',
             keyPath,
             '-out',

@@ -2,6 +2,7 @@ import { chromium } from '@playwright/test';
 import { CAF_SDK_URL, CAF_STUB } from '../../e2e/support/cafStub.ts';
 import type { AppPage, OpenAppPage } from './appHost.ts';
 import type { BrowserChoice } from './options.ts';
+import { LINK_SCRIPT } from './pageLink.ts';
 
 /** A TV starts streams without anyone touching it. */
 const BROWSER_ARGS = ['--autoplay-policy=no-user-gesture-required'];
@@ -45,9 +46,12 @@ export function createPageOpener(
                     app.log(`Receiver console: ${message.text()}`);
                 }
             });
+            await page.addInitScript((url) => {
+                Reflect.set(window, '__bridgeSocketUrl', url);
+            }, app.linkUrl);
             await page.route(CAF_SDK_URL, async (route) => {
                 await route.fulfill({
-                    body: `${CAF_STUB}\n${app.linkScript}`,
+                    body: `${CAF_STUB}\n${LINK_SCRIPT}`,
                     contentType: 'application/javascript'
                 });
             });

@@ -87,12 +87,13 @@ async function launchApp(client: CastClient): Promise<string> {
 test('a CASTV2 sender launches the real receiver through the bridge, streams to it and stops it', async ({
     page
 }) => {
+    const certificate = await createCertificate('e2e');
     const log: string[] = [];
     const bridge = await startBridge(
         parseOptions(['--port=0', '--status-port=0', '--no-mdns'], 'e2e'),
         {
             appId: APP_ID,
-            certificate: await createCertificate('e2e'),
+            certificate,
             distDir: resolvePath(process.cwd(), 'dist'),
             interfaces: [{ address: '127.0.0.1', internal: true, name: 'lo' }],
             log: (text) => {
@@ -107,7 +108,10 @@ test('a CASTV2 sender launches the real receiver through the bridge, streams to 
         (await fetch(bridge.statusUrl)).json();
 
     try {
-        const owner = await connectCastClient(bridge.castPort);
+        const owner = await connectCastClient(
+            bridge.castPort,
+            certificate.cert
+        );
         const transportId = await launchApp(owner);
 
         expect(
@@ -163,7 +167,10 @@ test('a CASTV2 sender launches the real receiver through the bridge, streams to 
             }
         });
 
-        const other = await connectCastClient(bridge.castPort);
+        const other = await connectCastClient(
+            bridge.castPort,
+            certificate.cert
+        );
 
         other.send(transportId, NAMESPACE.CONNECTION, { type: 'CONNECT' });
         expect(

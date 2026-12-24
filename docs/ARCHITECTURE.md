@@ -322,7 +322,7 @@ tools/
     ├── castServer.ts        # CASTV2 over TLS, heartbeats
     ├── castMessage.ts       # CastMessage protobuf codec
     ├── frames.ts            # CASTV2 length framing
-    ├── certificate.ts       # Self-signed certificate made with openssl at every start
+    ├── certificate.ts       # Self-signed certificate made with openssl at every start, naming the addresses it listens on
     ├── mdnsResponder.ts     # Announces the device and answers queries
     ├── advertisement.ts     # The device's mDNS records
     ├── dns.ts               # DNS packet codec

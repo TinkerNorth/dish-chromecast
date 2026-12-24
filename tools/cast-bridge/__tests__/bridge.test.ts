@@ -71,10 +71,8 @@ class FakePage {
         origin = new URL(this.app.url).origin,
         withKey = true
     ): Promise<number> {
-        const url = /connectBridge\("ws:([^"]+)"\)/u.exec(
-            this.app.linkScript
-        )?.[1];
-        const handshake = request(`http:${String(url)}`, {
+        const url = this.app.linkUrl.replace(/^ws:/u, 'http:');
+        const handshake = request(url, {
             headers: {
                 Connection: 'Upgrade',
                 Origin: origin,
@@ -186,7 +184,7 @@ async function setUp(
 
     cleanups.push(bridge.close);
 
-    const sender = await connectCastClient(bridge.castPort);
+    const sender = await connectCastClient(bridge.castPort, certificate.cert);
 
     sender.send('receiver-0', NAMESPACE.CONNECTION, { type: 'CONNECT' });
 

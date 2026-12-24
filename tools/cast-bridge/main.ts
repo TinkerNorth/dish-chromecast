@@ -41,7 +41,10 @@ async function run(options: BridgeOptions): Promise<void> {
     );
     const bridge = await startBridge(options, {
         appId: APP_ID,
-        certificate: await createCertificate(options.identity.id),
+        certificate: await createCertificate(
+            options.identity.id,
+            interfaces.map(({ address }) => address)
+        ),
         distDir: DIST_DIR,
         interfaces,
         log: (text) => {

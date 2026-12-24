@@ -1,5 +1,6 @@
 import { createSocket } from 'node:dgram';
 import { once } from 'node:events';
+import { X509Certificate } from 'node:crypto';
 import { connect as connectTcp } from 'node:net';
 import { connect as connectTls } from 'node:tls';
 import { afterEach, beforeAll, describe, expect, test, vi } from 'vitest';
@@ -74,16 +75,70 @@ describe('certificate', () => {
     test('is a key and a certificate, and a missing openssl says so', async () => {
         expect(certificate.key).toContain('PRIVATE KEY');
         expect(certificate.cert).toContain('BEGIN CERTIFICATE');
-        await expect(createCertificate('x', 'no-such-openssl')).rejects.toThrow(
-            'no-such-openssl'
+        await expect(
+            createCertificate('x', [], 'no-such-openssl')
+        ).rejects.toThrow('no-such-openssl');
+    });
+
+    test('names loopback always, and each address it listens on once', async () => {
+        const local = new X509Certificate(certificate.cert);
+        const { cert } = await createCertificate('lan', [
+            LOOPBACK,
+            '192.0.2.7'
+        ]);
+        const lan = new X509Certificate(cert);
+
+        expect(local.subjectAltName).toBe(
+            'DNS:localhost, IP Address:127.0.0.1'
+        );
+        expect(local.checkIP('192.0.2.7')).toBeUndefined();
+        expect(lan.subjectAltName).toBe(
+            'DNS:localhost, IP Address:127.0.0.1, IP Address:192.0.2.7'
         );
     });
 });
 
 describe('CASTV2 server', () => {
+    test('is validated by a client that trusts its certificate', async () => {
+        const { server } = await serve();
+        const client = await connectCastClient(server.port, certificate.cert);
+
+        expect(client.socket.authorized).toBe(true);
+        expect(client.socket.getPeerX509Certificate()?.raw).toEqual(
+            new X509Certificate(certificate.cert).raw
+        );
+    });
+
+    test('is refused by a client that trusts nothing of it, or another certificate for the same names', async () => {
+        const { server } = await serve();
+        const other = await createCertificate('test-device');
+        const stranger = connectTls({ host: LOOPBACK, port: server.port });
+
+        await expect(once(stranger, 'secureConnect')).rejects.toMatchObject({
+            code: 'DEPTH_ZERO_SELF_SIGNED_CERT'
+        });
+        await expect(
+            connectCastClient(server.port, other.cert)
+        ).rejects.toThrow('self-signed certificate');
+    });
+
+    test('is refused under an address its certificate does not name', async () => {
+        const { server } = await serve();
+        const socket = connectTls({
+            ca: certificate.cert,
+            host: LOOPBACK,
+            port: server.port,
+            servername: 'elsewhere.example'
+        });
+
+        await expect(once(socket, 'secureConnect')).rejects.toMatchObject({
+            code: 'ERR_TLS_CERT_ALTNAME_INVALID'
+        });
+    });
+
     test('carries messages both ways and says when a sender is gone', async () => {
         const { lost, onMessage, server } = await serve();
-        const client = await connectCastClient(server.port);
+        const client = await connectCastClient(server.port, certificate.cert);
 
         client.send('receiver-0', 'n', { a: 1 });
         await vi.waitFor(() => {
@@ -111,7 +166,7 @@ describe('CASTV2 server', () => {
 
     test('logs a malformed message and a message too long to send, and drops a peer that is not CASTV2', async () => {
         const { log, onMessage, server } = await serve();
-        const client = await connectCastClient(server.port);
+        const client = await connectCastClient(server.port, certificate.cert);
 
         client.socket.write(
             encodeFrame(Uint8Array.of(0xff)) ?? new Uint8Array()
@@ -139,8 +194,8 @@ describe('CASTV2 server', () => {
         const { log, server } = await serve({
             heartbeat: { idleMs: 400, pingMs: 50 }
         });
-        const alive = await connectCastClient(server.port);
-        const silent = await connectCastClient(server.port, {
+        const alive = await connectCastClient(server.port, certificate.cert);
+        const silent = await connectCastClient(server.port, certificate.cert, {
             answersPings: false
         });
 
@@ -168,7 +223,7 @@ describe('CASTV2 server', () => {
         });
 
         const raw = connectTcp(server.port, LOOPBACK);
-        const secure = connectTls({ rejectUnauthorized: false, socket: raw });
+        const secure = connectTls({ ca: certificate.cert, socket: raw });
 
         secure.on('error', () => secure.destroy());
         await vi.waitFor(() => {

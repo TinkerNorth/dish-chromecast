@@ -74,14 +74,22 @@ export function parsePageMessage(message: string): PageMessage | null {
     }
 }
 
-/** Declares connectBridge(socketUrl), run in the page by buildLinkScript. */
-const LINK_SOURCE = `
-const connectBridge = (socketUrl) => {
+/**
+ * Connects the CAF stand-in (e2e/support/cafStub.ts) to the bridge, run after
+ * the stand-in and before the receiver: everything the receiver does with Cast
+ * goes out over a WebSocket, and senders, their messages and the shutdown come
+ * in. It also measures what the page plays: the video element's playback
+ * quality, and the sound from the statistics of the peer connections the
+ * receiver opens. The script is a constant: the WebSocket address of the launch
+ * is data that chromeBrowser.ts sets as window.__bridgeSocketUrl beforehand.
+ */
+export const LINK_SCRIPT = `
+(() => {
     const SAMPLE_MS = 500;
     const cast = window.__testCast;
     const outbox = [];
     const peers = new Set();
-    const link = new WebSocket(socketUrl);
+    const link = new WebSocket(window.__bridgeSocketUrl);
     const tell = (message) => {
         const text = JSON.stringify(message);
         if (link.readyState === WebSocket.OPEN) {
@@ -182,18 +190,5 @@ const connectBridge = (socketUrl) => {
     };
     cast.setSenders([]);
     cast.observe(tell);
-};
+})();
 `;
-
-/**
- * Build the script that connects the CAF stand-in (e2e/support/cafStub.ts) to
- * the bridge: everything the receiver does with Cast goes out over a
- * WebSocket, and senders, their messages and the shutdown come in. It also
- * measures what the page plays: the video element's playback quality, and the
- * sound from the statistics of the peer connections the receiver opens.
- * @param socketUrl - WebSocket address of this launch.
- * @returns Script to run after the stand-in and before the receiver.
- */
-export function buildLinkScript(socketUrl: string): string {
-    return `(() => {${LINK_SOURCE}connectBridge(${JSON.stringify(socketUrl)});\n})();\n`;
-}

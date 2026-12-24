@@ -1,11 +1,11 @@
 import { parseJson, type AppEvent } from './device.ts';
-import { buildLinkScript, type PageMessage } from './pageLink.ts';
+import type { PageMessage } from './pageLink.ts';
 import { startPageServer } from './pageServer.ts';
 
 /** What a browser needs to run the receiver. */
 export interface AppPage {
-    /** Script to run right after the CAF stand-in. */
-    readonly linkScript: string;
+    /** WebSocket address of this launch, for LINK_SCRIPT. */
+    readonly linkUrl: string;
     readonly log: (text: string) => void;
     /** The window went away by itself. */
     readonly onClosed: () => void;
@@ -207,7 +207,7 @@ export async function startAppHost(options: AppHostOptions): Promise<AppHost> {
             }),
         open: (sessionId): void => {
             const opening = openAppPage({
-                linkScript: buildLinkScript(pageServer.allow(sessionId)),
+                linkUrl: pageServer.allow(sessionId),
                 log,
                 onClosed: () => {
                     onEvent({ sessionId, type: 'AppEnded' });
