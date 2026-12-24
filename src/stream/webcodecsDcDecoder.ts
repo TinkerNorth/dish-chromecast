@@ -14,6 +14,7 @@ import {
     type DcContext,
     type DcDecoderEvents,
     type DcDeps,
+    type DcState,
     type DcVideoChunk,
     type InFlightDecodeMeta
 } from './webcodecsDcContext';
@@ -29,6 +30,7 @@ import type {
     StreamVideoFrameLike
 } from './types';
 
+const DECODER_HEALTHY_AFTER_MS = 10_000;
 const FRAME_TIMESTAMP_STEP_US = 16_667;
 const KEYFRAME_MIN_INTERVAL_MS = 250;
 const MAX_DECODER_QUEUE_SIZE = 3;
@@ -82,17 +84,21 @@ function recordDecodeLatency(
 }
 
 /**
- * Notify the sender binding once, on the first decoded frame.
- * @param ctx - Session context.
+ * Forget the decoder's past errors once it has worked for a while: only one
+ * that fails again before that keeps failing.
+ * @param state - Mutable session state.
+ * @param nowMs - Client time the decoder emitted a frame.
  */
-function notifyRendering(ctx: DcContext): void {
-    if (ctx.state.stopped || ctx.state.rendered) {
+function forgiveDecoder(state: DcState, nowMs: number): void {
+    if (state.decoderRecoveries === 0) {
         return;
     }
 
-    ctx.state.rendered = true;
-    ctx.request.onRendering();
-    ctx.health.repeatStall();
+    state.decoderHealthySinceMs ??= nowMs;
+
+    if (nowMs - state.decoderHealthySinceMs >= DECODER_HEALTHY_AFTER_MS) {
+        state.decoderRecoveries = 0;
+    }
 }
 
 /**
@@ -125,7 +131,7 @@ function handleDecoderOutput(
 
     ctx.decodeFpsWindow.push(decodeDoneMs);
     ctx.state.framesDecoded += 1;
-    notifyRendering(ctx);
+    forgiveDecoder(ctx.state, decodeDoneMs);
 
     if (meta !== undefined) {
         recordDecodeLatency(ctx, meta, decodeDoneMs);
@@ -153,14 +159,16 @@ export function resetVideoPipeline(ctx: DcContext): void {
 
 /**
  * Self-heal after a decoder error: reset the pipeline, replace the decoder and
- * request a keyframe, giving up after MAX_DECODER_RECOVERIES and reporting the
- * session as decoder-failed.
+ * request a keyframe, giving up after MAX_DECODER_RECOVERIES without
+ * DECODER_HEALTHY_AFTER_MS of decoding between them and reporting the session
+ * as decoder-failed.
  * @param ctx - Session context.
  * @param nowMs - Current client time.
  */
 function recoverDecoder(ctx: DcContext, nowMs: number): void {
     resetVideoPipeline(ctx);
     closeDecoderSafely(ctx.state.decoder);
+    ctx.state.decoderHealthySinceMs = null;
     ctx.state.decoderRecoveries += 1;
     requestKeyframe(ctx, 'decoder-error', null, nowMs);
 

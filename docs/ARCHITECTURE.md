@@ -110,7 +110,7 @@ A stream session moves `starting` -> `live` on its first rendered frame, `live` 
 | `start-failed`      | The engine refused the start for another reason.                                                  |
 | `start-timeout`     | No frame rendered within `STREAM_START_TIMEOUT_MS` of the owner's first start without a picture.  |
 | `connection-failed` | The peer connection reported `failed`, or the owner's Cast connection was lost without it asking. |
-| `decoder-failed`    | The video decoder kept failing after its recovery attempts.                                       |
+| `decoder-failed`    | The video decoder failed six times without ten seconds of decoding between two of them.           |
 | `sender-failed`     | The owner sent `STOP` with `reason` `failed`: its own capture or encoder failed.                  |
 | `stall-timeout`     | The stream stayed stalled for `STREAM_STALL_FAIL_AFTER_MS`.                                       |
 
@@ -168,13 +168,13 @@ The frame path is everything that runs per video frame, per audio packet or per 
 - **No dispatch per frame.** State machine events are for the life cycle (start, first frame, stalled, live, failed, stop). A session reaches the receiver only through its request callbacks: `onRendering` once, `onHealth` on a change of health, `onIceCandidate` while negotiating and `onKeyframeRequest` at most every 250 ms.
 - **Relays read, they never dispatch.** A keyframe request can be raised from inside the frame path. The ICE and keyframe relays and the engine replies read the published state snapshot to check ownership and generation, then send (`relayToOwner`, `isCurrentGeneration`).
 - **No timer per frame, and every wait has a bound.** The bounds are cold one-shot timers the machine arms: the start bound and the stall bound. Liveness is checked on each session's existing steady ping tick (1 Hz or 2 Hz). Only a session whose sender set `frameKeepalive` has a check of its own, one 2 Hz interval armed at setup, because its ping channel may never open.
-- **No new work per frame.** The liveness check reads counters the session already keeps: frames decoded (or taken by the video element) and pings answered. The one counter this needed, `ClockSyncTracker.totalSamples`, is written once per answered ping, a few times a second at most. A new per-frame or per-packet counter needs its case made in its pull request.
+- **No new work per frame.** The liveness check reads counters the session already keeps: frames drawn (or taken by the video element) and pings answered. In `webcodecs-dc` pongs excuse a missing picture only while nothing is decoded, so a renderer that fails every frame is a stall. The one counter this needed, `ClockSyncTracker.totalSamples`, is written once per answered ping, a few times a second at most. A new per-frame or per-packet counter needs its case made in its pull request.
 - **Missing frames prove a stall only when frames were promised.** A sender showing a static screen sends no video at all while it keeps answering pings. A link is stalled only when both went quiet, and only once the sender has answered at least one ping. With `frameKeepalive` the sender promises frames for a still picture too, so from the first picture on frames are the only evidence and pongs excuse nothing.
 - **Telemetry stays cold.** `STREAM_METRICS` is pulled by the sender and the HUD refreshes on its own timer. Neither feeds the state machine, and the HUD's code loads with the stream bundle, so the idle receiver never parses it.
 
 These are enforced, not hoped for:
 
-- `src/stream/__tests__/framePath.laws.test.ts` pushes 600 frames through each session type and fails if a frame calls back into the receiver after the first one, or arms or clears a timer.
+- `src/stream/__tests__/framePath.laws.test.ts` pushes 600 frames through each session type, `webcodecs-dc` with both ways to present, with and without a sync delay, and with audio packets, and fails if a frame calls back into the receiver after the first one, or arms or clears a timer.
 - ESLint forbids `src/stream` from importing `src/domain/receiver*.ts`, and the architecture test checks that boundary and that the relays never dispatch.
 - `e2e/bundle.spec.ts` keeps the stream engine, the renderers and the HUD out of the cold-boot chunk.
 
@@ -280,7 +280,7 @@ src/
 │   ├── audioSinks.ts        # Audio sink selection (auto, mstg, webaudio)
 │   ├── audioMstgSink.ts     # MediaStreamTrackGenerator audio sink with backpressure and drift shedding
 │   ├── webAudioSink.ts      # Web Audio (f32-planar) audio sink with bounded jitter scheduling
-│   ├── peerControl.ts       # Local ICE forwarding, pre-answer ICE queueing, rAF FPS tracker and shared teardown helpers
+│   ├── peerControl.ts       # One remote DataChannel of each kind, local ICE forwarding, pre-answer ICE queueing, rAF FPS tracker and shared teardown helpers
 │   ├── sessionHealth.ts     # Session health from the liveness check (ping tick or frame check), peer state events and decoder failure; reports changes, and a stall again after the first picture
 │   ├── webrtcMediaSession.ts # WebRTC Media session (recvonly transceivers, latency hints, track handling, offer/answer)
 │   ├── webrtcSessionCore.ts # WebRTC session state record, optional DC audio pipeline and idempotent teardown
@@ -324,7 +324,7 @@ e2e/
 ├── probe.spec.ts            # Probe page delivering its report by navigation
 ├── notices.spec.ts          # The license texts and notices in dist/
 ├── cast-bridge.spec.ts      # A CASTV2 sender launches, streams to and stops the receiver through the bridge
-└── bundle.spec.ts           # Gzip budgets (36 KB total, 12 KB cold boot, 2 KB receiver page) and lazy chunk contracts
+└── bundle.spec.ts           # Gzip budgets (38 KB total, 12 KB cold boot, 2 KB receiver page) and lazy chunk contracts
 tools/
 ├── design-tokens/
 │   └── pruneTokens.ts       # Build step: keeps the custom properties of dish-tokens.css that screen.css uses
@@ -362,6 +362,7 @@ tools/
 - **Chrome 90 floor**: `vite build` targets Chrome 90 for both JavaScript and CSS (`target: 'chrome90'`, `cssTarget: 'chrome90'`), and `tsconfig.app.json` pins TypeScript's ES library to ES2021 with no `@types/node`. Every post-Chrome-90 DOM API is optional in `ProbeScope` and feature-detected.
 - **Bounded sections and probe cancellation**: Each probe section has ten seconds (`DEFAULT_PROBE_TIMING.sectionTimeoutMs`) and receives a per-section `ProbeCancelSignal` linked to the probe-wide `ProbeCancelController`. A section that throws or times out is recorded with its error and cancelled; cancelling the probe on receiver shutdown or a stream start aborts remaining sections immediately.
 - **Resource cleanup**: Every timer and animation frame is cleared in `finally` or on cancellation; `collectWebGl` releases its temporary context via `WEBGL_lose_context`; `collectAudio` bounds both `resume()` (1 second) and `close()` and skips the settle delay if resume failed; `encodeReport` acquires both stream locks up front, aborts/cancels both sides on error and releases locks in `finally`; receiver shutdown clears leave timers and unsubscribes all CAF listeners.
+- **One remote data channel of each kind**: A session listens to the first `clock`, `video`, `video-u`, `audio` or `meta` channel the sender opens. Another one of a kind is closed and counted (`channelsRefused` in `STREAM_METRICS`) and arms no timer.
 - **A session takes down only what it put up**: Two sessions can overlap for a moment (a restart, a stop during a start, an owner that drops while another sender starts). The stage has no way to clear it; every mount returns a handle that removes its own element, so a superseded or failed session cannot blank the one after it.
 - **One writer, bounded waits**: The receiver's state has one writer (the coordinator's dispatch loop), and every wait has a bound the life cycle machine owns: 30 seconds for a failure's line or for a sender to come, 12 seconds for an owner to show its first picture, 5 seconds of refusal after that and 15 seconds in the stalled stage.
 - **Deep-frozen outputs**: Reports, section outcomes, parsed commands, outgoing messages and adapter ports are deeply frozen (`deepFreeze` / `Object.freeze`).
@@ -404,5 +405,5 @@ Each entry names the decided shape, so a future change lands on it instead of re
 
 - **Sender fallback.** The receiver reports why a stream failed; choosing another mode stays with the sender. `unsupported` means the same mode cannot work on this device.
 - **No allocation ratchet for the frame path.** The laws cover callbacks into the receiver and timers. The decided shape for allocations is an allowance list per hot function that can only shrink, as Satellite's lock laws do for locks.
-- **The first picture is not checked on Cast hardware.** In `webrtc-media` a stream is `live` when the video element has its first picture (its one-shot `loadeddata` event or the first `requestVideoFrameCallback` frame, whichever comes first), so the glyph never gives way to an empty screen and a stream whose media never flows ends with `start-timeout`. This is tested in desktop Chromium only.
+- **The first picture is not checked on Cast hardware.** In `webcodecs-dc` a stream is `live` when its renderer has drawn a frame, and with a generated track (`mstg`) when the video element has its first picture. In `webrtc-media` a stream is `live` when the video element has its first picture (its one-shot `loadeddata` event or the first `requestVideoFrameCallback` frame, whichever comes first), so the glyph never gives way to an empty screen and a stream whose media never flows ends with `start-timeout`. This is tested in desktop Chromium only.
 - **Liveness needs a sender that answers pings or sets `frameKeepalive`.** With a sender that does neither, a silent link is only noticed through the peer connection's state.

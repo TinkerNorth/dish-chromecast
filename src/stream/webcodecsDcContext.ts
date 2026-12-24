@@ -52,6 +52,7 @@ export interface DcAudio {
 
 /** Mutable per-session state shared by the WebCodecs DC modules. */
 export interface DcState {
+    channelsRefused: number;
     clockPingFailures: number;
     configGeneration: number;
     configuring: boolean;
@@ -59,12 +60,18 @@ export interface DcState {
     decoderConfiguredCodec: number;
     decoderDescription: Uint8Array | null;
     decoderFailed: boolean;
+    /** Since when the decoder has worked without an error, after one. */
+    decoderHealthySinceMs: number | null;
     decoderRecoveries: number;
     frameHeight: number | null;
     framesDecoded: number;
     framesDropped: number;
     frameWidth: number | null;
     lastSubmittedFrameId: number;
+    /** What the last liveness check saw. */
+    observedDecoded: number;
+    observedDrawn: number;
+    observedPongs: number;
     pendingRafEntry: PendingRafFrame | null;
     pingSeq: number;
     qMax: number;
@@ -123,6 +130,7 @@ export function createDcState(
     decoder: StreamVideoDecoderLike
 ): DcState {
     return {
+        channelsRefused: 0,
         clockPingFailures: 0,
         configGeneration: 0,
         configuring: false,
@@ -130,12 +138,16 @@ export function createDcState(
         decoderConfiguredCodec: 0,
         decoderDescription: null,
         decoderFailed: false,
+        decoderHealthySinceMs: null,
         decoderRecoveries: 0,
         frameHeight: null,
         framesDecoded: 0,
         framesDropped: 0,
         frameWidth: null,
         lastSubmittedFrameId: -1,
+        observedDecoded: 0,
+        observedDrawn: 0,
+        observedPongs: 0,
         pendingRafEntry: null,
         pingSeq: 0,
         qMax: 0,

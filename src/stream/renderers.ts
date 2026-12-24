@@ -201,6 +201,7 @@ function create2dRenderer(
         throw unsupportedError('2D canvas context unavailable');
     }
 
+    let drawn = 0;
     let lastHeight = 0;
     let lastWidth = 0;
 
@@ -209,6 +210,7 @@ function create2dRenderer(
             canvas.resize(0, 0);
             canvas.unmount();
         },
+        drawnCount: (): number => drawn,
         kind: '2d',
         render: (frame: StreamVideoFrameLike): void => {
             if (frame.displayWidth <= 0 || frame.displayHeight <= 0) {
@@ -231,6 +233,7 @@ function create2dRenderer(
                 frame.displayWidth,
                 frame.displayHeight
             );
+            drawn += 1;
         },
         webgpuAdapter
     });
@@ -272,6 +275,7 @@ function createWebGl2Renderer(
     }
 
     const vao = rawGl.createVertexArray();
+    let drawn = 0;
     let lastHeight = 0;
     let lastTexHeight = 0;
     let lastTexWidth = 0;
@@ -292,6 +296,7 @@ function createWebGl2Renderer(
             canvas.resize(0, 0);
             canvas.unmount();
         },
+        drawnCount: (): number => drawn,
         kind: 'webgl2',
         render: (frame: StreamVideoFrameLike): void => {
             if (frame.displayWidth <= 0 || frame.displayHeight <= 0) {
@@ -332,6 +337,11 @@ function createWebGl2Renderer(
                 frame
             );
             rawGl.drawArrays(rawGl.TRIANGLES, 0, 3);
+
+            // A lost context takes every call and draws nothing.
+            if (!rawGl.isContextLost()) {
+                drawn += 1;
+            }
         },
         webgpuAdapter
     });
@@ -385,8 +395,16 @@ function buildWebGpuRenderer(
         magFilter: 'linear',
         minFilter: 'linear'
     });
+    let drawn = 0;
+    let isLost = false;
     let lastHeight = 0;
     let lastWidth = 0;
+    const watchDevice = async (): Promise<void> => {
+        await device.lost;
+        isLost = true;
+    };
+
+    void watchDevice();
 
     return Object.freeze({
         destroy: (): void => {
@@ -395,6 +413,7 @@ function buildWebGpuRenderer(
             canvas.resize(0, 0);
             canvas.unmount();
         },
+        drawnCount: (): number => drawn,
         kind: 'webgpu',
         render: (frame: StreamVideoFrameLike): void => {
             if (frame.displayWidth <= 0 || frame.displayHeight <= 0) {
@@ -436,6 +455,11 @@ function buildWebGpuRenderer(
             pass.draw(3);
             pass.end();
             device.queue.submit([encoder.finish()]);
+
+            // A lost device takes every call and draws nothing.
+            if (!isLost) {
+                drawn += 1;
+            }
         },
         webgpuAdapter
     });
@@ -531,13 +555,20 @@ function createMstgRenderer(
 
     let destroyed = false;
     let dropped = 0;
+    let hasPicture = false;
     let inFlightWrites = 0;
+    let written = 0;
+
+    video.onFirstPicture(() => {
+        hasPicture = true;
+    });
 
     const writeMstgFrame = async (
         clone: StreamVideoFrameLike
     ): Promise<void> => {
         try {
             await writer.write(clone);
+            written += 1;
         } catch {
             clone.close();
             dropped += 1;
@@ -559,6 +590,7 @@ function createMstgRenderer(
             video.setSrcObject(null);
             video.unmount();
         },
+        drawnCount: (): number => (hasPicture ? written : 0),
         droppedCount: (): number => dropped,
         getPlaybackQuality: (): VideoPlaybackQualityLike | null =>
             video.getPlaybackQuality(),

@@ -25,6 +25,7 @@ describe('createReceiver streaming', () => {
                                 audioPacketsReceived: null,
                                 audioPlayoutDelayMs: null,
                                 audioRender: null,
+                                channelsRefused: 0,
                                 codec: 'video/H264',
                                 decodeMs: 1.5,
                                 e2eMinMs: 10.1,

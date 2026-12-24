@@ -36,6 +36,7 @@ function buildDcMetrics(ctx: DcContext): WebCodecsDcMetrics {
         audioFramesDropped: audio.audioFramesDropped,
         audioOutputLatencyMs: audio.audioOutputLatencyMs,
         audioRender: audio.audioRender,
+        channelsRefused: state.channelsRefused,
         codec: lookupDhwcCodec(state.decoderConfiguredCodec)?.name ?? null,
         decodeP50Ms: decodeStats.p50,
         decodeP95Ms: decodeStats.p95,

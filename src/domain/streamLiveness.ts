@@ -12,7 +12,7 @@ export interface LivenessMonitor {
 
 /**
  * Create a transport liveness monitor for one stream session. It is fed two
- * cumulative counters the session already keeps (decoded video frames and
+ * cumulative counters the session already keeps (video frames shown and
  * answered clock pings) from the session's existing ping tick, so the frame
  * path does no extra work.
  *

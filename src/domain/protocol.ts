@@ -191,6 +191,7 @@ export interface WebRtcMediaMetrics {
     readonly audioPacketsReceived: number | null;
     readonly audioPlayoutDelayMs: number | null;
     readonly audioRender: ResolvedAudioRenderMode | null;
+    readonly channelsRefused: number;
     readonly codec: string | null;
     readonly decodeMs: number | null;
     readonly e2eMinMs: number | null;
@@ -224,6 +225,7 @@ export interface WebCodecsDcMetrics {
     readonly audioFramesDropped: number;
     readonly audioOutputLatencyMs: number | null;
     readonly audioRender: ResolvedAudioRenderMode | null;
+    readonly channelsRefused: number;
     readonly codec: string | null;
     readonly decodeP50Ms: number | null;
     readonly decodeP95Ms: number | null;

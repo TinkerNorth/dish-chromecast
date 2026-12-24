@@ -1,6 +1,7 @@
 import { decodeDhwaPacket } from '../domain/dhwa';
 import { parseMetaChannelMessage } from '../domain/webrtcStats';
 import { toBinaryBytes } from './guards';
+import { takeRemoteChannels } from './peerControl';
 import { FRAME_CHECK_INTERVAL_MS } from './sessionHealth';
 import type { StreamDataChannelLike } from './types';
 import type { WebRtcSessionCore } from './webrtcSessionCore';
@@ -200,43 +201,27 @@ function attachAudioChannel(
 }
 
 /**
- * Create the unreliable local meta (and optional audio) DataChannels and
- * accept remote channels with the same labels, one meta channel at most: each
- * is sent pings.
+ * Create the unreliable local meta (and optional audio) DataChannels and take
+ * one remote channel of each kind.
  * @param core - WebRTC session core.
  */
 export function attachSessionChannels(core: WebRtcSessionCore): void {
     const { pc } = core;
+    const attachMeta = (channel: StreamDataChannelLike): void => {
+        attachMetaChannel(core, channel);
+    };
+    const attachAudio = (channel: StreamDataChannelLike): void => {
+        attachAudioChannel(core, channel);
+    };
+    const remote = new Map([['meta', attachMeta]]);
+    const unordered = { maxRetransmits: 0, ordered: false };
 
-    attachMetaChannel(
-        core,
-        pc.createDataChannel('meta', { maxRetransmits: 0, ordered: false })
-    );
+    attachMeta(pc.createDataChannel('meta', unordered));
 
     if (core.useDcAudio) {
-        attachAudioChannel(
-            core,
-            pc.createDataChannel('audio', {
-                maxRetransmits: 0,
-                ordered: false
-            })
-        );
+        attachAudio(pc.createDataChannel('audio', unordered));
+        remote.set('audio', attachAudio);
     }
 
-    let hasRemoteMeta = false;
-
-    pc.ondatachannel = (event): void => {
-        if (core.state.stopped) {
-            return;
-        }
-
-        if (event.channel.label === 'meta') {
-            if (!hasRemoteMeta) {
-                hasRemoteMeta = true;
-                attachMetaChannel(core, event.channel);
-            }
-        } else if (event.channel.label === 'audio' && core.useDcAudio) {
-            attachAudioChannel(core, event.channel);
-        }
-    };
+    takeRemoteChannels(pc, core.state, remote);
 }

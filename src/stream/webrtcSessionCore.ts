@@ -43,6 +43,7 @@ const METRIC_WINDOW_SIZE = 256;
 export interface WebRtcSessionState {
     audioInitError: string | null;
     audioPipeline: WebCodecsAudioPipeline | null;
+    channelsRefused: number;
     pingSeq: number;
     prevStats: WebRtcStatsCursor | null;
     rendered: boolean;
@@ -135,6 +136,7 @@ export function createWebRtcSessionCore(
         : { audioInitError: null, audioPipeline: null };
     const state: WebRtcSessionState = {
         ...audio,
+        channelsRefused: 0,
         pingSeq: 0,
         prevStats: null,
         rendered: false,

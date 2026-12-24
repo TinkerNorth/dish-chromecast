@@ -8,6 +8,7 @@ import { decodeDhwaPacket } from '../domain/dhwa';
 import { decodeDhwcChunk } from '../domain/dhwc';
 import { expectDefined } from '../domain/report';
 import { toBinaryBytes } from './guards';
+import { takeRemoteChannels } from './peerControl';
 import { FRAME_CHECK_INTERVAL_MS } from './sessionHealth';
 import { requestKeyframe, type DcContext } from './webcodecsDcContext';
 import { onCompleteFrame } from './webcodecsDcConfig';
@@ -74,15 +75,28 @@ function sendClockPing(ctx: DcContext, channel: StreamDataChannelLike): void {
 }
 
 /**
- * Feed the liveness check: the frames decoded so far and the pings the sender
- * has answered. Both counters already exist, so the frame path does nothing
- * for it.
+ * Feed the liveness check: the frames drawn so far and the pings the sender
+ * has answered. A pong excuses a missing picture only while there is nothing
+ * to draw: frames that are decoded and never reach the screen are a stall. It
+ * reads counters that already exist, away from the frame path.
  * @param ctx - Session context.
  */
 function observeLink(ctx: DcContext): void {
+    const { state } = ctx;
+    const drawn = ctx.renderer.drawnCount();
+
+    if (
+        drawn !== state.observedDrawn ||
+        state.framesDecoded === state.observedDecoded
+    ) {
+        state.observedPongs = ctx.clockSync.totalSamples();
+    }
+
+    state.observedDecoded = state.framesDecoded;
+    state.observedDrawn = drawn;
     ctx.health.observeLiveness(
-        ctx.state.framesDecoded,
-        ctx.clockSync.totalSamples(),
+        drawn,
+        state.observedPongs,
         ctx.scope.performance.now()
     );
 }
@@ -272,30 +286,8 @@ function attachAudioChannel(
 }
 
 /**
- * Attach a DataChannel announced by the remote peer, by label.
- * @param ctx - Session context.
- * @param channel - Remote DataChannel.
- */
-function attachRemoteChannel(
-    ctx: DcContext,
-    channel: StreamDataChannelLike
-): void {
-    if (ctx.state.stopped) {
-        return;
-    }
-
-    if (channel.label === 'video' || channel.label === 'video-u') {
-        attachVideoChannel(ctx, channel);
-    } else if (channel.label === 'clock') {
-        attachClockChannel(ctx, channel);
-    } else if (channel.label === 'audio' && ctx.request.audio) {
-        attachAudioChannel(ctx, channel);
-    }
-}
-
-/**
  * Create the local 'video', optional 'video-u', 'clock' and optional 'audio'
- * DataChannels and accept matching remote channels.
+ * DataChannels and take one remote channel of each kind.
  * @param ctx - Session context.
  * @param pc - Session RTCPeerConnection.
  */
@@ -303,31 +295,34 @@ export function openDcChannels(
     ctx: DcContext,
     pc: StreamPeerConnectionLike
 ): void {
-    attachVideoChannel(ctx, pc.createDataChannel('video', { ordered: true }));
+    const attachVideo = (channel: StreamDataChannelLike): void => {
+        attachVideoChannel(ctx, channel);
+    };
+    const attachClock = (channel: StreamDataChannelLike): void => {
+        attachClockChannel(ctx, channel);
+    };
+    const attachAudio = (channel: StreamDataChannelLike): void => {
+        attachAudioChannel(ctx, channel);
+    };
+    const remote = new Map([
+        ['video', attachVideo],
+        ['video-u', attachVideo],
+        ['clock', attachClock]
+    ]);
+    const unordered = { maxRetransmits: 0, ordered: false };
+
+    attachVideo(pc.createDataChannel('video', { ordered: true }));
 
     if (ctx.request.unorderedVideo) {
-        attachVideoChannel(
-            ctx,
-            pc.createDataChannel('video-u', {
-                maxRetransmits: 0,
-                ordered: false
-            })
-        );
+        attachVideo(pc.createDataChannel('video-u', unordered));
     }
 
-    attachClockChannel(
-        ctx,
-        pc.createDataChannel('clock', { maxRetransmits: 0, ordered: false })
-    );
+    attachClock(pc.createDataChannel('clock', unordered));
 
     if (ctx.request.audio) {
-        attachAudioChannel(
-            ctx,
-            pc.createDataChannel('audio', { maxRetransmits: 0, ordered: false })
-        );
+        attachAudio(pc.createDataChannel('audio', unordered));
+        remote.set('audio', attachAudio);
     }
 
-    pc.ondatachannel = (event): void => {
-        attachRemoteChannel(ctx, event.channel);
-    };
+    takeRemoteChannels(pc, ctx.state, remote);
 }

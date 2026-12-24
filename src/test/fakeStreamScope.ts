@@ -388,6 +388,7 @@ export interface FakeWebGl2Bundle {
     readonly gl: StreamWebGl2ContextLike;
     readonly lostCount: () => number;
     readonly ops: string[];
+    readonly setLost: (isLost: boolean) => void;
 }
 
 export interface FakeWebGl2Options {
@@ -407,6 +408,7 @@ export function createFakeWebGl2(
     options: FakeWebGl2Options = {}
 ): FakeWebGl2Bundle {
     const ops: string[] = [];
+    let isContextLost = false;
     let lost = 0;
 
     const gl: StreamWebGl2ContextLike = {
@@ -487,6 +489,7 @@ export function createFakeWebGl2(
             return true;
         },
         getUniformLocation: (): unknown => ({ kind: 'uniform' }),
+        isContextLost: (): boolean => isContextLost,
         LINEAR: 9729,
         LINK_STATUS: 35_714,
         linkProgram: (): void => {
@@ -525,7 +528,10 @@ export function createFakeWebGl2(
     return {
         gl,
         lostCount: (): number => lost,
-        ops
+        ops,
+        setLost: (isLost): void => {
+            isContextLost = isLost;
+        }
     };
 }
 
@@ -534,6 +540,7 @@ export interface FakeWebGpuBundle {
     readonly context: StreamWebGpuContextLike;
     readonly destroyedCount: () => number;
     readonly device: StreamGpuDeviceLike;
+    readonly loseDevice: () => void;
     readonly ops: string[];
     readonly unconfiguredCount: () => number;
 }
@@ -546,6 +553,7 @@ export interface FakeWebGpuBundle {
 export function createFakeWebGpu(withUnconfigure = true): FakeWebGpuBundle {
     const ops: string[] = [];
     let destroyed = 0;
+    let resolveLost: () => void = (): void => undefined;
     let unconfigured = 0;
 
     const device: StreamGpuDeviceLike = {
@@ -580,6 +588,9 @@ export function createFakeWebGpu(withUnconfigure = true): FakeWebGpuBundle {
 
             return { kind: 'extTex' };
         },
+        lost: new Promise<void>((resolve) => {
+            resolveLost = resolve;
+        }),
         queue: {
             submit: (): void => {
                 ops.push('submit');
@@ -619,6 +630,9 @@ export function createFakeWebGpu(withUnconfigure = true): FakeWebGpuBundle {
         context,
         destroyedCount: (): number => destroyed,
         device,
+        loseDevice: (): void => {
+            resolveLost();
+        },
         ops,
         unconfiguredCount: (): number => unconfigured
     };

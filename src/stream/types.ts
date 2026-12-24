@@ -179,6 +179,7 @@ export interface StreamWebGl2ContextLike {
     readonly getShaderInfoLog: (shader: unknown) => string | null;
     readonly getShaderParameter: (shader: unknown, pname: number) => unknown;
     readonly getUniformLocation: (program: unknown, name: string) => unknown;
+    readonly isContextLost: () => boolean;
     readonly linkProgram: (program: unknown) => void;
     readonly shaderSource: (shader: unknown, source: string) => void;
     readonly texImage2D: (
@@ -230,6 +231,7 @@ export interface StreamGpuDeviceLike {
     readonly createShaderModule: (descriptor: object) => unknown;
     readonly destroy: () => void;
     readonly importExternalTexture: (descriptor: object) => unknown;
+    readonly lost: Promise<unknown>;
     readonly queue: {
         readonly submit: (commandBuffers: readonly unknown[]) => void;
     };
@@ -514,6 +516,8 @@ export interface StreamAudioSink {
 
 export interface StreamFrameRenderer {
     readonly destroy: () => void;
+    /** Frames that reached the screen so far. */
+    readonly drawnCount: () => number;
     readonly droppedCount?: () => number;
     readonly getPlaybackQuality?: () => VideoPlaybackQualityLike | null;
     readonly kind: WebCodecsRenderMode;
