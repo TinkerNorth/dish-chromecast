@@ -215,6 +215,7 @@ describe('receiver view: the status senders are told', () => {
                             audio: false,
                             audioRender: 'auto',
                             dcAudio: false,
+                            frameKeepalive: false,
                             hintMs: null,
                             mode: 'webcodecs-dc',
                             overlay: 'off',

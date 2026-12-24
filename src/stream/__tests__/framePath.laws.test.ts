@@ -112,80 +112,98 @@ function videoChunk(
 }
 
 describe('frame path laws', () => {
-    test('a webcodecs-dc frame never calls back into the receiver after the first one, and arms or clears no timer', async () => {
-        const env = createFakeStreamEnv();
-        const { callbacks, counters, scope } = instrument(env);
+    test.each([false, true])(
+        'a webcodecs-dc frame never calls back into the receiver after the first one, and arms or clears no timer (frames promised: %s)',
+        async (frameKeepalive) => {
+            const env = createFakeStreamEnv();
+            const { callbacks, counters, scope } = instrument(env);
 
-        await startWebCodecsDcSession(
-            scope,
-            createFakeStage().port,
-            dcRequest({ ...callbacks, present: 'raf' })
-        );
-
-        const video = env.pcs[0]?.channels.find((ch) => ch.label === 'video');
-        const decoder = env.decoders[0];
-
-        video?.emitMessage(
-            videoChunk(0, DHWC_FLAG.DESC, new Uint8Array([0x01, 0x64, 0, 0x2a]))
-        );
-        video?.emitMessage(videoChunk(1, DHWC_FLAG.KEY, new Uint8Array([1])));
-        await flush();
-        decoder?.emitOutput(createFakeVideoFrame(0, 1920, 1080));
-        env.fireRaf();
-
-        expect(decoder?.configs).toHaveLength(1);
-        expect(counters.rendering).toBe(1);
-
-        const before = { ...counters };
-
-        for (let frame = 2; frame < FRAMES + 2; frame += 1) {
-            env.advanceTime(16);
-            video?.emitMessage(videoChunk(frame, 0, new Uint8Array([frame])));
-            decoder?.emitOutput(
-                createFakeVideoFrame(frame * 16_667, 1920, 1080)
+            await startWebCodecsDcSession(
+                scope,
+                createFakeStage().port,
+                dcRequest({ ...callbacks, frameKeepalive, present: 'raf' })
             );
+
+            const video = env.pcs[0]?.channels.find(
+                (ch) => ch.label === 'video'
+            );
+            const decoder = env.decoders[0];
+
+            video?.emitMessage(
+                videoChunk(
+                    0,
+                    DHWC_FLAG.DESC,
+                    new Uint8Array([0x01, 0x64, 0, 0x2a])
+                )
+            );
+            video?.emitMessage(
+                videoChunk(1, DHWC_FLAG.KEY, new Uint8Array([1]))
+            );
+            await flush();
+            decoder?.emitOutput(createFakeVideoFrame(0, 1920, 1080));
             env.fireRaf();
-        }
 
-        expect(decoder?.decodedChunks.length).toBeGreaterThanOrEqual(FRAMES);
-        expect(counters).toEqual(before);
-    });
+            expect(decoder?.configs).toHaveLength(1);
+            expect(counters.rendering).toBe(1);
 
-    test('a webrtc-media frame never calls back into the receiver after the first one, and arms or clears no timer', async () => {
-        const env = createFakeStreamEnv();
-        const stage = createFakeStage();
-        const { callbacks, counters, scope } = instrument(env);
+            const before = { ...counters };
 
-        await startWebRtcMediaSession(scope, stage.port, {
-            ...dcRequest(callbacks),
-            mode: 'webrtc-media',
-            render: 'video'
-        });
+            for (let frame = 2; frame < FRAMES + 2; frame += 1) {
+                env.advanceTime(16);
+                video?.emitMessage(
+                    videoChunk(frame, 0, new Uint8Array([frame]))
+                );
+                decoder?.emitOutput(
+                    createFakeVideoFrame(frame * 16_667, 1920, 1080)
+                );
+                env.fireRaf();
+            }
 
-        const meta = env.pcs[0]?.channels.find((ch) => ch.label === 'meta');
-
-        meta?.emitOpen();
-        stage.emitRvfc(1_000, { presentationTime: 1_000, rtpTimestamp: 1 });
-        expect(counters.rendering).toBe(1);
-
-        const before = { ...counters };
-
-        for (let frame = 2; frame < FRAMES + 2; frame += 1) {
-            const now = 1_000 + frame * 16;
-
-            env.advanceTime(16);
-            meta?.emitMessage(
-                JSON.stringify({ drawMs: now, rtpTs: frame, t: 'frame' })
+            expect(decoder?.decodedChunks.length).toBeGreaterThanOrEqual(
+                FRAMES
             );
-            stage.emitRvfc(now, {
-                expectedDisplayTime: now + 8,
-                presentationTime: now,
-                receiveTime: now - 4,
-                rtpTimestamp: frame
+            expect(counters).toEqual(before);
+        }
+    );
+
+    test.each([false, true])(
+        'a webrtc-media frame never calls back into the receiver after the first one, and arms or clears no timer (frames promised: %s)',
+        async (frameKeepalive) => {
+            const env = createFakeStreamEnv();
+            const stage = createFakeStage();
+            const { callbacks, counters, scope } = instrument(env);
+
+            await startWebRtcMediaSession(scope, stage.port, {
+                ...dcRequest({ ...callbacks, frameKeepalive }),
+                mode: 'webrtc-media',
+                render: 'video'
             });
-            env.fireRaf();
-        }
 
-        expect(counters).toEqual(before);
-    });
+            const meta = env.pcs[0]?.channels.find((ch) => ch.label === 'meta');
+
+            meta?.emitOpen();
+            stage.emitRvfc(1_000, { presentationTime: 1_000, rtpTimestamp: 1 });
+            expect(counters.rendering).toBe(1);
+
+            const before = { ...counters };
+
+            for (let frame = 2; frame < FRAMES + 2; frame += 1) {
+                const now = 1_000 + frame * 16;
+
+                env.advanceTime(16);
+                meta?.emitMessage(
+                    JSON.stringify({ drawMs: now, rtpTs: frame, t: 'frame' })
+                );
+                stage.emitRvfc(now, {
+                    expectedDisplayTime: now + 8,
+                    presentationTime: now,
+                    receiveTime: now - 4,
+                    rtpTimestamp: frame
+                });
+                env.fireRaf();
+            }
+
+            expect(counters).toEqual(before);
+        }
+    );
 });

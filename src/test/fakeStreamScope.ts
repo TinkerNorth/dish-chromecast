@@ -635,6 +635,7 @@ export interface FakeStageBundle {
     readonly audioHandles: FakeAudioHandle[];
     readonly clearCalls: () => number;
     readonly drawnFrames: unknown[];
+    readonly emitFirstPicture: () => void;
     readonly emitRvfc: (now: number, meta: VideoFrameMetadataLike) => void;
     readonly pauseCalls: () => number;
     readonly playCalls: () => number;
@@ -662,6 +663,7 @@ export function createFakeStage(
     const drawnFrames: unknown[] = [];
     const srcObjects: unknown[] = [];
     let clears = 0;
+    let firstPictureCb: (() => void) | null = null;
     let height = 0;
     let nextRvfcId = 1;
     let pauses = 0;
@@ -701,6 +703,9 @@ export function createFakeStage(
         getPlaybackQuality: (): VideoPlaybackQualityLike | null =>
             playbackQuality,
         hasRvfc: (): boolean => options.hasRvfc !== false,
+        onFirstPicture: (listener): void => {
+            firstPictureCb = listener;
+        },
         pause: (): void => {
             pauses += 1;
         },
@@ -727,6 +732,12 @@ export function createFakeStage(
         audioHandles,
         clearCalls: (): number => clears,
         drawnFrames,
+        emitFirstPicture: (): void => {
+            const listener = firstPictureCb;
+
+            firstPictureCb = null;
+            listener?.();
+        },
         emitRvfc: (now, meta): void => {
             const listener = rvfcCb;
 

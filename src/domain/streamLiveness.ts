@@ -20,10 +20,16 @@ export interface LivenessMonitor {
  * never prove a stall: the link is stalled only when neither counter moved for
  * stallAfterMs, and only after the sender has answered at least one ping.
  * A counter that is not a number reads as activity, which never stalls.
+ *
+ * A sender may promise a steady stream of frames instead. Then frames are the
+ * only evidence: a pong does not excuse a missing one, and none is needed
+ * before a stall counts.
+ * @param framesPromised - Whether the sender promised frames even for a still picture.
  * @param stallAfterMs - Silence that counts as a stall.
  * @returns Frozen LivenessMonitor.
  */
 export function createLivenessMonitor(
+    framesPromised = false,
     stallAfterMs = STREAM_STALL_AFTER_MS
 ): LivenessMonitor {
     let changedAtMs = 0;
@@ -37,7 +43,10 @@ export function createLivenessMonitor(
             pongs: number,
             nowMs: number
         ): LivenessVerdict => {
-            if (frames !== lastFrames || pongs !== lastPongs) {
+            if (
+                frames !== lastFrames ||
+                (!framesPromised && pongs !== lastPongs)
+            ) {
                 const wasStalled = stalled;
 
                 changedAtMs = nowMs;
@@ -49,9 +58,9 @@ export function createLivenessMonitor(
             }
 
             const silentMs = nowMs - changedAtMs;
-            const senderAnswersPings = pongs > 0;
+            const provesSilence = framesPromised || pongs > 0;
 
-            if (!stalled && senderAnswersPings && silentMs >= stallAfterMs) {
+            if (!stalled && provesSilence && silentMs >= stallAfterMs) {
                 stalled = true;
 
                 return 'stalled';

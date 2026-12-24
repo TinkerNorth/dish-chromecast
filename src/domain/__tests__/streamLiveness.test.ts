@@ -8,17 +8,16 @@ import {
 /**
  * Feed a monitor a series of [frames, pongs, nowMs] samples.
  * @param samples - Samples in observation order.
+ * @param framesPromised - Whether the sender promised frames.
  * @param stallAfterMs - Optional stall threshold override.
  * @returns The verdict of every observation.
  */
 function observeAll(
     samples: readonly (readonly [number, number, number])[],
+    framesPromised?: boolean,
     stallAfterMs?: number
 ): readonly LivenessVerdict[] {
-    const monitor =
-        stallAfterMs === undefined
-            ? createLivenessMonitor()
-            : createLivenessMonitor(stallAfterMs);
+    const monitor = createLivenessMonitor(framesPromised, stallAfterMs);
 
     return samples.map(([frames, pongs, nowMs]) =>
         monitor.observe(frames, pongs, nowMs)
@@ -132,8 +131,61 @@ describe('stream liveness monitor', () => {
                     [0, 1, 249],
                     [0, 1, 250]
                 ],
+                false,
                 250
             )
         ).toEqual(['unchanged', 'unchanged', 'stalled']);
+    });
+
+    test('with promised frames, five seconds without one are a stall even if no ping was ever answered', () => {
+        expect(
+            observeAll(
+                [
+                    [0, 0, 0],
+                    [0, 0, 4_999],
+                    [0, 0, 5_000],
+                    [0, 0, 60_000],
+                    [1, 0, 60_500]
+                ],
+                true
+            )
+        ).toEqual([
+            'unchanged',
+            'unchanged',
+            'stalled',
+            'unchanged',
+            'resumed'
+        ]);
+    });
+
+    test('with promised frames, pongs neither excuse a missing frame nor end a stall', () => {
+        expect(
+            observeAll(
+                [
+                    [10, 1, 0],
+                    [10, 2, 2_500],
+                    [10, 3, 5_000],
+                    [10, 4, 5_500]
+                ],
+                true
+            )
+        ).toEqual(['unchanged', 'unchanged', 'stalled', 'unchanged']);
+    });
+
+    test('with promised frames, one frame a second is never a stall and an uncounted one never raises it', () => {
+        const seconds = Array.from({ length: 30 }, (_, second) => second);
+
+        expect(
+            observeAll(
+                seconds.map((second) => [second, 0, second * 1_000]),
+                true
+            )
+        ).not.toContain('stalled');
+        expect(
+            observeAll(
+                seconds.map((second) => [Number.NaN, 0, second * 1_000]),
+                true
+            )
+        ).not.toContain('stalled');
     });
 });

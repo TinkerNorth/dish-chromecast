@@ -227,6 +227,7 @@ describe('parseCommand', () => {
                 audio: false,
                 audioRender: 'auto',
                 dcAudio: false,
+                frameKeepalive: false,
                 hintMs: null,
                 mode: 'webrtc-media',
                 overlay: 'off',
@@ -250,6 +251,7 @@ describe('parseCommand', () => {
                 audio: true,
                 audioRender: 'webaudio',
                 dcAudio: true,
+                frameKeepalive: true,
                 hintMs: 0,
                 mode: 'webrtc-media',
                 overlay: 'intro',
@@ -264,6 +266,7 @@ describe('parseCommand', () => {
                 audio: true,
                 audioRender: 'webaudio',
                 dcAudio: true,
+                frameKeepalive: true,
                 hintMs: 0,
                 mode: 'webrtc-media',
                 overlay: 'intro',
@@ -288,6 +291,7 @@ describe('parseCommand', () => {
                 audio: false,
                 audioRender: 'auto',
                 dcAudio: false,
+                frameKeepalive: false,
                 hintMs: null,
                 mode: 'webrtc-media',
                 overlay: 'off',
@@ -306,6 +310,7 @@ describe('parseCommand', () => {
                 audio: null,
                 audioRender: null,
                 dcAudio: null,
+                frameKeepalive: null,
                 hintMs: null,
                 mode: 'webcodecs-dc',
                 overlay: null,
@@ -320,6 +325,7 @@ describe('parseCommand', () => {
                 audio: false,
                 audioRender: 'auto',
                 dcAudio: false,
+                frameKeepalive: false,
                 hintMs: null,
                 mode: 'webcodecs-dc',
                 overlay: 'off',
@@ -354,6 +360,7 @@ describe('parseCommand', () => {
                     audio: false,
                     audioRender: 'mstg',
                     dcAudio: false,
+                    frameKeepalive: false,
                     hintMs: null,
                     mode: 'webcodecs-dc',
                     overlay: 'pinned',
@@ -479,6 +486,18 @@ describe('parseCommand', () => {
             error: 'dcAudio must be a boolean',
             ok: false,
             requestId: 'dc1'
+        });
+        expect(
+            parseCommand({
+                frameKeepalive: 1,
+                mode: 'webrtc-media',
+                requestId: 'fk1',
+                type: 'STREAM_START'
+            })
+        ).toEqual({
+            error: 'frameKeepalive must be a boolean',
+            ok: false,
+            requestId: 'fk1'
         });
         expect(
             parseCommand({

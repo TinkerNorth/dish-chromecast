@@ -104,6 +104,7 @@ export interface StreamStartCommand {
     readonly audio: boolean;
     readonly audioRender: WebCodecsAudioRenderMode;
     readonly dcAudio: boolean;
+    readonly frameKeepalive: boolean;
     readonly hintMs: number | null;
     readonly mode: StreamMode;
     readonly overlay: StreamOverlayMode;
@@ -544,6 +545,13 @@ const DC_AUDIO_FIELD: OptionalField<boolean> = Object.freeze({
     key: 'dcAudio'
 });
 
+const FRAME_KEEPALIVE_FIELD: OptionalField<boolean> = Object.freeze({
+    error: 'frameKeepalive must be a boolean',
+    fallback: false,
+    isValid: isBoolean,
+    key: 'frameKeepalive'
+});
+
 const HINT_MS_FIELD: OptionalField<number | null> = Object.freeze({
     error: 'hintMs must be a finite number between 0 and 4000',
     fallback: null,
@@ -680,10 +688,17 @@ function readStreamStartOptions(
         return VIDEO_SYNC_DELAY_FIELD.error;
     }
 
+    const frameKeepalive = readOptional(data, FRAME_KEEPALIVE_FIELD);
+
+    if (frameKeepalive === undefined) {
+        return FRAME_KEEPALIVE_FIELD.error;
+    }
+
     return {
         audio,
         audioRender,
         dcAudio,
+        frameKeepalive,
         hintMs,
         overlay,
         present,
@@ -725,6 +740,7 @@ function parseStreamStart(
             audio: options.audio,
             audioRender: options.audioRender,
             dcAudio: options.dcAudio,
+            frameKeepalive: options.frameKeepalive,
             hintMs: options.hintMs,
             mode,
             overlay: options.overlay,

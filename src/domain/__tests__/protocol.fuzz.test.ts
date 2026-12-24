@@ -31,6 +31,7 @@ const TEMPLATES: readonly Readonly<Record<string, unknown>>[] = [
         audio: true,
         audioRender: 'webaudio',
         dcAudio: true,
+        frameKeepalive: true,
         hintMs: 20,
         mode: 'webcodecs-dc',
         overlay: 'pinned',

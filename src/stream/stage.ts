@@ -67,6 +67,9 @@ function wrapVideoElement(video: HTMLVideoElement): StreamVideoHandle {
             });
         },
         hasRvfc: (): boolean => typeof readRvfc() === 'function',
+        onFirstPicture: (listener: () => void): void => {
+            video.addEventListener('loadeddata', listener, { once: true });
+        },
         pause: (): void => {
             video.pause();
         },

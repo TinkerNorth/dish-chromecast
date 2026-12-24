@@ -14,6 +14,7 @@ const REQUEST: StreamStartRequest = {
     audio: false,
     audioRender: 'auto',
     dcAudio: false,
+    frameKeepalive: false,
     hintMs: null,
     mode: 'webrtc-media',
     onHealth: () => undefined,

@@ -23,7 +23,8 @@ function createRig(): Rig {
             (health) => {
                 reports.push(health);
             },
-            () => stopped
+            () => stopped,
+            false
         ),
         reports,
         stop: (): void => {

@@ -25,7 +25,11 @@ import {
     type DcContext,
     type DcDeps
 } from './webcodecsDcContext';
-import { openDcChannels, sweepExpiredFrames } from './webcodecsDcChannels';
+import {
+    openDcChannels,
+    startFrameCheck,
+    sweepExpiredFrames
+} from './webcodecsDcChannels';
 import { createDcContext } from './webcodecsDcDecoder';
 import { readDcMetricsSnapshot } from './webcodecsDcMetrics';
 import {
@@ -206,6 +210,11 @@ function wireDcSession(
             sweepExpiredFrames(ctx);
         }, REASSEMBLER_SWEEP_INTERVAL_MS)
     );
+
+    if (ctx.request.frameKeepalive) {
+        startFrameCheck(ctx);
+    }
+
     ctx.rafTracker.start(() => {
         presentOnAnimationFrame(ctx);
     });

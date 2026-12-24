@@ -12,6 +12,7 @@ export const START_COMMAND: StreamStartCommand = Object.freeze({
     audio: false,
     audioRender: 'auto',
     dcAudio: false,
+    frameKeepalive: false,
     hintMs: null,
     mode: 'webcodecs-dc',
     overlay: 'off',

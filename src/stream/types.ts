@@ -25,6 +25,7 @@ export interface StreamStartRequest {
     readonly audio: boolean;
     readonly audioRender: WebCodecsAudioRenderMode;
     readonly dcAudio: boolean;
+    readonly frameKeepalive: boolean;
     readonly hintMs: number | null;
     readonly mode: StreamMode;
     readonly onHealth: (health: StreamHealth) => void;
@@ -87,6 +88,7 @@ export interface StreamVideoHandle {
     readonly cancelVideoFrameCallback: (handle: number) => void;
     readonly getPlaybackQuality: () => VideoPlaybackQualityLike | null;
     readonly hasRvfc: () => boolean;
+    readonly onFirstPicture: (listener: () => void) => void;
     readonly pause: () => void;
     readonly play: () => Promise<void>;
     readonly requestVideoFrameCallback: (

@@ -1,6 +1,7 @@
 import { decodeDhwaPacket } from '../domain/dhwa';
 import { parseMetaChannelMessage } from '../domain/webrtcStats';
 import { toBinaryBytes } from './guards';
+import { FRAME_CHECK_INTERVAL_MS } from './sessionHealth';
 import type { StreamDataChannelLike } from './types';
 import type { WebRtcSessionCore } from './webrtcSessionCore';
 
@@ -39,32 +40,41 @@ function sendMetaPing(
 }
 
 /**
- * Feed the liveness check from the steady meta ping tick: the frames the
- * video element has taken so far and the pings the sender has answered. It
- * reads counters that already exist, a couple of times a second, away from
- * the frame path. Only an open meta channel can tell that the sender went
- * quiet.
+ * Feed the liveness check: the frames the video element has taken so far and
+ * the pings the sender has answered. It reads counters that already exist, a
+ * couple of times a second, away from the frame path.
  * @param core - WebRTC session core.
- * @param channel - Meta DataChannel.
+ * @param uncounted - Frame count of a browser that counts none.
  */
-function observeLink(
-    core: WebRtcSessionCore,
-    channel: StreamDataChannelLike
-): void {
-    if (core.state.stopped || channel.readyState !== 'open') {
-        return;
-    }
-
+function observeLink(core: WebRtcSessionCore, uncounted: number): void {
     core.health.observeLiveness(
-        core.video.getPlaybackQuality()?.totalVideoFrames ?? 0,
+        core.video.getPlaybackQuality()?.totalVideoFrames ?? uncounted,
         core.clockSync.totalSamples(),
         core.scope.performance.now()
     );
 }
 
 /**
+ * Check twice a second, from the first picture on, that the frames the sender
+ * promised keep arriving, whether or not a meta channel is open. A browser
+ * that counts no frames cannot tell, so it never calls the link lost.
+ * @param core - WebRTC session core.
+ */
+export function startFrameCheck(core: WebRtcSessionCore): void {
+    core.intervals.push(
+        core.scope.setInterval(() => {
+            if (core.state.rendered) {
+                observeLink(core, Number.NaN);
+            }
+        }, FRAME_CHECK_INTERVAL_MS)
+    );
+}
+
+/**
  * Schedule the initial ping burst plus the steady ping interval for a
- * channel; the steady interval also runs the liveness check.
+ * channel. The steady interval also runs the liveness check, unless the sender
+ * promised frames: then the frame check does. Only an open meta channel can
+ * tell from pings that the sender went quiet.
  * @param core - WebRTC session core.
  * @param channel - Open meta DataChannel.
  */
@@ -86,10 +96,13 @@ function startMetaPings(
         );
     }
 
-    core.pingIntervals.push(
+    core.intervals.push(
         scope.setInterval(() => {
             sendMetaPing(core, channel);
-            observeLink(core, channel);
+
+            if (!core.request.frameKeepalive && channel.readyState === 'open') {
+                observeLink(core, 0);
+            }
         }, META_PING_INTERVAL_MS)
     );
 }

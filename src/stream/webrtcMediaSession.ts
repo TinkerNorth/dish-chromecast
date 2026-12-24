@@ -12,7 +12,7 @@ import type {
     StreamStartRequest,
     StreamTransceiverLike
 } from './types';
-import { attachSessionChannels } from './webrtcDataChannels';
+import { attachSessionChannels, startFrameCheck } from './webrtcDataChannels';
 import { collectWebRtcMediaMetrics } from './webrtcMediaMetrics';
 import {
     createWebRtcSessionCore,
@@ -104,7 +104,6 @@ function handleRemoteTrack(
             event.receiver ?? transceivers.video.receiver,
             effectiveVideoHintMs(core)
         );
-        notifyRendering(core);
     } else {
         const audioReceiver = event.receiver ?? transceivers.audio?.receiver;
 
@@ -174,7 +173,14 @@ async function negotiateWebRtcSession(
         handleRemoteTrack(core, transceivers, event);
     };
     startVideoFrameLoop(core);
+    core.video.onFirstPicture(() => {
+        notifyRendering(core);
+    });
     core.rafTracker.start();
+
+    if (request.frameKeepalive) {
+        startFrameCheck(core);
+    }
 
     const peerControl = createPeerIceControl(
         pc,

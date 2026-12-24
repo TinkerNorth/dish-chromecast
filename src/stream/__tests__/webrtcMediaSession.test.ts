@@ -28,6 +28,7 @@ describe('startWebRtcMediaSession', () => {
                 audio: false,
                 audioRender: 'auto',
                 dcAudio: false,
+                frameKeepalive: false,
                 hintMs: null,
                 mode: 'webrtc-media',
                 onHealth: () => undefined,
@@ -52,6 +53,7 @@ describe('startWebRtcMediaSession', () => {
                 audio: false,
                 audioRender: 'auto',
                 dcAudio: false,
+                frameKeepalive: false,
                 hintMs: null,
                 mode: 'webrtc-media',
                 onHealth: () => undefined,
@@ -78,6 +80,7 @@ describe('startWebRtcMediaSession', () => {
             audio: true,
             audioRender: 'auto',
             dcAudio: false,
+            frameKeepalive: false,
             hintMs: 10,
             mode: 'webrtc-media',
             onHealth: () => undefined,
@@ -179,6 +182,8 @@ describe('startWebRtcMediaSession', () => {
             { jitterBufferTarget: null, playoutDelayHint: null }
         );
 
+        expect(renderingCalls).toBe(0);
+        stage.emitFirstPicture();
         expect(renderingCalls).toBe(1);
         expect(stage.playCalls()).toBe(4);
 
@@ -404,6 +409,7 @@ describe('startWebRtcMediaSession', () => {
                 audio: true,
                 audioRender: 'webaudio',
                 dcAudio: true,
+                frameKeepalive: false,
                 hintMs: null,
                 mode: 'webrtc-media',
                 onHealth: () => undefined,
@@ -433,6 +439,7 @@ describe('startWebRtcMediaSession', () => {
                 audio: false,
                 audioRender: 'auto',
                 dcAudio: false,
+                frameKeepalive: false,
                 hintMs: null,
                 mode: 'webrtc-media',
                 onHealth: () => undefined,
@@ -454,6 +461,7 @@ describe('startWebRtcMediaSession', () => {
             audio: false,
             audioRender: 'auto',
             dcAudio: false,
+            frameKeepalive: false,
             hintMs: null,
             mode: 'webrtc-media',
             onHealth: () => undefined,
@@ -531,6 +539,7 @@ describe('startWebRtcMediaSession', () => {
                 audio: false,
                 audioRender: 'auto',
                 dcAudio: false,
+                frameKeepalive: false,
                 hintMs: null,
                 mode: 'webrtc-media',
                 onHealth: () => undefined,
@@ -579,6 +588,7 @@ describe('startWebRtcMediaSession', () => {
             audio: true,
             audioRender: 'auto',
             dcAudio: true,
+            frameKeepalive: false,
             hintMs: 0,
             mode: 'webrtc-media',
             onHealth: () => undefined,
@@ -669,6 +679,7 @@ describe('startWebRtcMediaSession', () => {
                 audio: true,
                 audioRender: 'auto',
                 dcAudio: true,
+                frameKeepalive: false,
                 hintMs: 0,
                 mode: 'webrtc-media',
                 onHealth: () => undefined,

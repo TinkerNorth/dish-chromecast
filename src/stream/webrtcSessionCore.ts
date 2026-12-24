@@ -59,7 +59,7 @@ export interface WebRtcSessionCore {
     readonly mediaStream: StreamMediaStreamLike;
     readonly metaTable: MetaFrameTable;
     readonly pc: StreamPeerConnectionLike;
-    readonly pingIntervals: number[];
+    readonly intervals: number[];
     readonly pingTimeouts: number[];
     readonly presE2eWindow: SampleWindow;
     readonly rafTracker: RafTracker;
@@ -148,11 +148,15 @@ export function createWebRtcSessionCore(
         channels: new Set<StreamDataChannelLike>(),
         clockSync,
         e2eWindow: createSampleWindow(METRIC_WINDOW_SIZE),
-        health: createSessionHealth(request.onHealth, () => state.stopped),
+        health: createSessionHealth(
+            request.onHealth,
+            () => state.stopped,
+            request.frameKeepalive
+        ),
+        intervals: [],
         mediaStream,
         metaTable: createMetaFrameTable(METRIC_WINDOW_SIZE),
         pc,
-        pingIntervals: [],
         pingTimeouts: [],
         presE2eWindow: createSampleWindow(METRIC_WINDOW_SIZE),
         rafTracker: createRafTracker(scope),
@@ -216,7 +220,7 @@ export function stopWebRtcSession(core: WebRtcSessionCore): void {
         scope.clearTimeout(id);
     }
 
-    for (const id of core.pingIntervals.splice(0)) {
+    for (const id of core.intervals.splice(0)) {
         scope.clearInterval(id);
     }
 

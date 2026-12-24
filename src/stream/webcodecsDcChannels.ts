@@ -8,6 +8,7 @@ import { decodeDhwaPacket } from '../domain/dhwa';
 import { decodeDhwcChunk } from '../domain/dhwc';
 import { expectDefined } from '../domain/report';
 import { toBinaryBytes } from './guards';
+import { FRAME_CHECK_INTERVAL_MS } from './sessionHealth';
 import { requestKeyframe, type DcContext } from './webcodecsDcContext';
 import { onCompleteFrame } from './webcodecsDcConfig';
 import type { StreamDataChannelLike, StreamPeerConnectionLike } from './types';
@@ -73,18 +74,12 @@ function sendClockPing(ctx: DcContext, channel: StreamDataChannelLike): void {
 }
 
 /**
- * Feed the liveness check from the steady clock tick: the frames decoded so
- * far and the pings the sender has answered. Both counters already exist, so
- * the frame path does nothing for it. Only an open clock channel can tell
- * that the sender went quiet.
+ * Feed the liveness check: the frames decoded so far and the pings the sender
+ * has answered. Both counters already exist, so the frame path does nothing
+ * for it.
  * @param ctx - Session context.
- * @param channel - Clock DataChannel.
  */
-function observeLink(ctx: DcContext, channel: StreamDataChannelLike): void {
-    if (ctx.state.stopped || channel.readyState !== 'open') {
-        return;
-    }
-
+function observeLink(ctx: DcContext): void {
     ctx.health.observeLiveness(
         ctx.state.framesDecoded,
         ctx.clockSync.totalSamples(),
@@ -93,8 +88,25 @@ function observeLink(ctx: DcContext, channel: StreamDataChannelLike): void {
 }
 
 /**
+ * Check twice a second, from the first picture on, that the frames the sender
+ * promised keep arriving, whether or not a clock channel is open.
+ * @param ctx - Session context.
+ */
+export function startFrameCheck(ctx: DcContext): void {
+    ctx.intervals.push(
+        ctx.scope.setInterval(() => {
+            if (ctx.state.rendered) {
+                observeLink(ctx);
+            }
+        }, FRAME_CHECK_INTERVAL_MS)
+    );
+}
+
+/**
  * Start the initial fast ping burst plus the steady refresh ping interval,
- * which also runs the liveness check.
+ * which also runs the liveness check, unless the sender promised frames: then
+ * the frame check does. Only an open clock channel can tell from pings that
+ * the sender went quiet.
  * @param ctx - Session context.
  * @param channel - Open clock DataChannel.
  */
@@ -117,7 +129,10 @@ function startClockPings(ctx: DcContext, channel: StreamDataChannelLike): void {
     ctx.intervals.push(
         ctx.scope.setInterval(() => {
             sendClockPing(ctx, channel);
-            observeLink(ctx, channel);
+
+            if (!ctx.request.frameKeepalive && channel.readyState === 'open') {
+                observeLink(ctx);
+            }
         }, CLOCK_REFRESH_INTERVAL_MS)
     );
 }

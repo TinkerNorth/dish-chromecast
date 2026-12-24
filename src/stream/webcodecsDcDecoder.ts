@@ -218,7 +218,8 @@ export function createDcContext(deps: DcDeps): DcContext {
         drawWindow: createSampleWindow(METRIC_WINDOW_SIZE),
         health: createSessionHealth(
             deps.request.onHealth,
-            () => ctx.state.stopped
+            () => ctx.state.stopped,
+            deps.request.frameKeepalive
         ),
         inFlightDecode: new Map<number, InFlightDecodeMeta>(),
         intervals: [],

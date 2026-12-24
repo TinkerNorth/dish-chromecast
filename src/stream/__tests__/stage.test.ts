@@ -66,6 +66,14 @@ describe('requireStreamStage and createDomStreamStage', () => {
         }).not.toThrow();
         expect(videoHandle.getPlaybackQuality()).toBeNull();
 
+        const firstPicture = vi.fn<() => void>();
+
+        videoHandle.onFirstPicture(firstPicture);
+        expect(firstPicture).not.toHaveBeenCalled();
+        videoEl?.dispatchEvent(new Event('loadeddata'));
+        videoEl?.dispatchEvent(new Event('loadeddata'));
+        expect(firstPicture).toHaveBeenCalledTimes(1);
+
         const pauseSpy = vi.fn<() => void>();
         const playSpy = vi
             .fn<() => Promise<void>>()

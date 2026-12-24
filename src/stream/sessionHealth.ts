@@ -13,6 +13,9 @@ export interface SessionHealth {
     readonly watchPeer: (pc: StreamPeerConnectionLike) => void;
 }
 
+/** How often a session checks that the frames its sender promised arrive. */
+export const FRAME_CHECK_INTERVAL_MS = 500;
+
 interface HealthState {
     interrupted: boolean;
     reported: StreamHealth;
@@ -22,20 +25,22 @@ interface HealthState {
 /**
  * Create the health reporter of one stream session. It folds three cold
  * signals into one health and reports only changes: the liveness check the
- * session runs on its existing clock ping tick, the peer connection's state
+ * session runs on a steady tick, the peer connection's state
  * events, and the decoder giving up. None of it runs per frame.
  *
  * An interrupted connection or a silent link is a stall the session can
  * recover from; a failed connection or decoder is final.
  * @param report - Receives each change of health.
  * @param isStopped - Whether the session has been torn down.
+ * @param framesPromised - Whether the sender promised frames even for a still picture.
  * @returns Frozen SessionHealth.
  */
 export function createSessionHealth(
     report: (health: StreamHealth) => void,
-    isStopped: () => boolean
+    isStopped: () => boolean,
+    framesPromised: boolean
 ): SessionHealth {
-    const liveness = createLivenessMonitor();
+    const liveness = createLivenessMonitor(framesPromised);
     const state: HealthState = {
         interrupted: false,
         reported: 'live',
