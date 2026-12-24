@@ -1,5 +1,10 @@
 import { describe, expect, test } from 'vitest';
-import { chooseInterfaces, parseOptions, USAGE } from '../options.ts';
+import {
+    chooseInterfaces,
+    describeListening,
+    parseOptions,
+    USAGE
+} from '../options.ts';
 
 const LOOPBACK = { address: '127.0.0.1', internal: true, name: 'lo0' };
 const LAN = { address: '192.0.2.7', internal: false, name: 'en0' };
@@ -21,6 +26,7 @@ describe('bridge options', () => {
                 name: 'Cast bridge'
             },
             interfaces: [],
+            lan: false,
             mdns: true,
             port: 8009,
             statusPort: 8010
@@ -61,10 +67,21 @@ describe('bridge options', () => {
                 name: 'Test TV'
             },
             interfaces: ['lo0', '192.0.2.7'],
+            lan: false,
             mdns: false,
             port: 18009,
             statusPort: 0
         });
+    });
+
+    test('take --lan, but not next to --interface', () => {
+        expect(parseOptions(['--lan'], 'h')).toMatchObject({
+            interfaces: [],
+            lan: true
+        });
+        expect(() =>
+            parseOptions(['--lan', '--interface', 'lo0'], 'h')
+        ).toThrow('Use --lan or --interface, not both');
     });
 
     test('keep the id of a name on one computer, and give another name or computer another', () => {
@@ -97,6 +114,7 @@ describe('bridge options', () => {
             'port',
             'status-port',
             'interface',
+            'lan',
             'browser',
             'headless',
             'no-mdns',
@@ -108,22 +126,52 @@ describe('bridge options', () => {
 });
 
 describe('interfaces', () => {
-    test('are loopback and the primary one unless named', () => {
-        expect(chooseInterfaces([], ALL, '192.0.2.7')).toEqual([LOOPBACK, LAN]);
-        expect(chooseInterfaces([], ALL, null)).toEqual([LOOPBACK]);
-        expect(chooseInterfaces([], ALL, '127.0.0.1')).toEqual([LOOPBACK]);
+    const byDefault = { interfaces: [], lan: false };
+    const onLan = { interfaces: [], lan: true };
+
+    test('are loopback only unless asked otherwise', () => {
+        expect(chooseInterfaces(byDefault, ALL, null)).toEqual([LOOPBACK]);
+        expect(chooseInterfaces(byDefault, ALL, LAN.address)).toEqual([
+            LOOPBACK
+        ]);
+    });
+
+    test('add the one with the default route for --lan, which must exist', () => {
+        expect(chooseInterfaces(onLan, ALL, LAN.address)).toEqual([
+            LOOPBACK,
+            LAN
+        ]);
+        expect(() => chooseInterfaces(onLan, ALL, null)).toThrow(
+            '--lan needs a network connection'
+        );
     });
 
     test('can be named by name or by address, each once', () => {
         expect(
-            chooseInterfaces(['198.51.100.7', 'lo0', 'utun4'], ALL, null)
+            chooseInterfaces(
+                { interfaces: ['198.51.100.7', 'lo0', 'utun4'], lan: false },
+                ALL,
+                null
+            )
         ).toEqual([LOOPBACK, OTHER]);
     });
 
     test('must exist', () => {
-        expect(() => chooseInterfaces(['en9'], ALL, null)).toThrow('en9');
-        expect(() => chooseInterfaces([], [LAN], null)).toThrow(
+        expect(() =>
+            chooseInterfaces({ interfaces: ['en9'], lan: false }, ALL, null)
+        ).toThrow('en9');
+        expect(() => chooseInterfaces(byDefault, [LAN], null)).toThrow(
             'No IPv4 interface'
         );
+    });
+
+    test('are named at the start, with a warning when others can reach them', () => {
+        expect(describeListening([LOOPBACK], 8009)).toEqual([
+            'Listening on 127.0.0.1:8009 (lo0).'
+        ]);
+        expect(describeListening([LOOPBACK, LAN], 8009)).toEqual([
+            'Listening on 127.0.0.1:8009 (lo0) and 192.0.2.7:8009 (en0).',
+            'Anyone on that network can launch the receiver on this computer.'
+        ]);
     });
 });

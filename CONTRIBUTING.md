@@ -93,7 +93,7 @@ npm run cast-bridge -- --name "Test TV"
 ```
 
 - It serves the built `dist/`, so build again after a change. It needs `openssl` on the path and Google Chrome, or `--browser chromium` for the one Playwright downloads.
-- It listens on port 8009 of loopback and of the primary network interface, and advertises `_googlecast._tcp.local` on both. Anyone on that network can then launch the receiver on your computer: pass `--interface 127.0.0.1` to keep it to yourself. `--help` lists every option.
+- It listens on port 8009 of loopback and advertises `_googlecast._tcp.local` there, so only programs on your computer find it. For a sender on another device, `--lan` adds the network your computer is connected to, and `--interface <name or address>` (repeatable, not together with `--lan`) names the interfaces exactly. Anyone on that network can then launch the receiver on your computer, and the bridge says so when it starts. `--help` lists every option.
 - Chrome opens when a sender sends `LAUNCH` and closes on `STOP`, or when the receiver closes itself. `--headless` hides it.
 - `http://127.0.0.1:8010/status` answers with JSON: the device, its connections, the running app, the last `STATUS` the receiver sent, and under `media` what the page plays. `video` has the element's size and its `getVideoPlaybackQuality()` totals. `audio` has `flowing` (sound packets arrived in the last half second) and `audible` (they were not silence), for sound that comes over a WebRTC track; sound over a DataChannel is not measured.
 - Every message the bridge drops is a line in the terminal, with the reason.

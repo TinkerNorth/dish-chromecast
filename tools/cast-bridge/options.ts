@@ -13,8 +13,10 @@ export interface BridgeOptions {
     readonly headless: boolean;
     readonly help: boolean;
     readonly identity: DeviceIdentity;
-    /** Interface names or addresses; empty for loopback and the primary one. */
+    /** Interface names or addresses; empty for loopback. */
     readonly interfaces: readonly string[];
+    /** Also listen on the interface with the default route. */
+    readonly lan: boolean;
     readonly mdns: boolean;
     /** CASTV2 port, or 0 for a free one. */
     readonly port: number;
@@ -39,8 +41,10 @@ Usage: npm run cast-bridge -- [options]
   --id <32 hex digits>  Device id (default: made from the name and this computer)
   --port <n>            CASTV2 port (default 8009, 0 for a free one)
   --status-port <n>     Port of the status page on 127.0.0.1 (default 8010)
-  --interface <x>       Interface name or IPv4 address; may be repeated
-                        (default: loopback and the primary one)
+  --lan                 Also listen on the network this computer is connected to
+                        (default: this computer only)
+  --interface <x>       Listen on exactly this interface, by name or IPv4
+                        address; may be repeated; not with --lan
   --browser <x>         chrome, the installed Google Chrome (default), or
                         chromium, the one Playwright downloads
   --headless            Run the browser without a window
@@ -154,6 +158,7 @@ export function parseOptions(
             help: { type: 'boolean' },
             id: { type: 'string' },
             interface: { multiple: true, type: 'string' },
+            lan: { type: 'boolean' },
             model: { type: 'string' },
             name: { type: 'string' },
             'no-mdns': { type: 'boolean' },
@@ -161,6 +166,11 @@ export function parseOptions(
             'status-port': { type: 'string' }
         }
     });
+
+    if (values.lan === true && values.interface !== undefined) {
+        throw new RangeError('Use --lan or --interface, not both');
+    }
+
     const name = readName('name', values.name, 'Cast bridge');
 
     return {
@@ -173,6 +183,7 @@ export function parseOptions(
             name
         },
         interfaces: values.interface ?? [],
+        lan: values.lan === true,
         mdns: values['no-mdns'] !== true,
         port: readPort('port', values.port, DEFAULT_PORT),
         statusPort: readPort(
@@ -185,16 +196,22 @@ export function parseOptions(
 
 /**
  * Choose the addresses the bridge listens on and advertises.
- * @param wanted - Interface names or addresses, or none for the default.
+ * @param options - Named interfaces, or none for loopback, and --lan.
  * @param available - IPv4 addresses of this computer.
  * @param primary - Address of the interface with the default route, if any.
  * @returns Chosen addresses, in the computer's order.
  */
 export function chooseInterfaces(
-    wanted: readonly string[],
+    options: Pick<BridgeOptions, 'interfaces' | 'lan'>,
     available: readonly NetworkAddress[],
     primary: string | null
 ): readonly NetworkAddress[] {
+    const { interfaces: wanted, lan } = options;
+
+    if (lan && primary === null) {
+        throw new RangeError('--lan needs a network connection');
+    }
+
     for (const entry of wanted) {
         if (
             !available.some(
@@ -207,7 +224,7 @@ export function chooseInterfaces(
 
     const chosen = available.filter(({ address, internal, name }) =>
         wanted.length === 0
-            ? internal || address === primary
+            ? internal || (lan && address === primary)
             : wanted.includes(name) || wanted.includes(address)
     );
 
@@ -216,4 +233,27 @@ export function chooseInterfaces(
     }
 
     return chosen;
+}
+
+/**
+ * Say where the bridge listens, and who can reach it there.
+ * @param interfaces - Chosen addresses.
+ * @param port - CASTV2 port.
+ * @returns One line, and a warning when any address is not loopback.
+ */
+export function describeListening(
+    interfaces: readonly NetworkAddress[],
+    port: number
+): readonly string[] {
+    const places = interfaces.map(
+        ({ address, name }) => `${address}:${port} (${name})`
+    );
+    const line = `Listening on ${places.join(' and ')}.`;
+
+    return interfaces.every(({ internal }) => internal)
+        ? [line]
+        : [
+              line,
+              'Anyone on that network can launch the receiver on this computer.'
+          ];
 }

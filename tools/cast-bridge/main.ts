@@ -9,6 +9,7 @@ import { openMulticastSocket } from './multicastSocket.ts';
 import { findPrimaryAddress, listAddresses } from './network.ts';
 import {
     chooseInterfaces,
+    describeListening,
     parseOptions,
     USAGE,
     type BridgeOptions
@@ -34,9 +35,9 @@ async function run(options: BridgeOptions): Promise<void> {
     assertBuiltDistExists(DIST_DIR);
 
     const interfaces = chooseInterfaces(
-        options.interfaces,
+        options,
         listAddresses(),
-        await findPrimaryAddress()
+        options.lan ? await findPrimaryAddress() : null
     );
     const bridge = await startBridge(options, {
         appId: APP_ID,
@@ -65,10 +66,7 @@ async function run(options: BridgeOptions): Promise<void> {
         [
             `"${options.identity.name}" stands in for a Cast device. It is not one: it cannot`,
             'authenticate itself, and it shows what a desktop Chrome does, not a TV.',
-            ...interfaces.map(
-                ({ address, name }) =>
-                    `  CASTV2   ${address}:${bridge.castPort} (${name})`
-            ),
+            ...describeListening(interfaces, bridge.castPort),
             `  mDNS     ${options.mdns ? instanceName(options.identity).join('.') : 'off'}`,
             `  App id   ${APP_ID}`,
             `  Status   ${bridge.statusUrl}`,
