@@ -226,139 +226,103 @@ describe('receiver machine: a clean ending closes at once', () => {
     });
 });
 
-describe('receiver machine: the start deadline of an owner', () => {
-    const OTHER_START: ReceiverEvent = received('s2', START_COMMAND);
+describe('receiver machine: the bound of a start', () => {
+    const START_MS = 12_000;
 
-    test('runs from its first start without a picture, however often its stream fails and starts again', () => {
+    test.each([
+        ['11 s', 11_000],
+        ['12.5 s', 12_500],
+        ['17 s', 17_000]
+    ])(
+        'a start that failed early and is tried again %s after the first gets its full twelve seconds',
+        (_name, againAtMs) => {
+            const machine = clockedMachine(readyState());
+
+            machine.send(START);
+            machine.advance(100);
+            machine.send(startFails(false));
+            machine.advance(againAtMs - 100);
+
+            expect(machine.state().streamFailure?.reason).toBe('start-failed');
+
+            machine.send(START);
+            machine.advance(START_MS - 1);
+
+            expect(machine.state().session?.stage).toBe('starting');
+
+            machine.advance(1);
+
+            expect(machine.state()).toMatchObject({
+                session: null,
+                streamFailure: { reason: 'start-timeout' }
+            });
+        }
+    );
+
+    test('starting again while a start waits does not move its bound', () => {
         const machine = clockedMachine(readyState());
 
         machine.send(START);
-        machine.advance(10_000);
-        machine.send(STOP_FAILED);
-        machine.send(START);
-        machine.advance(1999);
+
+        for (let second = 0; second < 11; second += 1) {
+            machine.advance(1000);
+            machine.send(START);
+        }
+
+        machine.advance(999);
 
         expect(machine.state().session?.stage).toBe('starting');
-
-        machine.advance(1);
-
-        expect(machine.state()).toMatchObject({
-            session: null,
-            streamFailure: { reason: 'start-timeout' }
-        });
-    });
-
-    test('cannot be escaped by stopping: the receiver closes, and a start after it is not taken', () => {
-        const machine = clockedMachine(readyState());
-
-        machine.send(START);
-        machine.advance(10_000);
-        machine.send(STREAM_STOP);
-        machine.send(START);
-
-        expect(machine.closedAtMs()).toBe(10_000);
-        expect(machine.state().session).toBeNull();
-    });
-
-    test('refuses that owner for five seconds after it passed, and leaves the line alone', () => {
-        const machine = clockedMachine(readyState());
-
-        machine.send(START);
-        machine.advance(12_000 + 4999);
-
-        const before = machine.state();
-
-        expect(machine.send(START)).toEqual([
-            {
-                message: {
-                    code: 'start-refused',
-                    message: 'no picture in time, start again later',
-                    requestId: 'start-1',
-                    type: 'ERROR'
-                },
-                senderId: 's1',
-                type: 'Send'
-            }
-        ]);
-        expect(machine.state()).toBe(before);
-
-        machine.advance(1);
-        machine.send(START);
-
-        expect(machine.state().session?.ownerId).toBe('s1');
-
-        machine.advance(11_999);
-
-        expect(machine.state().session?.stage).toBe('starting');
-    });
-
-    test('takes another sender inside the five seconds, with a deadline of its own', () => {
-        const machine = clockedMachine(readyState());
-
-        machine.send(START);
-        machine.advance(13_000);
-        machine.send(OTHER_START);
-        machine.advance(11_999);
-
-        expect(machine.state().session).toMatchObject({
-            ownerId: 's2',
-            stage: 'starting'
-        });
 
         machine.advance(1);
 
         expect(machine.state().streamFailure?.reason).toBe('start-timeout');
     });
 
-    test('refuses that owner also when it had no stream as the deadline passed', () => {
+    test.each([
+        ['the same sender', 's1'],
+        ['another sender', 's2']
+    ])(
+        'a start of %s right after the bound passed is taken, with a bound of its own',
+        (_name, senderId) => {
+            const machine = clockedMachine(readyState());
+
+            machine.send(START);
+            machine.advance(START_MS);
+            machine.send(received(senderId, START_COMMAND));
+
+            expect(machine.state()).toMatchObject({
+                session: { ownerId: senderId, stage: 'starting' },
+                streamFailure: null
+            });
+
+            machine.advance(START_MS - 1);
+
+            expect(machine.state().session?.stage).toBe('starting');
+
+            machine.advance(1);
+
+            expect(machine.state().streamFailure?.reason).toBe('start-timeout');
+        }
+    );
+
+    test('ends with a picture, and a start in its place has a bound of its own', () => {
         const machine = clockedMachine(readyState());
 
         machine.send(START);
-        machine.advance(11_900);
-        machine.send(STOP_FAILED);
-        machine.advance(200);
+        machine.advance(START_MS - 1);
+        machine.send({ generation: 1, type: 'StreamRendering' });
+        machine.advance(START_MS * 10);
+
+        expect(machine.state().session?.stage).toBe('live');
+
         machine.send(START);
+        machine.advance(START_MS - 1);
 
-        expect(machine.state()).toMatchObject({
-            session: null,
-            streamFailure: { reason: 'sender-failed' }
-        });
-    });
+        expect(machine.state().session?.stage).toBe('starting');
 
-    test('is cleared by a picture and by that owner leaving, and not by another sender leaving', () => {
-        const shown = clockedMachine(readyState());
+        machine.advance(1);
 
-        shown.send(START);
-        shown.advance(10_000);
-        shown.send({ generation: 1, type: 'StreamRendering' });
-        shown.send(START);
-        shown.advance(11_999);
-
-        expect(shown.state().session?.stage).toBe('starting');
-
-        const left = clockedMachine(readyState());
-
-        left.send(START);
-        left.advance(10_000);
-        left.send(ownerLeaves('other', 1));
-        left.send(START);
-        left.advance(11_999);
-
-        expect(left.state().session?.stage).toBe('starting');
-
-        const other = clockedMachine(readyState());
-
-        other.send(START);
-        other.advance(10_000);
-        other.send({
-            reason: 'other',
-            remainingSenders: 1,
-            senderId: 's2',
-            type: 'SenderDisconnected'
-        });
-        other.advance(2000);
-
-        expect(other.state().streamFailure?.reason).toBe('start-timeout');
+        expect(machine.state().streamFailure?.reason).toBe('start-timeout');
     });
 
     test('an elapsed bound nobody waits for changes nothing', () => {

@@ -38,8 +38,8 @@ import {
 } from './senderPresence';
 
 /**
- * Stop the receiver: drop the cached report, clear the pending close and the
- * start deadline, tear down any stream, cancel a probe in flight and release
+ * Stop the receiver: drop the cached report, clear the pending close,
+ * tear down any stream, cancel a probe in flight and release
  * the Cast listeners.
  * @param state - Current state.
  * @param closeApplication - Whether to also ask Cast to close the application.
@@ -56,15 +56,13 @@ function shutDown(
             cachedReport: null,
             lifecycle: 'stopped',
             probe: 'idle',
-            probeWaiters: Object.freeze([]),
-            startDeadline: null
+            probeWaiters: Object.freeze([])
         }),
         null
     );
     const effects: ReceiverEffect[] = [
         ...first,
         clearTimer('leave'),
-        clearTimer('start'),
         ...stopped.effects
     ];
 
@@ -150,25 +148,6 @@ function reduceStreamStop(
 }
 
 /**
- * Forget the start deadline of a sender that left.
- * @param state - Current state.
- * @param senderId - Sender that left, or null when Cast did not say.
- * @returns Reduction.
- */
-function forgetStartDeadline(
-    state: ReceiverState,
-    senderId: string | null
-): Reduction {
-    if (senderId === null || state.startDeadline?.senderId !== senderId) {
-        return reduction(state);
-    }
-
-    return reduction(withState(state, { startDeadline: null }), [
-        clearTimer('start')
-    ]);
-}
-
-/**
  * Handle a sender leaving. When the owner left, or no sender remains, a stream
  * ends: at once and with the receiver when it left on purpose, with the reason
  * on the TV when it vanished. Otherwise the presence decision is applied.
@@ -181,25 +160,21 @@ function reduceSenderDisconnected(
     event: Extract<ReceiverEvent, { readonly type: 'SenderDisconnected' }>
 ): Reduction {
     const { reason, remainingSenders, senderId } = event;
-    const { effects, state: next } = forgetStartDeadline(state, senderId);
-    const { session } = next;
-    let left: Reduction;
+    const { session } = state;
 
     if (
         session === null ||
         (senderId !== session.ownerId && remainingSenders > 0)
     ) {
-        left = applyPresence(
-            next,
+        return applyPresence(
+            state,
             decideWhenSenderLeaves(remainingSenders, reason)
         );
-    } else if (reason === 'requested') {
-        left = shutDown(next, true);
-    } else {
-        left = failStream(next, session, 'connection-failed');
     }
 
-    return reduction(left.state, [...effects, ...left.effects]);
+    return reason === 'requested'
+        ? shutDown(state, true)
+        : failStream(state, session, 'connection-failed');
 }
 
 /**

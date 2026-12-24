@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 import { dependencies, devDependencies, homepage } from '../../package.json';
 import {
     STREAM_STALL_FAIL_AFTER_MS,
-    STREAM_START_REFUSE_MS,
     STREAM_START_TIMEOUT_MS
 } from '../domain/receiverState';
 import { SENDER_GRACE_MS } from '../domain/senderPresence';
@@ -625,7 +624,6 @@ describe('documentation agrees with the code', () => {
         expect(rows).toEqual([
             ['`SENDER_GRACE_MS`', SENDER_GRACE_MS],
             ['`STREAM_START_TIMEOUT_MS`', STREAM_START_TIMEOUT_MS],
-            ['`STREAM_START_REFUSE_MS`', STREAM_START_REFUSE_MS],
             ['`STREAM_STALL_AFTER_MS`', STREAM_STALL_AFTER_MS],
             ['`STREAM_STALL_FAIL_AFTER_MS`', STREAM_STALL_FAIL_AFTER_MS]
         ]);

@@ -76,23 +76,27 @@ Senders talk to the receiver on `urn:x-cast:com.tinkernorth.dish`. Every message
 
 Every `ERROR` carries a machine-readable `code`:
 
-| `code`             | Meaning                                                                                 |
-| ------------------ | --------------------------------------------------------------------------------------- |
-| `invalid-command`  | The message did not parse or validate                                                   |
-| `not-owner`        | A stream is active and owned by another sender                                          |
-| `inactive-session` | The command names no active stream session                                              |
-| `probe-busy`       | Too many `PROBE` requests are already waiting                                           |
-| `probe-failed`     | The capability probe failed, or a stream took its place                                 |
-| `unsupported`      | This device cannot run the requested stream mode or renderer; another mode may work     |
-| `start-failed`     | The stream failed to start for another reason                                           |
-| `start-refused`    | This sender showed no picture within its 12 seconds; it may start again 5 seconds later |
-| `engine-error`     | The stream engine refused an answer, ICE candidate, sync delay or stats request         |
+| `code`             | Meaning                                                                             |
+| ------------------ | ----------------------------------------------------------------------------------- |
+| `invalid-command`  | The message did not parse or validate                                               |
+| `not-owner`        | A stream is active and owned by another sender                                      |
+| `inactive-session` | The command names no active stream session                                          |
+| `probe-busy`       | Too many `PROBE` requests are already waiting                                       |
+| `probe-failed`     | The capability probe failed, or a stream took its place                             |
+| `unsupported`      | This device cannot run the requested stream mode or renderer; another mode may work |
+| `start-failed`     | The stream failed to start for another reason                                       |
+| `engine-error`     | The stream engine refused an answer, ICE candidate, sync delay or stats request     |
 
-A stream never waits forever. One that renders no frame within 12 seconds of `STREAM_START` is ended with `streamFailure.reason` `start-timeout`. The 12 seconds belong to the owner and run from its first start without a picture: a stream that fails and a start after it do not extend them. When they pass, that sender's `STREAM_START` is refused with `start-refused` for 5 seconds, so that another sender that waits is taken first. A live stream whose link goes quiet (no answered clock ping and no frame for 5 seconds, or a disconnected peer connection) becomes `stalled`, and is ended with `stall-timeout` if it stays stalled for 15 seconds. `connection-failed`, `decoder-failed`, `sender-failed` (its owner sent `STOP` with `reason` `failed`) and `unsupported` (this device cannot play the codec of a `webcodecs-dc` stream) end it at once. The detailed reason goes to the senders in `STATUS`.
+A stream never waits forever. One that renders no frame within 12 seconds of `STREAM_START` is ended with `streamFailure.reason` `start-timeout`. Another `STREAM_START` while the first still waits for its picture does not extend them. A start after an ending has 12 seconds of its own, whoever sends it. A live stream whose link goes quiet (no answered clock ping and no frame for 5 seconds, or a disconnected peer connection) becomes `stalled`, and is ended with `stall-timeout` if it stays stalled for 15 seconds. `connection-failed`, `decoder-failed`, `sender-failed` (its owner sent `STOP` with `reason` `failed`) and `unsupported` (this device cannot play the codec of a `webcodecs-dc` stream) end it at once. The detailed reason goes to the senders in `STATUS`.
 
 A sender that sets `frameKeepalive` is held to its promise from the first picture on: 5 seconds without a new frame make the stream `stalled`, whether or not it answers clock pings and whether or not there is a data channel to answer them on. Without the field, a still picture that sends no frames is not a stall.
 
-A stream belongs to the first sender that starts one, until it ends. A sender refused with `not-owner` tries again: the `STATUS` broadcast with `stream` `null` says when. An owner that never shows a picture loses the stream after 12 seconds. Nothing in this protocol lets another sender end a stream that does show a picture: the platform's own stop, from a Cast app or the device's own controls, is the last way out.
+After a failure the TV says so for 30 seconds and then the receiver closes. Two things follow for a sender:
+
+- **It starts again by itself at most once after a failure.** After that a person decides. The receiver takes every start after a failure, so only the sender's own restraint keeps a stream that cannot work from starting for ever.
+- **One that finds `streamFailure` in `STATUS` starts at once, or expects the receiver to close on it.** Only a `STREAM_START` ends the 30 seconds. Connecting, a `PING` or a `PROBE` does not, and a probe that is still running when they end gets no answer. A sender closed on in that way launches the app again.
+
+A stream belongs to the first sender that starts one, until it ends. A sender refused with `not-owner` tries again: the `STATUS` broadcast with `stream` `null` says when. An owner that shows no picture loses the stream after 12 seconds. Nothing in this protocol lets another sender end a stream that does show a picture: the platform's own stop, from a Cast app or the device's own controls, is the last way out.
 
 When there is no picture, the TV shows the Dish glyph and at most one line: `Starting…`, `Connection lost` (`stalled`, `connection-failed`, `stall-timeout`) or `Couldn't show the screen` (every other failure). A probe shows the glyph alone, and a receiver that cannot start says `Couldn't show the screen`. It speaks English, Bosnian, German, Spanish, French and Brazilian Portuguese, by the device's language. The Cast application state is the same line, or empty.
 

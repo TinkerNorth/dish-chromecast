@@ -1,9 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { DISH_NAMESPACE } from '../src/domain/protocol';
-import {
-    STREAM_START_REFUSE_MS,
-    STREAM_START_TIMEOUT_MS
-} from '../src/domain/receiverState';
+import { STREAM_START_TIMEOUT_MS } from '../src/domain/receiverState';
 import { SCREEN_LANGUAGES } from '../src/domain/words';
 import { openReceiver, useReceiverServer } from './receiver.helpers';
 
@@ -141,7 +138,6 @@ for (const words of SCREEN_LANGUAGES) {
         await page.clock.fastForward(STREAM_START_TIMEOUT_MS);
         await expect(status).toHaveText(words.unshown);
         expect((await status.boundingBox())?.height).toBe(oneLine);
-        await page.clock.fastForward(STREAM_START_REFUSE_MS);
         await askForStream(page);
         await expect(status).toHaveText(words.starting);
         await loseOwner(page);

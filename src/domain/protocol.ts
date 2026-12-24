@@ -76,7 +76,6 @@ export type ErrorCode =
     | 'probe-busy'
     | 'probe-failed'
     | 'start-failed'
-    | 'start-refused'
     | 'unsupported';
 
 /** The screen in physical pixels. */

@@ -1,9 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { DISH_NAMESPACE } from '../src/domain/protocol';
-import {
-    STREAM_START_REFUSE_MS,
-    STREAM_START_TIMEOUT_MS
-} from '../src/domain/receiverState';
+import { STREAM_START_TIMEOUT_MS } from '../src/domain/receiverState';
 import {
     deliver,
     openReceiver,
@@ -180,7 +177,32 @@ test('shows the picture of the sender that starts when the owner drops mid-start
     guards.assertClean();
 });
 
-test('gives the TV to the next sender when an owner keeps starting and never shows a picture, and refuses that owner for a while', async ({
+test('gives a second try after a failed start its full time and shows its picture', async ({
+    page
+}) => {
+    await page.clock.install();
+
+    // The first start failed at once: this one comes 11 s after it.
+    const guards = await openWarm(page);
+
+    await page.clock.pauseAt(
+        (await page.evaluate(() => Date.now())) + STREAM_START_TIMEOUT_MS - 1000
+    );
+    await deliver(page, OWNER, { ...START, requestId: 'again' });
+    await replyTo(page, 'again');
+    await page.clock.fastForward(STREAM_START_TIMEOUT_MS - 1);
+    await expect(page.locator('#status')).toHaveText('Starting…');
+    await page.clock.fastForward(1);
+    await expect(page.locator('#status')).toHaveText(
+        "Couldn't show the screen"
+    );
+    await page.clock.resume();
+    await deliver(page, OWNER, { ...START, requestId: 'last' });
+    await expectPicture(page, OWNER);
+    guards.assertClean();
+});
+
+test('ends a start that is only repeated, and gives the TV to the next sender', async ({
     page
 }) => {
     await page.clock.install();
@@ -191,7 +213,7 @@ test('gives the TV to the next sender when an owner keeps starting and never sho
         (await page.evaluate(() => Date.now())) + STREAM_START_TIMEOUT_MS / 4
     );
 
-    for (const requestId of ['one', 'two', 'three']) {
+    for (const requestId of ['one', 'two', 'three', 'four']) {
         await deliver(page, OWNER, { ...START, requestId });
         await replyTo(page, requestId);
         await deliver(page, OTHER, { ...START, requestId: `not-${requestId}` });
@@ -200,37 +222,14 @@ test('gives the TV to the next sender when an owner keeps starting and never sho
                 code: 'not-owner'
             }
         );
-        await deliver(page, OWNER, { reason: 'failed', type: 'STOP' });
         await page.clock.fastForward(STREAM_START_TIMEOUT_MS / 4);
     }
 
     await expect(page.locator('#status')).toHaveText(
         "Couldn't show the screen"
     );
-    await deliver(page, OWNER, { ...START, requestId: 'too-soon' });
-    expect((await replyTo(page, 'too-soon')).message).toMatchObject({
-        code: 'start-refused'
-    });
     await page.clock.resume();
     await deliver(page, OTHER, { ...START, requestId: 'last' });
     await expectPicture(page, OTHER);
-    guards.assertClean();
-});
-
-test('takes the picture of a refused owner once its five seconds are over', async ({
-    page
-}) => {
-    await page.clock.install();
-
-    const guards = await openWarm(page);
-
-    await page.clock.fastForward(STREAM_START_TIMEOUT_MS);
-    await deliver(page, OWNER, { ...START, requestId: 'too-soon' });
-    expect((await replyTo(page, 'too-soon')).message).toMatchObject({
-        code: 'start-refused'
-    });
-    await page.clock.fastForward(STREAM_START_REFUSE_MS);
-    await deliver(page, OWNER, { ...START, requestId: 'last' });
-    await expectPicture(page, OWNER);
     guards.assertClean();
 });

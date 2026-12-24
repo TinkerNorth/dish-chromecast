@@ -92,13 +92,12 @@ Machines that follow this pattern:
 
 The schedule lives on the machines, not in the coordinator, so it is pinned by unit tests instead of observed by waiting. The architecture test checks this table against the code.
 
-| Constant                     | Value (ms) | Why                                                                                                                        |
-| ---------------------------- | ---------: | -------------------------------------------------------------------------------------------------------------------------- |
-| `SENDER_GRACE_MS`            |      30000 | How long the TV says why a stream failed before the receiver closes, and how long a receiver with no sender waits for one. |
-| `STREAM_START_TIMEOUT_MS`    |      12000 | The sender waits 6 s for the offer and 6 s for the connection, so the receiver never gives up first.                       |
-| `STREAM_START_REFUSE_MS`     |       5000 | An owner that showed no picture in time is refused this long, so that another sender that waits is taken first.            |
-| `STREAM_STALL_AFTER_MS`      |       5000 | How long neither a clock pong nor a frame (with `frameKeepalive`: no frame) may arrive before the link counts as stalled.  |
-| `STREAM_STALL_FAIL_AFTER_MS` |      15000 | How long a stalled stream may stay stalled before it is ended.                                                             |
+| Constant                     | Value (ms) | Why                                                                                                                                  |
+| ---------------------------- | ---------: | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `SENDER_GRACE_MS`            |      30000 | How long the TV says why a stream failed before the receiver closes, and how long a receiver with no sender waits for one.           |
+| `STREAM_START_TIMEOUT_MS`    |      12000 | The sender waits 6 s for the offer and 6 s for the connection, so the receiver never gives up first, and that holds for every start. |
+| `STREAM_STALL_AFTER_MS`      |       5000 | How long neither a clock pong nor a frame (with `frameKeepalive`: no frame) may arrive before the link counts as stalled.            |
+| `STREAM_STALL_FAIL_AFTER_MS` |      15000 | How long a stalled stream may stay stalled before it is ended.                                                                       |
 
 ### Stream Stages and Failures
 
@@ -108,7 +107,7 @@ A stream session moves `starting` -> `live` on its first rendered frame, `live` 
 | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `unsupported`       | The engine refused the start with a `NotSupportedError`: this device cannot run that mode. Or a `webcodecs-dc` frame came in a codec this device cannot play. |
 | `start-failed`      | The engine refused the start for another reason.                                                                                                              |
-| `start-timeout`     | No frame rendered within `STREAM_START_TIMEOUT_MS` of the owner's first start without a picture.                                                              |
+| `start-timeout`     | No frame rendered within `STREAM_START_TIMEOUT_MS` of the start that put `Starting…` on the TV.                                                               |
 | `connection-failed` | The peer connection reported `failed`, or the owner's Cast connection was lost without it asking.                                                             |
 | `decoder-failed`    | The video decoder failed six times without ten seconds of decoding between two of them.                                                                       |
 | `sender-failed`     | The owner sent `STOP` with `reason` `failed`: its own capture or encoder failed.                                                                              |
@@ -118,7 +117,7 @@ A stream session moves `starting` -> `live` on its first rendered frame, `live` 
 
 **A clean ending closes the receiver at once, whoever else is connected**: the owner's `STREAM_STOP` (answered first), its plain `STOP`, or its disconnect on purpose. A second sender with nothing to show does not keep a bare glyph on the TV.
 
-**The start deadline belongs to the owner, not to a stream** (`startDeadline`). Its first start without a picture arms it, and it lasts until a picture is shown, that owner leaves or it passes. A stream of the owner that fails does not clear it and its next start takes it up, so an owner that keeps starting loses the stream when it passes. That owner is then refused with `start-refused` for `STREAM_START_REFUSE_MS`, while any other sender is taken. `STREAM_STOP` is no way around it: that closes the receiver.
+**`Starting…` is on the TV for at most `STREAM_START_TIMEOUT_MS` at a time.** The bound begins with the `STREAM_START` that puts the line there. Another one from the owner while the line is there takes the stream over and leaves the bound alone. A picture or any ending clears it, so every start after an ending has its full time, whoever sends it. Nobody is refused and nothing is remembered between streams: a receiver cannot stop a sender that means to loop (`SECURITY.md`).
 
 A session can fail to hear its own link: a stall before the first picture is nothing the machine acts on, so a session whose link is down says so again once it has rendered.
 
@@ -264,7 +263,7 @@ src/
 │   ├── display.ts           # The screen in physical pixels, read once at start for STATUS
 │   ├── receiverState.ts     # Receiver life cycle state, events and effects as data, plus the schedule constants
 │   ├── receiverReducer.ts   # reduceReceiver: the pure, total life cycle machine (system, sender and command events)
-│   ├── receiverStreamReducer.ts # Stream transitions: ownership, generations, the owner's start deadline, the stall bound, failures
+│   ├── receiverStreamReducer.ts # Stream transitions: ownership, generations, the start and stall bounds, failures
 │   ├── receiverProbeReducer.ts # Probe transitions: shared run, waiter cap, healthy-report cache, cancelling for a stream
 │   ├── receiverView.ts      # Pure projections: status line, the screen without a picture, STATUS snapshot and message
 │   ├── report.ts            # Report schema, section names, deepFreeze, cycle-safe JSON conversion
@@ -381,7 +380,7 @@ tools/
 - **Resource cleanup**: Every timer and animation frame is cleared in `finally` or on cancellation; `collectWebGl` releases its temporary context via `WEBGL_lose_context`; `collectAudio` bounds both `resume()` (1 second) and `close()` and skips the settle delay if resume failed; `encodeReport` acquires both stream locks up front, aborts/cancels both sides on error and releases locks in `finally`; receiver shutdown clears leave timers and unsubscribes all CAF listeners.
 - **One remote data channel of each kind**: A session listens to the first `clock`, `video`, `video-u`, `audio` or `meta` channel the sender opens. Another one of a kind is closed and counted (`channelsRefused` in `STREAM_METRICS`) and arms no timer.
 - **A session takes down only what it put up**: Two sessions can overlap for a moment (a restart, a stop during a start, an owner that drops while another sender starts). The stage has no way to clear it; every mount returns a handle that removes its own element, so a superseded or failed session cannot blank the one after it.
-- **One writer, bounded waits**: The receiver's state has one writer (the coordinator's dispatch loop), and every wait has a bound the life cycle machine owns: 30 seconds for a failure's line or for a sender to come, 12 seconds for an owner to show its first picture, 5 seconds of refusal after that and 15 seconds in the stalled stage.
+- **One writer, bounded waits**: The receiver's state has one writer (the coordinator's dispatch loop), and every wait has a bound the life cycle machine owns: 30 seconds for a failure's line or for a sender to come, 12 seconds for a start to show its first picture and 15 seconds in the stalled stage.
 - **Deep-frozen outputs**: Reports, section outcomes, parsed commands, outgoing messages and adapter ports are deeply frozen (`deepFreeze` / `Object.freeze`).
 - **Text-only DOM writes**: `textContent`, `createElement`, `replaceChildren` and `append` only (enforced by ESLint `no-restricted-properties`).
 - **CSP, referrer isolation and minimal CAF boot**: Both HTML pages enforce strict `<meta http-equiv="Content-Security-Policy">` and `<meta name="referrer" content="no-referrer">` policies, and the receiver starts CAF with `skipPlayersLoad: true` and `disableIdleTimeout: true`.

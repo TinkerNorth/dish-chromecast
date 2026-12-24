@@ -22,6 +22,7 @@ const ARM_LEAVE: ReceiverEffect = {
 const STOP_STREAM: readonly ReceiverEffect[] = [
     { type: 'StopOverlay' },
     { timer: 'stall', type: 'ClearTimer' },
+    { timer: 'start', type: 'ClearTimer' },
     { type: 'StopStream' }
 ];
 
@@ -406,7 +407,6 @@ describe('receiver machine: session commands', () => {
         expect(stopped.effects).toEqual([
             { requestId: 'stop-1', senderId: 's1', type: 'ReplyStatus' },
             { timer: 'leave', type: 'ClearTimer' },
-            { timer: 'start', type: 'ClearTimer' },
             ...STOP_STREAM,
             { type: 'ReleaseListeners' },
             { type: 'StopApplication' }
@@ -568,16 +568,7 @@ describe('receiver machine: a running stream', () => {
             reason: 'start-timeout',
             sessionId: 's-1'
         });
-        expect(timedOut.effects).toEqual([
-            ...STOP_STREAM,
-            ARM_LEAVE,
-            {
-                delayMs: 5000,
-                event: { type: 'StreamStartTimedOut' },
-                timer: 'start',
-                type: 'ArmTimer'
-            }
-        ]);
+        expect(timedOut.effects).toEqual([...STOP_STREAM, ARM_LEAVE]);
         expect(reduceReceiver(live, { type: 'StreamStartTimedOut' })).toEqual({
             effects: [],
             state: live

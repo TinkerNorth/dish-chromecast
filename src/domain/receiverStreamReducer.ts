@@ -13,7 +13,6 @@ import {
     clearTimer,
     reduction,
     STREAM_STALL_FAIL_AFTER_MS,
-    STREAM_START_REFUSE_MS,
     STREAM_START_TIMEOUT_MS,
     withState,
     type ReceiverEffect,
@@ -24,11 +23,11 @@ import {
 
 const INACTIVE_SESSION = 'unknown or inactive stream session';
 const NOT_OWNER = 'stream is owned by another sender';
-const START_REFUSED = 'no picture in time, start again later';
 
 const STOP_STREAM_EFFECTS: readonly ReceiverEffect[] = Object.freeze([
     { type: 'StopOverlay' },
     clearTimer('stall'),
+    clearTimer('start'),
     { type: 'StopStream' }
 ]);
 
@@ -93,8 +92,7 @@ function requireSession(
 
 /**
  * End the current stream, if any: every stream generation is retired, the
- * engine is stopped and the stall timer and HUD are cleared. The start
- * deadline belongs to the owner, not to the stream, and runs on.
+ * engine is stopped and its timers and HUD are cleared.
  * @param state - Current state.
  * @param streamFailure - Why the stream failed, or null for a clean end.
  * @returns Reduction.
@@ -143,25 +141,10 @@ export function failStream(
 }
 
 /**
- * Build the effect that bounds a start, or the refusal that follows it.
- * @param delayMs - Length of the bound.
- * @returns ArmTimer effect for the start timer.
- */
-function armStartTimer(delayMs: number): ReceiverEffect {
-    return {
-        delayMs,
-        event: { type: 'StreamStartTimedOut' },
-        timer: 'start',
-        type: 'ArmTimer'
-    };
-}
-
-/**
- * Handle STREAM_START: refuse a second sender, and one whose start deadline
- * has just passed; otherwise open a new generation-scoped session owned by the
- * sender, cancel a probe and forget a pending close. The deadline runs from
- * the owner's first start without a picture, so that one that keeps starting
- * cannot hold the TV.
+ * Handle STREAM_START: refuse a second sender; otherwise open a new
+ * generation-scoped session owned by the sender, cancel a probe and forget a
+ * pending close. A start that takes the place of one still waiting for its
+ * picture does not move the bound, so the TV never waits longer than that.
  * @param state - Current state.
  * @param senderId - Requesting sender id.
  * @param command - STREAM_START command.
@@ -178,19 +161,6 @@ export function reduceStreamStart(
         return refusal;
     }
 
-    const isBound = state.startDeadline?.senderId === senderId;
-
-    if (isBound && state.startDeadline.elapsed) {
-        return reduction(state, [
-            sendError(
-                senderId,
-                command.requestId,
-                START_REFUSED,
-                'start-refused'
-            )
-        ]);
-    }
-
     const generation = state.generation + 1;
     const sessionId = `s-${String(generation)}`;
 
@@ -203,8 +173,13 @@ export function reduceStreamStart(
         { command, generation, senderId, sessionId, type: 'StartStream' }
     ];
 
-    if (!isBound) {
-        effects.push(armStartTimer(STREAM_START_TIMEOUT_MS));
+    if (state.session?.stage !== 'starting') {
+        effects.push({
+            delayMs: STREAM_START_TIMEOUT_MS,
+            event: { type: 'StreamStartTimedOut' },
+            timer: 'start',
+            type: 'ArmTimer'
+        });
     }
 
     return reduction(
@@ -218,9 +193,6 @@ export function reduceStreamStart(
                 sessionId,
                 stage: 'starting'
             }),
-            startDeadline: isBound
-                ? state.startDeadline
-                : Object.freeze({ elapsed: false, senderId }),
             streamFailure: null
         }),
         effects
@@ -409,10 +381,7 @@ export function reduceStreamRendering(
         });
     }
 
-    return reduction(
-        withState(withStage(state, session, 'live'), { startDeadline: null }),
-        effects
-    );
+    return reduction(withStage(state, session, 'live'), effects);
 }
 
 /**
@@ -461,31 +430,16 @@ export function reduceStreamHealth(
 }
 
 /**
- * Handle an elapsed start timer. The first time the owner's deadline has
- * passed: its stream, if it has one, ends, and it is refused for a while. The
- * second time that refusal is over.
+ * Handle an elapsed start bound: a stream that still shows no picture ends.
  * @param state - Current state.
  * @returns Reduction.
  */
 export function reduceStreamStartTimedOut(state: ReceiverState): Reduction {
-    const { session, startDeadline } = state;
+    const { session } = state;
 
-    if (startDeadline === null) {
-        return reduction(state);
-    }
-
-    if (startDeadline.elapsed) {
-        return reduction(withState(state, { startDeadline: null }));
-    }
-
-    const elapsed = withState(state, {
-        startDeadline: Object.freeze({ ...startDeadline, elapsed: true })
-    });
-    const refuse = armStartTimer(STREAM_START_REFUSE_MS);
-
-    return session === null
-        ? reduction(elapsed, [refuse])
-        : failStream(elapsed, session, 'start-timeout', null, [refuse]);
+    return session?.stage === 'starting'
+        ? failStream(state, session, 'start-timeout')
+        : reduction(state);
 }
 
 /**

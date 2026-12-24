@@ -19,12 +19,6 @@ export const MAX_PROBE_WAITERS = 16;
  */
 export const STREAM_START_TIMEOUT_MS = 12_000;
 
-/**
- * How long an owner that showed no picture in time is refused, so that another
- * sender that waits is taken first.
- */
-export const STREAM_START_REFUSE_MS = 5_000;
-
 /** How long a stalled stream may stay stalled before it is ended. */
 export const STREAM_STALL_FAIL_AFTER_MS = 15_000;
 
@@ -46,12 +40,6 @@ export interface StreamSessionState {
     readonly stage: StreamStage;
 }
 
-/** The sender whose start deadline runs, or that is refused after it. */
-export interface StartDeadline {
-    readonly elapsed: boolean;
-    readonly senderId: string;
-}
-
 /**
  * Everything the receiver knows about its own life cycle. One immutable value
  * with one writer: reduceReceiver.
@@ -63,7 +51,6 @@ export interface ReceiverState {
     readonly probe: 'idle' | 'running';
     readonly probeWaiters: readonly ProbeWaiter[];
     readonly session: StreamSessionState | null;
-    readonly startDeadline: StartDeadline | null;
     /** While set, the TV says why and the leave timer runs: only a start ends that. */
     readonly streamFailure: StreamFailure | null;
 }
@@ -269,7 +256,6 @@ export const INITIAL_RECEIVER_STATE: ReceiverState = Object.freeze({
     probe: 'idle',
     probeWaiters: NO_WAITERS,
     session: null,
-    startDeadline: null,
     streamFailure: null
 });
 

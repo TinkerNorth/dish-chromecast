@@ -30,11 +30,11 @@ const ARM_LEAVE: ReceiverEffect = {
 };
 
 const CLEAR_LEAVE: ReceiverEffect = { timer: 'leave', type: 'ClearTimer' };
-const CLEAR_START: ReceiverEffect = { timer: 'start', type: 'ClearTimer' };
 
 const STOP_STREAM: readonly ReceiverEffect[] = [
     { type: 'StopOverlay' },
     { timer: 'stall', type: 'ClearTimer' },
+    { timer: 'start', type: 'ClearTimer' },
     { type: 'StopStream' }
 ];
 
@@ -294,7 +294,6 @@ describe('receiver machine: life cycle and senders', () => {
         expect(onPurpose.state.lifecycle).toBe('stopped');
         expect(onPurpose.effects).toEqual([
             CLEAR_LEAVE,
-            CLEAR_START,
             ...STOP_STREAM,
             { type: 'ReleaseListeners' },
             { type: 'StopApplication' }
@@ -400,7 +399,6 @@ describe('receiver machine: life cycle and senders', () => {
         expect(idle.state.lifecycle).toBe('stopped');
         expect(idle.effects).toEqual([
             CLEAR_LEAVE,
-            CLEAR_START,
             ...STOP_STREAM,
             { type: 'ReleaseListeners' }
         ]);
@@ -413,7 +411,6 @@ describe('receiver machine: life cycle and senders', () => {
         });
         expect(busy.effects.slice(1)).toEqual([
             CLEAR_LEAVE,
-            CLEAR_START,
             ...STOP_STREAM,
             { type: 'CancelProbe' },
             { type: 'ReleaseListeners' }
@@ -598,7 +595,6 @@ describe('receiver machine: commands', () => {
         expect(result.state.lifecycle).toBe('stopped');
         expect(result.effects).toEqual([
             CLEAR_LEAVE,
-            CLEAR_START,
             ...STOP_STREAM,
             { type: 'CancelProbe' },
             { type: 'ReleaseListeners' },

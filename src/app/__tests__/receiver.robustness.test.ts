@@ -254,7 +254,7 @@ describe('createReceiver stream bounds', () => {
         timers.fire(12_000);
 
         expect(stream.stopCalls()).toBe(1);
-        expect(timers.pendingDelays()).toEqual([30_000, 5000]);
+        expect(timers.pendingDelays()).toEqual([30_000]);
         expect(screen.statuses.slice(-1)).toEqual(["Couldn't show the screen"]);
         expect(lastBroadcast(rig)).toEqual({
             display: { height: 1080, width: 1920 },
@@ -359,7 +359,7 @@ describe('createReceiver stream bounds', () => {
         decoder.stream.starts[0]?.onHealth('decoder-failed');
 
         expect(decoder.stream.stopCalls()).toBe(1);
-        expect(decoder.timers.pendingDelays()).toEqual([12_000, 30_000]);
+        expect(decoder.timers.pendingDelays()).toEqual([30_000]);
         expect(decoder.screen.statuses.slice(-1)).toEqual([
             "Couldn't show the screen"
         ]);
@@ -404,7 +404,7 @@ describe('createReceiver stream bounds', () => {
                 type: 'ERROR'
             }
         ]);
-        expect(rig.timers.pendingDelays()).toEqual([12_000, 30_000]);
+        expect(rig.timers.pendingDelays()).toEqual([30_000]);
         expect(rig.screen.statuses.slice(-1)).toEqual([
             "Couldn't show the screen"
         ]);
