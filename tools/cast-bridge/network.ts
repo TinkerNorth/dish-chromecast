@@ -17,7 +17,12 @@ export function listAddresses(
     return Object.entries(interfaces).flatMap(([name, entries]) =>
         (entries ?? [])
             .filter((entry) => entry.family === 'IPv4')
-            .map(({ address, internal }) => ({ address, internal, name }))
+            .map(({ address, cidr, internal }) => ({
+                address,
+                internal,
+                name,
+                prefix: Number(cidr?.split('/')[1] ?? 32)
+            }))
     );
 }
 

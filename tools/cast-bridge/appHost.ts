@@ -1,4 +1,5 @@
 import { parseJson, type AppEvent } from './device.ts';
+import { errorLines } from './logText.ts';
 import type { PageMessage } from './pageLink.ts';
 import { startPageServer } from './pageServer.ts';
 
@@ -75,9 +76,15 @@ function toAppEvent(
     }
 }
 
+/** How long one measurement answers for every request. */
+const MEASURE_KEEP_MS = 1000;
+
 interface Meter {
     readonly finish: (id: number, media: unknown) => void;
-    readonly measure: (ask: (id: number) => void) => Promise<unknown>;
+    readonly measure: (
+        sessionId: string,
+        ask: (id: number) => void
+    ) => Promise<unknown>;
 }
 
 /**
@@ -88,27 +95,45 @@ interface Meter {
 function createMeter(limitMs: number): Meter {
     const waiting = new Map<number, (media: unknown) => void>();
     let count = 0;
+    let last: {
+        readonly at: number;
+        readonly media: Promise<unknown>;
+        readonly sessionId: string;
+    } | null = null;
+
+    const askOnce = async (ask: (id: number) => void): Promise<unknown> => {
+        count += 1;
+
+        const id = count;
+
+        return new Promise((resolve) => {
+            const finish = (media: unknown): void => {
+                clearTimeout(timer);
+                waiting.delete(id);
+                resolve(media);
+            };
+            const timer = setTimeout(finish, limitMs, null);
+
+            waiting.set(id, finish);
+            ask(id);
+        });
+    };
 
     return {
         finish: (id, media): void => {
             waiting.get(id)?.(media);
         },
-        measure: async (ask): Promise<unknown> => {
-            count += 1;
+        measure: async (sessionId, ask): Promise<unknown> => {
+            const now = performance.now();
 
-            const id = count;
+            if (
+                last?.sessionId !== sessionId ||
+                now - last.at > MEASURE_KEEP_MS
+            ) {
+                last = { at: now, media: askOnce(ask), sessionId };
+            }
 
-            return new Promise((resolve) => {
-                const finish = (media: unknown): void => {
-                    clearTimeout(timer);
-                    waiting.delete(id);
-                    resolve(media);
-                };
-                const timer = setTimeout(finish, limitMs, null);
-
-                waiting.set(id, finish);
-                ask(id);
-            });
+            return last.media;
         }
     };
 }
@@ -159,7 +184,8 @@ export async function startAppHost(options: AppHostOptions): Promise<AppHost> {
         try {
             await opening;
         } catch (error) {
-            log(`Could not open the receiver: ${String(error)}`);
+            log('Could not open the receiver');
+            errorLines(error).forEach(log);
             onEvent({ sessionId, type: 'AppEnded' });
         }
     };
@@ -175,7 +201,9 @@ export async function startAppHost(options: AppHostOptions): Promise<AppHost> {
 
             await closeBrowser?.();
         } catch (error) {
-            log(`The receiver page is gone already: ${String(error)}`);
+            const [why] = errorLines(error);
+
+            log(`The receiver page is gone already: ${String(why)}`);
         }
     };
     const close = (sessionId: string): void => {
@@ -202,7 +230,7 @@ export async function startAppHost(options: AppHostOptions): Promise<AppHost> {
             await pageServer.close();
         },
         measure: async (sessionId): Promise<unknown> =>
-            meter.measure((id) => {
+            meter.measure(sessionId, (id) => {
                 pageServer.send(sessionId, { id, type: 'media' });
             }),
         open: (sessionId): void => {

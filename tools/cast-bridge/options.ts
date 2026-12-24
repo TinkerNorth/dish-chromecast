@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { parseArgs } from 'node:util';
-import type { DeviceIdentity } from './advertisement.ts';
+import { instanceLabel, type DeviceIdentity } from './advertisement.ts';
+import { MAX_LABEL_BYTES } from './dns.ts';
 
 const DEFAULT_PORT = 8009;
 const DEFAULT_STATUS_PORT = 8010;
@@ -29,6 +30,8 @@ export interface NetworkAddress {
     readonly address: string;
     readonly internal: boolean;
     readonly name: string;
+    /** How many bits of the address name its network. */
+    readonly prefix: number;
 }
 
 export const USAGE = `A stand-in Cast device for development: it runs the built receiver in a desktop
@@ -172,16 +175,23 @@ export function parseOptions(
     }
 
     const name = readName('name', values.name, 'Cast bridge');
+    const identity = {
+        id: readId(values.id, name, hostName),
+        model: readName('model', values.model, 'Chromecast'),
+        name
+    };
+
+    if (Buffer.byteLength(instanceLabel(identity)) > MAX_LABEL_BYTES) {
+        throw new RangeError(
+            '--model is too long: its first 20 characters may have 30 bytes'
+        );
+    }
 
     return {
         browser: readBrowser(values.browser),
         headless: values.headless === true,
         help: values.help === true,
-        identity: {
-            id: readId(values.id, name, hostName),
-            model: readName('model', values.model, 'Chromecast'),
-            name
-        },
+        identity,
         interfaces: values.interface ?? [],
         lan: values.lan === true,
         mdns: values['no-mdns'] !== true,

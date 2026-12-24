@@ -14,6 +14,7 @@ import {
     type DeviceEvent,
     type DeviceState
 } from './device.ts';
+import { escapeControls } from './logText.ts';
 import { startMdnsResponder, type MdnsResponder } from './mdnsResponder.ts';
 import type { OpenMulticastSocket } from './multicastSocket.ts';
 import type { BridgeOptions, NetworkAddress } from './options.ts';
@@ -114,7 +115,10 @@ export async function startBridge(
     options: BridgeOptions,
     dependencies: BridgeDependencies
 ): Promise<Bridge> {
-    const { appId, log, timing } = dependencies;
+    const { appId, timing } = dependencies;
+    const log = (text: string): void => {
+        dependencies.log(escapeControls(text));
+    };
     const { identity } = options;
     const addresses = dependencies.interfaces.map(({ address }) => address);
     const cleanups: (() => Promise<void>)[] = [];
@@ -185,6 +189,10 @@ export async function startBridge(
                 name: identity.name,
                 port: castServer.port
             },
+            mdns:
+                responder === null
+                    ? null
+                    : { malformedDatagrams: responder.malformed() },
             media:
                 state.app === null
                     ? null
@@ -196,14 +204,17 @@ export async function startBridge(
     cleanups.push(statusServer.close);
 
     if (options.mdns) {
-        responder = await startMdnsResponder({
-            addresses,
-            castPort: castServer.port,
-            identity,
-            log,
-            openSocket: dependencies.openSocket,
-            repeatMs: timing.announceRepeatMs
-        });
+        responder = await closeOnFailure(
+            close,
+            startMdnsResponder({
+                castPort: castServer.port,
+                identity,
+                interfaces: dependencies.interfaces,
+                log,
+                openSocket: dependencies.openSocket,
+                repeatMs: timing.announceRepeatMs
+            })
+        );
         cleanups.push(responder.close);
     }
 

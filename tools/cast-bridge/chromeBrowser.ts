@@ -4,6 +4,14 @@ import type { AppPage, OpenAppPage } from './appHost.ts';
 import type { BrowserChoice } from './options.ts';
 import { LINK_SCRIPT } from './pageLink.ts';
 
+/**
+ * Chrome's sandbox stays on: the page decodes whatever a sender streams to it.
+ * The one exception is the Linux CI lane, whose kernel (Ubuntu 24.04) does not
+ * let an ordinary process make the user namespace the sandbox needs. Only the
+ * end-to-end spec can ask for it; no command line option does.
+ */
+export type BrowserSandbox = 'sandboxed' | 'unsandboxed-in-ci';
+
 /** A TV starts streams without anyone touching it. */
 const BROWSER_ARGS = ['--autoplay-policy=no-user-gesture-required'];
 
@@ -15,15 +23,18 @@ const HEADLESS_VIEWPORT = { height: 1080, width: 1920 };
  * place of Google's script.
  * @param browser - Installed Google Chrome, or Playwright's Chromium.
  * @param headless - Whether to run without a window.
+ * @param sandbox - Whether Chrome's sandbox is on.
  * @returns Function the bridge calls on LAUNCH.
  */
 export function createPageOpener(
     browser: BrowserChoice,
-    headless: boolean
+    headless: boolean,
+    sandbox: BrowserSandbox = 'sandboxed'
 ): OpenAppPage {
     return async (app: AppPage) => {
         const instance = await chromium.launch({
             args: BROWSER_ARGS,
+            chromiumSandbox: sandbox === 'sandboxed',
             handleSIGHUP: false,
             handleSIGINT: false,
             handleSIGTERM: false,

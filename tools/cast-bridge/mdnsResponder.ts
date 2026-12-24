@@ -1,3 +1,4 @@
+import { BlockList } from 'node:net';
 import {
     answerQuery,
     buildAdvertisement,
@@ -5,19 +6,21 @@ import {
     type Advertisement,
     type DeviceIdentity
 } from './advertisement.ts';
-import { encodeDnsResponse, parseDnsQuery } from './dns.ts';
+import { encodeDnsResponse, isDnsResponse, parseDnsQuery } from './dns.ts';
+import type { NetworkAddress } from './options.ts';
 import type {
     Endpoint,
     MulticastSocket,
     OpenMulticastSocket
 } from './multicastSocket.ts';
 
+const ANY_ADDRESS = '0.0.0.0';
 const GROUP = '224.0.0.251';
 const MDNS_PORT = 5353;
 const MDNS: Endpoint = { address: GROUP, port: MDNS_PORT };
 
 export interface MdnsResponderOptions {
-    readonly addresses: readonly string[];
+    readonly interfaces: readonly NetworkAddress[];
     readonly castPort: number;
     readonly identity: DeviceIdentity;
     readonly log: (text: string) => void;
@@ -28,17 +31,56 @@ export interface MdnsResponderOptions {
 
 export interface MdnsResponder {
     readonly close: () => Promise<void>;
+    /** How many datagrams were dropped because they are no mDNS packet. */
+    readonly malformed: () => number;
     /** Announce the device again with the running app's status text. */
     readonly update: (statusText: string | null) => void;
 }
 
 /**
- * Tell whether an address is of this computer's loopback.
- * @param address - IPv4 address.
- * @returns True for 127.0.0.0/8.
+ * Say whose datagrams are read on an interface: the socket hears the whole
+ * computer, whatever interface it joined the group on.
+ * @param place - Address of the interface.
+ * @returns Loopback for loopback, the interface's own network otherwise.
  */
-function isLoopback(address: string): boolean {
-    return address.startsWith('127.');
+function networkOf(place: NetworkAddress): BlockList {
+    const network = new BlockList();
+
+    if (place.internal) {
+        network.addSubnet('127.0.0.0', 8);
+    } else {
+        network.addSubnet(place.address, place.prefix);
+    }
+
+    return network;
+}
+
+/**
+ * Work out what to say to a datagram.
+ * @param advertisement - Records of the device on that interface.
+ * @param bytes - The datagram.
+ * @param from - Who sent it.
+ * @returns The packet and where it goes, null for nothing, or 'malformed'.
+ */
+function replyTo(
+    advertisement: Advertisement,
+    bytes: Uint8Array,
+    from: Endpoint
+): { readonly bytes: Uint8Array; readonly to: Endpoint } | 'malformed' | null {
+    const query = parseDnsQuery(bytes);
+
+    if (query === null) {
+        return isDnsResponse(bytes) ? null : 'malformed';
+    }
+
+    const legacy = from.port !== MDNS_PORT;
+    const response = answerQuery(advertisement, query, legacy);
+    const isDirect =
+        legacy || query.questions.every((question) => question.unicast);
+
+    return response === null
+        ? null
+        : { bytes: encodeDnsResponse(response), to: isDirect ? from : MDNS };
 }
 
 /**
@@ -56,7 +98,18 @@ export async function startMdnsResponder(
         readonly address: string;
         readonly socket: MulticastSocket;
     }[] = [];
+    let malformed = 0;
     let statusText: string | null = null;
+
+    const countMalformed = (address: string): void => {
+        malformed += 1;
+
+        if (malformed === 1) {
+            log(
+                `mDNS on ${address}: dropped a malformed datagram; more are only counted, on the status page`
+            );
+        }
+    };
 
     const describe = (address: string): Advertisement =>
         buildAdvertisement(identity, statusText, address, castPort);
@@ -72,35 +125,27 @@ export async function startMdnsResponder(
             )
         );
     };
-    const open = async (address: string): Promise<void> => {
+    const open = async (place: NetworkAddress): Promise<void> => {
+        const { address } = place;
+        const network = networkOf(place);
         const socket = await openSocket({
+            bindAddress: ANY_ADDRESS,
             group: GROUP,
             interfaceAddress: address,
             onError: (text) => {
                 log(`mDNS on ${address}: ${text}`);
             },
             onMessage: (bytes, from) => {
-                const query = parseDnsQuery(bytes);
-                const legacy = from.port !== MDNS_PORT;
-
-                if (
-                    query === null ||
-                    isLoopback(from.address) !== isLoopback(address)
-                ) {
+                if (!network.check(from.address)) {
                     return;
                 }
 
-                const response = answerQuery(describe(address), query, legacy);
+                const reply = replyTo(describe(address), bytes, from);
 
-                if (response !== null) {
-                    const isDirect =
-                        legacy ||
-                        query.questions.every((question) => question.unicast);
-
-                    void socket.send(
-                        encodeDnsResponse(response),
-                        isDirect ? from : MDNS
-                    );
+                if (reply === 'malformed') {
+                    countMalformed(address);
+                } else if (reply !== null) {
+                    void socket.send(reply.bytes, reply.to);
                 }
             },
             port: MDNS_PORT
@@ -109,15 +154,24 @@ export async function startMdnsResponder(
         sockets.push({ address, socket });
     };
 
-    for (const address of options.addresses) {
+    for (const place of options.interfaces) {
         try {
-            await open(address);
+            await open(place);
         } catch (error) {
-            log(`No mDNS on ${address}: ${String(error)}`);
+            log(`No mDNS on ${place.address}: ${String(error)}`);
         }
     }
 
-    await announce(false);
+    const closeSockets = async (): Promise<void> => {
+        await Promise.all(sockets.map(async ({ socket }) => socket.close()));
+    };
+
+    try {
+        await announce(false);
+    } catch (error) {
+        await closeSockets();
+        throw error;
+    }
 
     const repeat = setTimeout(() => {
         void announce(false);
@@ -127,10 +181,9 @@ export async function startMdnsResponder(
         close: async (): Promise<void> => {
             clearTimeout(repeat);
             await announce(true);
-            await Promise.all(
-                sockets.map(async ({ socket }) => socket.close())
-            );
+            await closeSockets();
         },
+        malformed: () => malformed,
         update: (text): void => {
             if (text !== statusText) {
                 statusText = text;

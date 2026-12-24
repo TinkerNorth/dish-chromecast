@@ -19,7 +19,15 @@ export async function startStatusServer(
     port: number,
     readStatus: () => Promise<unknown>
 ): Promise<StatusServer> {
+    const hosts = new Set<string>();
     const server = createServer((request, response) => {
+        // A web page whose name was made to point here still names itself.
+        if (!hosts.has(String(request.headers.host))) {
+            response.writeHead(421).end();
+
+            return;
+        }
+
         if (request.url !== STATUS_PATH) {
             response.writeHead(404).end();
 
@@ -37,6 +45,10 @@ export async function startStatusServer(
         })();
     });
     const bound = await listen(server, port, LOOPBACK);
+
+    for (const name of [LOOPBACK, 'localhost']) {
+        hosts.add(`${name}:${bound}`);
+    }
 
     return {
         close: async (): Promise<void> => {

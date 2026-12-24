@@ -118,6 +118,47 @@ describe('mDNS packets', () => {
         expect(parseDnsQuery(Buffer.from(hex, 'hex'))).toBeNull();
     });
 
+    test('drops a question whose name is not text, and keeps the others', () => {
+        const good = queryPacket(SERVICE, DNS_TYPE.PTR);
+        const packet = Buffer.concat([
+            good,
+            Buffer.from('02ff61', 'hex'),
+            Buffer.from('0000100001', 'hex'),
+            Buffer.from('c00c00100001', 'hex')
+        ]);
+
+        packet.writeUInt16BE(3, 4);
+        expect(parseDnsQuery(packet)?.questions).toEqual([
+            { name: SERVICE, type: DNS_TYPE.PTR, unicast: false },
+            { name: SERVICE, type: DNS_TYPE.TXT, unicast: false }
+        ]);
+    });
+
+    test('takes a name of 255 bytes and 64 questions, and no more of either', () => {
+        const long = [...Array<string>(3).fill('x'.repeat(63)), 'y'.repeat(61)];
+        const many = (count: number): Buffer => {
+            const packet = Buffer.concat([
+                queryPacket(['a'], DNS_TYPE.PTR),
+                ...Array<Buffer>(count - 1).fill(
+                    Buffer.from('c00c000c0001', 'hex')
+                )
+            ]);
+
+            packet.writeUInt16BE(count, 4);
+
+            return packet;
+        };
+
+        expect(parseDnsQuery(queryPacket(long, 1))?.questions[0]?.name).toEqual(
+            long
+        );
+        expect(
+            parseDnsQuery(queryPacket([...long.slice(0, 3), 'y'.repeat(62)], 1))
+        ).toBeNull();
+        expect(parseDnsQuery(many(64))?.questions).toHaveLength(64);
+        expect(parseDnsQuery(many(65))).toBeNull();
+    });
+
     test('compares names without regard to case', () => {
         expect(
             sameName(['_GoogleCast', 'local'], ['_googlecast', 'LOCAL'])

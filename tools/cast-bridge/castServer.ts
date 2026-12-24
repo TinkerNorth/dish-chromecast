@@ -33,6 +33,11 @@ export interface CastServer {
     readonly send: (connectionId: string, message: CastMessage) => void;
 }
 
+/** Most connections at once, those still in their TLS handshake included. */
+const MAX_CONNECTIONS = 32;
+/** Most bytes that may wait for a sender that does not read them. */
+const MAX_QUEUED_BYTES = 1_048_576;
+
 const PING: CastMessage = {
     destinationId: '*',
     namespace: NAMESPACE.HEARTBEAT,
@@ -62,7 +67,14 @@ export async function startCastServer(
         if (frame === null) {
             log(`${connectionId}: a message was too long to send`);
         } else {
-            sockets.get(connectionId)?.write(frame);
+            const socket = sockets.get(connectionId);
+
+            socket?.write(frame);
+
+            if (Number(socket?.writableLength) > MAX_QUEUED_BYTES) {
+                log(`${connectionId}: does not read what it is sent`);
+                socket?.destroy();
+            }
         }
     };
     const accept = (socket: TLSSocket): void => {
@@ -112,17 +124,15 @@ export async function startCastServer(
 
     for (const address of options.addresses) {
         const server = createServer(
-            { cert: certificate.cert, key: certificate.key },
+            {
+                cert: certificate.cert,
+                handshakeTimeout: heartbeat.idleMs,
+                key: certificate.key
+            },
             accept
         );
 
-        // Sockets still in their handshake must not outlive close() either.
-        server.on('connection', (socket) => {
-            open.add(socket);
-            socket.on('close', () => {
-                open.delete(socket);
-            });
-        });
+        admit(server, open, log);
         server.on('tlsClientError', (error) => {
             log(`A TLS handshake failed: ${error.message}`);
         });
@@ -151,6 +161,33 @@ export async function startCastServer(
         port,
         send
     };
+}
+
+/**
+ * Keep track of a server's sockets from their first byte on: those still in
+ * their handshake must not outlive close(), and they count for the limit.
+ * @param server - Server.
+ * @param open - The sockets of every address, together.
+ * @param log - Writes a line.
+ */
+function admit(
+    server: Server,
+    open: Set<Socket>,
+    log: (text: string) => void
+): void {
+    server.on('connection', (socket) => {
+        if (open.size >= MAX_CONNECTIONS) {
+            log(`Refused a connection: ${MAX_CONNECTIONS} are open already`);
+            socket.destroy();
+
+            return;
+        }
+
+        open.add(socket);
+        socket.on('close', () => {
+            open.delete(socket);
+        });
+    });
 }
 
 /**

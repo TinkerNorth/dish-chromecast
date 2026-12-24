@@ -6,9 +6,19 @@ import {
     USAGE
 } from '../options.ts';
 
-const LOOPBACK = { address: '127.0.0.1', internal: true, name: 'lo0' };
-const LAN = { address: '192.0.2.7', internal: false, name: 'en0' };
-const OTHER = { address: '198.51.100.7', internal: false, name: 'utun4' };
+const LOOPBACK = {
+    address: '127.0.0.1',
+    internal: true,
+    name: 'lo0',
+    prefix: 8
+};
+const LAN = { address: '192.0.2.7', internal: false, name: 'en0', prefix: 24 };
+const OTHER = {
+    address: '198.51.100.7',
+    internal: false,
+    name: 'utun4',
+    prefix: 32
+};
 const ALL = [LOOPBACK, LAN, OTHER];
 
 describe('bridge options', () => {
@@ -100,10 +110,19 @@ describe('bridge options', () => {
         [['--id', 'abc'], '--id'],
         [['--name', ''], '--name'],
         [['--model', ''], '--model'],
+        [['--model', '漢'.repeat(11)], '--model'],
         [['--browser', 'firefox'], '--browser'],
         [['--what'], '--what']
     ])('refuse %j', (argv, flag) => {
         expect(() => parseOptions(argv, 'h')).toThrow(flag);
+    });
+
+    test('measure a model name in bytes, and only the part that becomes a label', () => {
+        const model = (name: string): string =>
+            parseOptions(['--model', name], 'h').identity.model;
+
+        expect(model('漢'.repeat(10))).toBe('漢'.repeat(10));
+        expect(model('x'.repeat(200))).toBe('x'.repeat(200));
     });
 
     test('are all in the help text', () => {

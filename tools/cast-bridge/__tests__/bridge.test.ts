@@ -1,6 +1,7 @@
+import { once } from 'node:events';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
-import { Socket } from 'node:net';
+import { connect as connectTcp, Server, Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Duplex } from 'node:stream';
@@ -28,7 +29,12 @@ import { clientFrame } from './webSocket.helpers.ts';
 
 const APP_ID = '504F4E7F';
 const APP_NAMESPACE = 'urn:x-cast:com.example.app';
-const LOOPBACK = { address: '127.0.0.1', internal: true, name: 'lo0' };
+const LOOPBACK = {
+    address: '127.0.0.1',
+    internal: true,
+    name: 'lo0',
+    prefix: 8
+};
 
 let certificate: Certificate;
 let distDir = '';
@@ -203,6 +209,29 @@ async function status(bridge: Bridge): Promise<unknown> {
 }
 
 /**
+ * Watch every TCP server that starts from now on.
+ * @returns How many of them still listen.
+ */
+function watchServers(): { readonly listening: () => number } {
+    const listen = vi.spyOn(Server.prototype, 'listen');
+
+    cleanups.push(async () => {
+        listen.mockRestore();
+
+        return Promise.resolve();
+    });
+
+    return {
+        listening: () =>
+            new Set(
+                listen.mock.contexts.filter(
+                    (server) => server instanceof Server && server.listening
+                )
+            ).size
+    };
+}
+
+/**
  * Launch the app and let its page start.
  * @param setup - Running bridge.
  * @returns The page and its session id.
@@ -251,6 +280,7 @@ describe('bridge', () => {
                     name: 'Cast bridge',
                     port: bridge.castPort
                 },
+                mdns: null,
                 media: null,
                 receiver: null
             });
@@ -458,6 +488,82 @@ describe('bridge', () => {
         );
     });
 
+    test('answers 400 to a request target that is no address, and goes on serving', async () => {
+        const setup = await setUp();
+        const { page } = await launch(setup);
+        const { port } = new URL(page.app.url);
+        const socket = connectTcp(Number(port), '127.0.0.1');
+        const answer = once(socket, 'data');
+
+        socket.write('GET //[ HTTP/1.1\r\nHost: x\r\n\r\n');
+        expect(String((await answer)[0])).toContain('HTTP/1.1 400 ');
+        socket.destroy();
+        expect((await fetch(page.app.url)).status).toBe(200);
+    });
+
+    test('forgets a WebSocket that is gone', async () => {
+        const setup = await setUp();
+        const { page } = await launch(setup);
+
+        const destroy = vi.spyOn(Socket.prototype, 'destroy');
+
+        page.vanish();
+        await vi.waitFor(() => {
+            expect(page.closes).toBe(1);
+        });
+
+        const gone = new Set(destroy.mock.contexts);
+
+        destroy.mockClear();
+        await setup.bridge.close();
+
+        const again = destroy.mock.contexts.filter((socket) =>
+            gone.has(socket)
+        );
+
+        destroy.mockRestore();
+        expect(gone.size).toBeGreaterThan(0);
+        expect(again).toEqual([]);
+    });
+
+    test('escapes control characters in what a sender chose before it logs it', async () => {
+        const { log, sender } = await setUp();
+
+        sender.send('app\u001b[2J', 'evil\r\nfaked line\u0007\u009b\u202e', {});
+        await vi.waitFor(() => {
+            expect(log).toHaveBeenCalledWith(
+                'connection-1: dropped a message from sender-0 to app\\u{1b}[2J on evil\\u{d}\\u{a}faked line\\u{7}\\u{9b}\\u{202e}: no such app is running'
+            );
+        });
+    });
+
+    test('measures once for requests that come close together, and only for its own names', async () => {
+        const setup = await setUp();
+        const { bridge } = setup;
+        const { page } = await launch(setup);
+
+        await Promise.all([status(bridge), status(bridge)]);
+        await status(bridge);
+        expect(page.heard().match(/"type":"media"/gu)).toHaveLength(1);
+
+        const { port } = new URL(bridge.statusUrl);
+        const askAs = async (host: string): Promise<number> =>
+            new Promise((resolve) => {
+                request(
+                    bridge.statusUrl,
+                    { headers: { Host: host } },
+                    (response) => {
+                        response.resume();
+                        resolve(response.statusCode ?? 0);
+                    }
+                ).end();
+            });
+
+        expect(await askAs(`localhost:${port}`)).toBe(200);
+        expect(await askAs(`rebound.example:${port}`)).toBe(421);
+        expect(await askAs('127.0.0.1:1')).toBe(421);
+    });
+
     test('answers a WebSocket ping and shrugs at a message it does not know', async () => {
         const setup = await setUp();
         const { page } = await launch(setup);
@@ -517,6 +623,9 @@ describe('bridge', () => {
         const { page } = await launch(setup);
 
         expect(sent[sent.length - 1]).toContain('st=1');
+        expect(await status(setup.bridge)).toMatchObject({
+            mdns: { malformedDatagrams: 0 }
+        });
         await setup.bridge.close();
         expect(page.closes).toBe(1);
         await setup.sender.closed;
@@ -524,14 +633,62 @@ describe('bridge', () => {
     });
 
     test('says which port is taken and leaves nothing running', async () => {
+        const servers = watchServers();
         const { bridge } = await setUp();
         const statusPort = new URL(bridge.statusUrl).port;
 
+        expect(servers.listening()).toBe(3);
         await expect(
             setUp({}, ['--no-mdns', `--port=${bridge.castPort}`])
         ).rejects.toThrow(String(bridge.castPort));
+        expect(servers.listening()).toBe(3);
         await expect(
             setUp({}, ['--no-mdns', `--status-port=${statusPort}`])
         ).rejects.toThrow(statusPort);
+        expect(servers.listening()).toBe(3);
+    });
+
+    test('leaves nothing running when the announcement cannot start', async () => {
+        const servers = watchServers();
+        const sockets = { closed: 0, opened: 0 };
+        const identity = {
+            id: '0'.repeat(32),
+            model: '漢'.repeat(20),
+            name: 'x'
+        };
+
+        await expect(
+            startBridge(
+                {
+                    ...parseOptions(['--port=0', '--status-port=0'], 'h'),
+                    identity
+                },
+                {
+                    appId: APP_ID,
+                    certificate,
+                    distDir,
+                    interfaces: [LOOPBACK],
+                    log: vi.fn<(text: string) => void>(),
+                    openAppPage: async () =>
+                        Promise.reject(new Error('unused')),
+                    openSocket: async (options) => {
+                        sockets.opened += 1;
+
+                        return Promise.resolve({
+                            close: async () => {
+                                sockets.closed += 1;
+
+                                return Promise.resolve();
+                            },
+                            port: options.port,
+                            send: async () => Promise.resolve()
+                        });
+                    },
+                    timing: DEFAULT_TIMING
+                }
+            )
+        ).rejects.toThrow('Not a DNS label');
+        expect(servers.listening()).toBe(0);
+        expect(sockets).toEqual({ closed: 1, opened: 1 });
     });
 });

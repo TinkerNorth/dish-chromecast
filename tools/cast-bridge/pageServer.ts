@@ -50,7 +50,7 @@ export async function startPageServer(
     const { distDir, log, onGone, onMessage } = options;
     const links = new Map<string, Duplex | null>();
     // One per launch: http.Server forgets a socket once it is upgraded.
-    const upgraded: Duplex[] = [];
+    const upgraded = new Set<Duplex>();
     const server = createServer((request, response) => {
         servePage(distDir, request, response);
     });
@@ -81,7 +81,10 @@ export async function startPageServer(
         const sessionId = String(request.url).slice(LINK_PATH.length);
         const key = request.headers['sec-websocket-key'];
 
-        upgraded.push(socket);
+        upgraded.add(socket);
+        socket.on('close', () => {
+            upgraded.delete(socket);
+        });
         socket.on('error', () => {
             socket.destroy();
         });
@@ -167,8 +170,16 @@ function servePage(
     request: IncomingMessage,
     response: ServerResponse
 ): void {
-    const url = new URL(String(request.url), `http://${LOOPBACK}`);
-    const file = readDistFile(distDir, url.pathname);
+    const target = String(request.url);
+    const base = `http://${LOOPBACK}`;
+
+    if (!URL.canParse(target, base)) {
+        response.writeHead(400).end();
+
+        return;
+    }
+
+    const file = readDistFile(distDir, new URL(target, base).pathname);
 
     if (file.status === 200) {
         response.writeHead(200, { 'Content-Type': file.contentType });

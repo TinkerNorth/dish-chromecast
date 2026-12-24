@@ -6,6 +6,7 @@ import {
     sameName,
     type DnsName,
     type DnsQuery,
+    type DnsQuestion,
     type DnsRecord,
     type DnsResponse
 } from './dns.ts';
@@ -68,16 +69,25 @@ export function buildTxtEntries(
 }
 
 /**
- * Name the service instance as Cast devices do: model, dash, id.
+ * Build the device's own label as Cast devices do: model, dash, id.
  * @param identity - Device identity.
- * @returns Instance name.
+ * @returns Label.
  */
-export function instanceName(identity: DeviceIdentity): DnsName {
+export function instanceLabel(identity: DeviceIdentity): string {
     const model = identity.model
         .slice(0, MAX_MODEL_IN_NAME)
         .replaceAll(' ', '-');
 
-    return [`${model}-${identity.id}`, ...SERVICE];
+    return `${model}-${identity.id}`;
+}
+
+/**
+ * Name the service instance.
+ * @param identity - Device identity.
+ * @returns Instance name.
+ */
+export function instanceName(identity: DeviceIdentity): DnsName {
+    return [instanceLabel(identity), ...SERVICE];
 }
 
 /**
@@ -140,6 +150,19 @@ export function buildAdvertisement(
 }
 
 /**
+ * Tell whether a question is about a record.
+ * @param question - Question.
+ * @param record - Record.
+ * @returns True when the type and the name match.
+ */
+function asksFor(question: DnsQuestion, record: DnsRecord): boolean {
+    return (
+        (question.type === record.type || question.type === DNS_TYPE.ANY) &&
+        sameName(question.name, record.name)
+    );
+}
+
+/**
  * Answer an mDNS query from the device's records.
  * @param advertisement - Records of the device.
  * @param query - Parsed query.
@@ -164,12 +187,7 @@ export function answerQuery(
         }
     ];
     const answers = records.filter((record) =>
-        query.questions.some(
-            (question) =>
-                (question.type === record.type ||
-                    question.type === DNS_TYPE.ANY) &&
-                sameName(question.name, record.name)
-        )
+        query.questions.some((question) => asksFor(question, record))
     );
 
     if (answers.length === 0) {
@@ -188,7 +206,10 @@ export function answerQuery(
               additionals: additionals.map(asLegacy),
               answers: answers.map(asLegacy),
               id: query.id,
-              questions: query.questions
+              // Only what it answers, so that no question makes it large.
+              questions: query.questions.filter((question) =>
+                  answers.some((record) => asksFor(question, record))
+              )
           }
         : { additionals, answers, id: 0, questions: [] };
 }

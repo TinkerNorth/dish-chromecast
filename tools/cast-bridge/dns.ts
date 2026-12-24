@@ -40,8 +40,13 @@ export interface DnsResponse {
 
 const CLASS_IN = 1;
 const HEADER_BYTES = 12;
-const MAX_LABEL_BYTES = 63;
+export const MAX_LABEL_BYTES = 63;
+/** The longest name DNS allows, lengths and the final zero included. */
+const MAX_NAME_BYTES = 255;
 const MAX_NAME_JUMPS = 16;
+/** The largest mDNS packet (RFC 6762, section 17). */
+const MAX_PACKET_BYTES = 9000;
+const MAX_QUESTIONS = 64;
 const RESPONSE_FLAGS = 0x8400;
 const TOP_BIT = 0x8000;
 
@@ -143,26 +148,52 @@ export function encodeDnsResponse(response: DnsResponse): Uint8Array {
     ]);
 }
 
+interface ReadName {
+    /** Null when a label is not UTF-8: it could not be written back as it was. */
+    readonly name: DnsName | null;
+    readonly next: number;
+}
+
 /**
- * Read a name, following compression pointers a bounded number of times.
+ * Decode a label strictly, so that encoding it again gives the same bytes.
+ * @param bytes - Label bytes.
+ * @returns The label, or null when it is not UTF-8.
+ */
+function readLabel(bytes: Uint8Array): string | null {
+    try {
+        return new TextDecoder('utf-8', {
+            fatal: true,
+            ignoreBOM: true
+        }).decode(bytes);
+    } catch {
+        return null;
+    }
+}
+
+/**
+ * Read a name, following compression pointers a bounded number of times. A
+ * name has at most 255 bytes, so this never does more work than that.
  * @param packet - Whole packet.
  * @param start - Offset of the name.
  * @returns The name and the offset after it, or null when it is malformed.
  */
-function readName(
-    packet: Buffer,
-    start: number
-): { readonly name: DnsName; readonly next: number } | null {
-    const name: string[] = [];
+function readName(packet: Buffer, start: number): ReadName | null {
+    const labels: (string | null)[] = [];
     let jumps = 0;
     let next: number | null = null;
     let offset = start;
+    let size = 1;
 
     while (offset < packet.byteLength) {
         const length = packet.readUInt8(offset);
 
         if (length === 0) {
-            return { name, next: next ?? offset + 1 };
+            const name = labels.filter((label) => label !== null);
+
+            return {
+                name: name.length === labels.length ? name : null,
+                next: next ?? offset + 1
+            };
         }
 
         if (length > MAX_LABEL_BYTES) {
@@ -179,7 +210,15 @@ function readName(
             next ??= offset + 2;
             offset = packet.readUInt16BE(offset) % 0x4000;
         } else {
-            name.push(packet.toString('utf8', offset + 1, offset + 1 + length));
+            size += 1 + length;
+
+            if (size > MAX_NAME_BYTES) {
+                return null;
+            }
+
+            labels.push(
+                readLabel(packet.subarray(offset + 1, offset + 1 + length))
+            );
             offset += 1 + length;
         }
     }
@@ -188,37 +227,59 @@ function readName(
 }
 
 /**
- * Parse the questions of an mDNS query.
+ * Parse the questions of an mDNS query. A question that could not be written
+ * back byte for byte is left out: the answer repeats what it answers.
  * @param bytes - Packet bytes.
- * @returns The query, or null for a response or a malformed packet.
+ * @returns The query, or null for a response, a malformed packet, or one that
+ * is larger or asks more than any real sender does.
  */
 export function parseDnsQuery(bytes: Uint8Array): DnsQuery | null {
-    const packet = Buffer.from(bytes);
-
-    if (packet.byteLength < HEADER_BYTES || packet.readUInt16BE(2) >= TOP_BIT) {
+    if (
+        bytes.byteLength < HEADER_BYTES ||
+        bytes.byteLength > MAX_PACKET_BYTES
+    ) {
         return null;
     }
 
+    const packet = Buffer.from(bytes);
     const count = packet.readUInt16BE(4);
+
+    if (packet.readUInt16BE(2) >= TOP_BIT || count > MAX_QUESTIONS) {
+        return null;
+    }
+
     const questions: DnsQuestion[] = [];
     let offset = HEADER_BYTES;
 
-    while (questions.length < count) {
+    for (let index = 0; index < count; index += 1) {
         const read = readName(packet, offset);
 
         if (read === null || read.next + 4 > packet.byteLength) {
             return null;
         }
 
-        questions.push({
-            name: read.name,
-            type: packet.readUInt16BE(read.next),
-            unicast: packet.readUInt16BE(read.next + 2) >= TOP_BIT
-        });
+        if (read.name !== null) {
+            questions.push({
+                name: read.name,
+                type: packet.readUInt16BE(read.next),
+                unicast: packet.readUInt16BE(read.next + 2) >= TOP_BIT
+            });
+        }
+
         offset = read.next + 4;
     }
 
     return { id: packet.readUInt16BE(0), questions };
+}
+
+/**
+ * Tell whether a packet says it is a response: every neighbour's answers
+ * arrive too, and are nothing to complain about.
+ * @param bytes - Packet bytes.
+ * @returns True when the response bit is set.
+ */
+export function isDnsResponse(bytes: Uint8Array): boolean {
+    return (bytes[2] ?? 0) >= 0x80;
 }
 
 /**

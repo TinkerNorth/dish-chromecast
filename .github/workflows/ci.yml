@@ -98,4 +98,8 @@ jobs:
         run: npm run build
 
       - name: Run Playwright E2E suite
+        env:
+          # Ubuntu 24.04 does not let an ordinary process create the user namespace
+          # Chrome's sandbox needs. Only the cast-bridge spec reads this.
+          CAST_BRIDGE_UNSANDBOXED_IN_CI: 'true'
         run: npm run test:e2e

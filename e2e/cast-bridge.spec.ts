@@ -95,11 +95,19 @@ test('a CASTV2 sender launches the real receiver through the bridge, streams to 
             appId: APP_ID,
             certificate,
             distDir: resolvePath(process.cwd(), 'dist'),
-            interfaces: [{ address: '127.0.0.1', internal: true, name: 'lo' }],
+            interfaces: [
+                { address: '127.0.0.1', internal: true, name: 'lo', prefix: 8 }
+            ],
             log: (text) => {
                 log.push(text);
             },
-            openAppPage: createPageOpener('chromium', true),
+            openAppPage: createPageOpener(
+                'chromium',
+                true,
+                process.env['CAST_BRIDGE_UNSANDBOXED_IN_CI'] === 'true'
+                    ? 'unsandboxed-in-ci'
+                    : 'sandboxed'
+            ),
             openSocket: openMulticastSocket,
             timing: DEFAULT_TIMING
         }

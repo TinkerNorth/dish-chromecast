@@ -9,6 +9,8 @@ export interface Endpoint {
 }
 
 export interface MulticastSocketOptions {
+    /** Address to receive on. Only the wildcard hears a multicast group everywhere. */
+    readonly bindAddress: string;
     readonly group: string;
     /** IPv4 address of the interface to join the group on and send from. */
     readonly interfaceAddress: string;
@@ -39,7 +41,8 @@ const MULTICAST_TTL = 255;
 export async function openMulticastSocket(
     options: MulticastSocketOptions
 ): Promise<MulticastSocket> {
-    const { group, interfaceAddress, onError, onMessage, port } = options;
+    const { bindAddress, group, interfaceAddress, onError, onMessage, port } =
+        options;
     const socket = createSocket({ reuseAddr: true, type: 'udp4' });
     const report = (error: unknown): void => {
         onError(String(error));
@@ -57,13 +60,19 @@ export async function openMulticastSocket(
     socket.on('message', (bytes, from) => {
         onMessage(bytes, { address: from.address, port: from.port });
     });
-    socket.bind(port);
+    socket.bind(port, bindAddress);
     await once(socket, 'listening');
     socket.on('error', report);
-    socket.addMembership(group, interfaceAddress);
-    socket.setMulticastInterface(interfaceAddress);
-    socket.setMulticastTTL(MULTICAST_TTL);
-    socket.setMulticastLoopback(true);
+
+    try {
+        socket.addMembership(group, interfaceAddress);
+        socket.setMulticastInterface(interfaceAddress);
+        socket.setMulticastTTL(MULTICAST_TTL);
+        socket.setMulticastLoopback(true);
+    } catch (error) {
+        socket.close();
+        throw error;
+    }
 
     return {
         close: async (): Promise<void> => {
