@@ -291,7 +291,7 @@ src/
 │   ├── webcodecsDcContext.ts # DC session state record, keyframe requests and safe decoder close
 │   ├── webcodecsDcChannels.ts # 'video'/'video-u'/'clock'/'audio' DataChannels, reassembly sweep and clock pings
 │   ├── webcodecsDcConfig.ts # DESC handling, codec candidates, isConfigSupported and decoder (re)configuration
-│   ├── webcodecsDcDecoder.ts # VideoDecoder lifecycle, self-healing recovery and backlog-gated chunk submission
+│   ├── webcodecsDcDecoder.ts # VideoDecoder lifecycle, recovery from five errors without ten good seconds between them and backlog-gated chunk submission
 │   ├── webcodecsDcPresent.ts # Immediate/raf presentation, the 32-frame sync delay FIFO and render-failure drops
 │   ├── webcodecsDcMetrics.ts # STREAM_METRICS snapshot for webcodecs-dc
 │   └── streamEngine.ts      # Single-session coordinator with clean restart and cancellation
@@ -335,10 +335,13 @@ tools/
     ├── options.ts           # Flags and the choice of network interfaces
     ├── bridge.ts            # Coordinator: runs the effects of device.ts
     ├── device.ts            # The device as a pure reducer: connections, launch, status, stop, relay
+    ├── deviceModel.ts       # Its state, events and effects, and what all of its parts use
+    ├── limits.ts            # Every bound on what a peer can make the bridge keep, send or print
+    ├── tally.ts             # Counts dropped messages, one log line per kind each second
     ├── castServer.ts        # CASTV2 over TLS, heartbeats, limits on connections and unread bytes
     ├── castMessage.ts       # CastMessage protobuf codec
     ├── deviceAuth.ts        # Reads a device authentication challenge and signs the answer
-    ├── developmentChain.ts  # Root, intermediate and device certificate, made once with openssl and kept in the state folder
+    ├── developmentChain.ts  # Root, intermediate and device certificate, made once with openssl; the state folder keeps no key but the device's
     ├── protobuf.ts          # The protobuf wire format both of them need
     ├── frames.ts            # CASTV2 length framing
     ├── certificate.ts       # Self-signed certificate made with openssl at every start, naming the addresses it listens on
@@ -349,11 +352,11 @@ tools/
     ├── network.ts           # This computer's addresses
     ├── appHost.ts           # Receiver pages: open, talk, measure, close
     ├── chromeBrowser.ts     # Opens the page in a sandboxed desktop Chrome through Playwright
-    ├── pageServer.ts        # Serves dist/ and the page's WebSocket on 127.0.0.1
+    ├── pageServer.ts        # Serves dist/ and the page's WebSocket on 127.0.0.1, with a limit on what waits for the page
     ├── pageLink.ts          # Script that ties the CAF stand-in to the bridge, and its messages
     ├── webSocketFrames.ts   # WebSocket frame codec
     ├── statusServer.ts      # JSON status page on 127.0.0.1
-    ├── logText.ts           # Writes control characters out before text is logged
+    ├── logText.ts           # Cuts text and writes its control characters out before it is logged
     └── listen.ts            # Start and stop a TCP server
 ```
 

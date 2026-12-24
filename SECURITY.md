@@ -48,8 +48,15 @@ Include as much detail as possible:
 - **This computer only by default**: The CASTV2 port, the page server and the status page listen on `127.0.0.1`. mDNS shares UDP port 5353 of the whole computer, but a datagram whose source is not a loopback address is dropped unread and answers go out on loopback only.
 - **The network only when asked**: `--lan` or `--interface` opens the CASTV2 port and mDNS on those interfaces, and mDNS reads only datagrams from their own networks. Anyone there can then launch the receiver on that computer and stream to it. The page server and the status page stay on `127.0.0.1`; the status page answers only to its own loopback names.
 - **A sandboxed Chrome**: The receiver decodes what a sender streams, so Chrome always runs with its sandbox and an empty profile. There is no option to turn the sandbox off, and CI runs it the same way.
-- **Hostile input**: Connections, frames, mDNS datagrams and waiting bytes are bounded, malformed input is dropped, and control characters are written out before a line is logged.
-- **Development credentials**: It answers device authentication with a chain it made itself. The private keys stay in its state folder, readable by their owner only, and are never printed. No genuine sender trusts the root, and no released sender may.
+- **Hostile input**: Malformed input is dropped, and what a peer can make the bridge keep, send or print is bounded. The numbers are in `tools/cast-bridge/limits.ts`; those of the CASTV2 frame and the mDNS packet, which their protocols set, are in `frames.ts` and `dns.ts`:
+    - 32 connections, those still in their TLS handshake included, and a dropped one after 15 seconds of silence. A message is at most 64 KiB, an mDNS packet 9,000 bytes with 64 questions.
+    - 8 virtual connections for each connection and 64 in all, to the platform and the app together. A `CONNECT` past that is answered with `CLOSE`.
+    - 8 launches that wait for each connection and 64 in all. A `LAUNCH` past that is answered with `LAUNCH_ERROR`.
+    - 128 characters for a source id, a destination id or a namespace, checked before one is kept, passed on or logged. A request id is a whole number up to 2^53 - 1. An availability request is answered for 32 apps.
+    - 1 MiB that waits for a sender, which is dropped once more does.
+    - 1 MiB that waits for the page: the sender whose message would exceed it is dropped, and the message is not sent. Up to 2 MiB may wait with what the page must hear, such as who left; a page that does not take even that is closed. The sender list in such a message is at most 64 entries and below 64 KiB.
+    - Dropped messages, refused connections, failed handshakes and authentication requests are counted on the status page, with at most one line of each kind a second. A line repeats at most 48 characters of an id, is cut at 500 characters and has its control characters written out.
+- **Development credentials**: It answers device authentication with a chain it made itself. The keys that signed the chain are deleted as soon as it is made, also from a chain an earlier version left; only the device's own key stays in the state folder, readable by its owner only. No key is ever printed. No genuine sender trusts the root, and no released sender may.
 
 ## Automated Security Controls
 

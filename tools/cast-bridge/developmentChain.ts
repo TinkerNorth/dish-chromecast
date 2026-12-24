@@ -142,7 +142,7 @@ async function makeLink(
 
 /**
  * Delete the keys that could sign more certificates: once the chain is made
- * nothing needs them, and whoever read them could pose as any device.
+ * nothing needs them, and whoever read them could sign another device.
  * @param folder - Folder of the chain.
  */
 async function removeIssuerKeys(folder: string): Promise<void> {
