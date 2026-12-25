@@ -2,7 +2,8 @@ import { describe, expect, test } from 'vitest';
 import { DHWC_CODEC_ID, DHWC_FLAG, encodeDhwcChunk } from '../../domain/dhwc';
 import {
     createFakeStage,
-    createFakeStreamEnv
+    createFakeStreamEnv,
+    createFakeWebGl2
 } from '../../test/fakeStreamScope';
 import { startWebCodecsDcSession } from '../webcodecsDcSession';
 import {
@@ -244,4 +245,59 @@ describe('startWebCodecsDcSession', () => {
         unsupportedEnv.decoders[0]?.setState('closed');
         unsup.session.stop();
     });
+
+    test.each(['auto', 'mstg', 'webgl2', '2d'] as const)(
+        'does not call or await navigator.gpu.requestAdapter on STREAM_START when render is %s',
+        async (render) => {
+            let adapterCalls = 0;
+            const glBundle = createFakeWebGl2();
+            const env = createFakeStreamEnv({
+                gpu: {
+                    getPreferredCanvasFormat: () => 'bgra8unorm',
+                    requestAdapter: async (): Promise<never> => {
+                        adapterCalls += 1;
+
+                        return new Promise<never>(() => {
+                            // Intentionally pending to catch any blocking await.
+                        });
+                    }
+                }
+            });
+            const stage = createFakeStage({
+                canvasContext: (id) => {
+                    if (id === 'webgl2') {
+                        return glBundle.gl;
+                    }
+
+                    return id === '2d'
+                        ? { drawImage: (): void => undefined }
+                        : null;
+                }
+            });
+            const waitTick = async (): Promise<'stalled'> => {
+                await flush();
+
+                return 'stalled';
+            };
+            const result = await Promise.race([
+                startWebCodecsDcSession(
+                    env.scope,
+                    stage.port,
+                    dcRequest({ render })
+                ),
+                waitTick()
+            ]);
+
+            expect(adapterCalls).toBe(0);
+            expect(result).not.toBe('stalled');
+
+            if (result !== 'stalled') {
+                expect(result.offer.sdp.length).toBeGreaterThan(0);
+                expect(
+                    (await result.session.getMetrics()).metrics
+                ).toMatchObject({ webgpuAdapter: null });
+                result.session.stop();
+            }
+        }
+    );
 });

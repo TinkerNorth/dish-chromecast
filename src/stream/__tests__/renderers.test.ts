@@ -15,8 +15,7 @@ describe('createWebCodecsRenderer', () => {
         const renderer = await createWebCodecsRenderer(
             '2d',
             env.scope,
-            stage.port,
-            null
+            stage.port
         );
 
         expect(Object.isFrozen(renderer)).toBe(true);
@@ -37,7 +36,7 @@ describe('createWebCodecsRenderer', () => {
         const noCtxStage = createFakeStage({ canvasContext: () => null });
 
         await expect(
-            createWebCodecsRenderer('2d', env.scope, noCtxStage.port, null)
+            createWebCodecsRenderer('2d', env.scope, noCtxStage.port)
         ).rejects.toMatchObject({
             message: '2D canvas context unavailable',
             name: 'NotSupportedError'
@@ -54,8 +53,7 @@ describe('createWebCodecsRenderer', () => {
         const renderer = await createWebCodecsRenderer(
             'webgl2',
             env.scope,
-            stage.port,
-            null
+            stage.port
         );
 
         expect(renderer.kind).toBe('webgl2');
@@ -98,12 +96,7 @@ describe('createWebCodecsRenderer', () => {
         const missingStage = createFakeStage({ canvasContext: () => null });
 
         await expect(
-            createWebCodecsRenderer(
-                'webgl2',
-                env.scope,
-                missingStage.port,
-                null
-            )
+            createWebCodecsRenderer('webgl2', env.scope, missingStage.port)
         ).rejects.toMatchObject({
             message: 'WebGL2 context unavailable',
             name: 'NotSupportedError'
@@ -113,7 +106,7 @@ describe('createWebCodecsRenderer', () => {
         const vertStage = createFakeStage({ canvasContext: () => vertFail.gl });
 
         await expect(
-            createWebCodecsRenderer('webgl2', env.scope, vertStage.port, null)
+            createWebCodecsRenderer('webgl2', env.scope, vertStage.port)
         ).rejects.toThrow('Shader compile error: compile failed');
         expect(vertFail.lostCount()).toBe(1);
 
@@ -124,14 +117,14 @@ describe('createWebCodecsRenderer', () => {
         const fragStage = createFakeStage({ canvasContext: () => fragFail.gl });
 
         await expect(
-            createWebCodecsRenderer('webgl2', env.scope, fragStage.port, null)
+            createWebCodecsRenderer('webgl2', env.scope, fragStage.port)
         ).rejects.toThrow('Shader compile error: unknown shader error');
 
         const linkFail = createFakeWebGl2({ failLink: true });
         const linkStage = createFakeStage({ canvasContext: () => linkFail.gl });
 
         await expect(
-            createWebCodecsRenderer('webgl2', env.scope, linkStage.port, null)
+            createWebCodecsRenderer('webgl2', env.scope, linkStage.port)
         ).rejects.toThrow('Program link error: link failed');
 
         const linkFailNull = createFakeWebGl2({
@@ -143,12 +136,7 @@ describe('createWebCodecsRenderer', () => {
         });
 
         await expect(
-            createWebCodecsRenderer(
-                'webgl2',
-                env.scope,
-                linkNullStage.port,
-                null
-            )
+            createWebCodecsRenderer('webgl2', env.scope, linkNullStage.port)
         ).rejects.toThrow('Program link error: unknown link error');
     });
 
@@ -157,7 +145,7 @@ describe('createWebCodecsRenderer', () => {
         const stage = createFakeStage();
 
         await expect(
-            createWebCodecsRenderer('webgpu', noGpuEnv.scope, stage.port, null)
+            createWebCodecsRenderer('webgpu', noGpuEnv.scope, stage.port)
         ).rejects.toMatchObject({
             message: 'navigator.gpu unavailable',
             name: 'NotSupportedError'
@@ -171,12 +159,7 @@ describe('createWebCodecsRenderer', () => {
         });
 
         await expect(
-            createWebCodecsRenderer(
-                'webgpu',
-                nullAdapterEnv.scope,
-                stage.port,
-                null
-            )
+            createWebCodecsRenderer('webgpu', nullAdapterEnv.scope, stage.port)
         ).rejects.toMatchObject({
             message: 'WebGPU adapter unavailable',
             name: 'NotSupportedError'
@@ -192,12 +175,7 @@ describe('createWebCodecsRenderer', () => {
         const noCtxStage = createFakeStage({ canvasContext: () => null });
 
         await expect(
-            createWebCodecsRenderer(
-                'webgpu',
-                noCtxEnv.scope,
-                noCtxStage.port,
-                null
-            )
+            createWebCodecsRenderer('webgpu', noCtxEnv.scope, noCtxStage.port)
         ).rejects.toMatchObject({
             message: 'WebGPU canvas context unavailable',
             name: 'NotSupportedError'
@@ -218,8 +196,7 @@ describe('createWebCodecsRenderer', () => {
         const renderer = await createWebCodecsRenderer(
             'webgpu',
             validEnv.scope,
-            validStage.port,
-            null
+            validStage.port
         );
 
         expect(renderer.kind).toBe('webgpu');
@@ -253,8 +230,7 @@ describe('createWebCodecsRenderer', () => {
         const noUnconfigRenderer = await createWebCodecsRenderer(
             'webgpu',
             noUnconfigEnv.scope,
-            noUnconfigStage.port,
-            null
+            noUnconfigStage.port
         );
 
         noUnconfigRenderer.destroy();
@@ -267,18 +243,13 @@ describe('createWebCodecsRenderer', () => {
         const stage = createFakeStage();
 
         await expect(
-            createWebCodecsRenderer('mstg', noMstg.scope, stage.port, null)
+            createWebCodecsRenderer('mstg', noMstg.scope, stage.port)
         ).rejects.toMatchObject({
             message: 'MediaStreamTrackGenerator unavailable',
             name: 'NotSupportedError'
         });
         await expect(
-            createWebCodecsRenderer(
-                'mstg',
-                noMediaStream.scope,
-                stage.port,
-                null
-            )
+            createWebCodecsRenderer('mstg', noMediaStream.scope, stage.port)
         ).rejects.toMatchObject({
             message: 'MediaStreamTrackGenerator unavailable',
             name: 'NotSupportedError'
@@ -288,8 +259,7 @@ describe('createWebCodecsRenderer', () => {
         const renderer = await createWebCodecsRenderer(
             'mstg',
             env.scope,
-            stage.port,
-            null
+            stage.port
         );
         const gen = env.mstgGenerators[0];
 
@@ -367,8 +337,7 @@ describe('createWebCodecsRenderer', () => {
         const failRenderer = await createWebCodecsRenderer(
             'mstg',
             failEnv.scope,
-            failStage.port,
-            null
+            failStage.port
         );
         const failFrame = createFakeVideoFrame(2);
 
@@ -394,8 +363,7 @@ describe('createWebCodecsRenderer', () => {
         const autoMstg = await createWebCodecsRenderer(
             'auto',
             fullEnv.scope,
-            webglStage.port,
-            null
+            webglStage.port
         );
 
         expect(autoMstg.kind).toBe('mstg');
@@ -405,8 +373,7 @@ describe('createWebCodecsRenderer', () => {
         const autoNoMstgGl = await createWebCodecsRenderer(
             'auto',
             noMstgEnv.scope,
-            webglStage.port,
-            null
+            webglStage.port
         );
 
         expect(autoNoMstgGl.kind).toBe('webgl2');
@@ -416,8 +383,7 @@ describe('createWebCodecsRenderer', () => {
         const autoNoStreamGl = await createWebCodecsRenderer(
             'auto',
             noMediaStreamEnv.scope,
-            webglStage.port,
-            null
+            webglStage.port
         );
 
         expect(autoNoStreamGl.kind).toBe('webgl2');
@@ -429,8 +395,7 @@ describe('createWebCodecsRenderer', () => {
         const autoThrowingMstgGl = await createWebCodecsRenderer(
             'auto',
             throwingMstgEnv.scope,
-            webglStage.port,
-            null
+            webglStage.port
         );
 
         expect(autoThrowingMstgGl.kind).toBe('webgl2');
@@ -440,8 +405,7 @@ describe('createWebCodecsRenderer', () => {
         const auto2d = await createWebCodecsRenderer(
             'auto',
             throwingMstgEnv.scope,
-            fallbackStage.port,
-            null
+            fallbackStage.port
         );
 
         expect(auto2d.kind).toBe('2d');

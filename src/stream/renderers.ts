@@ -161,21 +161,16 @@ function configureWebGl2Texture(
  * be built: nothing else would.
  * @param stage - Stage container port.
  * @param build - Builds the renderer.
- * @param webgpuAdapter - Probed WebGPU adapter metadata.
  * @returns The renderer.
  */
 function onCanvas(
     stage: StreamStagePort,
-    build: (
-        canvas: StreamCanvasHandle,
-        webgpuAdapter: WebGpuAdapterInfo | null
-    ) => StreamFrameRenderer,
-    webgpuAdapter: WebGpuAdapterInfo | null
+    build: (canvas: StreamCanvasHandle) => StreamFrameRenderer
 ): StreamFrameRenderer {
     const canvas = stage.mountCanvas();
 
     try {
-        return build(canvas, webgpuAdapter);
+        return build(canvas);
     } catch (error) {
         canvas.unmount();
         throw error;
@@ -185,13 +180,9 @@ function onCanvas(
 /**
  * Create a desynchronized 2D canvas VideoFrame renderer.
  * @param canvas - Mounted canvas.
- * @param webgpuAdapter - Probed WebGPU adapter metadata.
  * @returns Frozen StreamFrameRenderer.
  */
-function create2dRenderer(
-    canvas: StreamCanvasHandle,
-    webgpuAdapter: WebGpuAdapterInfo | null
-): StreamFrameRenderer {
+function create2dRenderer(canvas: StreamCanvasHandle): StreamFrameRenderer {
     const rawContext = canvas.getContext('2d', {
         alpha: false,
         desynchronized: true
@@ -235,7 +226,7 @@ function create2dRenderer(
             );
             drawn += 1;
         },
-        webgpuAdapter
+        webgpuAdapter: null
     });
 }
 
@@ -244,13 +235,9 @@ function create2dRenderer(
  * reallocates its texture cleanly on coded-dimension switches and releases GPU
  * resources plus WEBGL_lose_context on destroy.
  * @param canvas - Mounted canvas.
- * @param webgpuAdapter - Probed WebGPU adapter metadata.
  * @returns Frozen StreamFrameRenderer.
  */
-function createWebGl2Renderer(
-    canvas: StreamCanvasHandle,
-    webgpuAdapter: WebGpuAdapterInfo | null
-): StreamFrameRenderer {
+function createWebGl2Renderer(canvas: StreamCanvasHandle): StreamFrameRenderer {
     const rawGl = canvas.getContext('webgl2', {
         alpha: false,
         antialias: false,
@@ -343,7 +330,7 @@ function createWebGl2Renderer(
                 drawn += 1;
             }
         },
-        webgpuAdapter
+        webgpuAdapter: null
     });
 }
 
@@ -492,17 +479,14 @@ async function createWebGpuRenderer(
     const device = await adapter.requestDevice();
 
     try {
-        return onCanvas(
-            stage,
-            (canvas, webgpuAdapter) =>
-                buildWebGpuRenderer(
-                    gpu,
-                    readRenderAttachmentUsage(scope.GPUTextureUsage),
-                    device,
-                    canvas,
-                    webgpuAdapter
-                ),
-            readWebGpuAdapterInfo(adapter)
+        return onCanvas(stage, (canvas) =>
+            buildWebGpuRenderer(
+                gpu,
+                readRenderAttachmentUsage(scope.GPUTextureUsage),
+                device,
+                canvas,
+                readWebGpuAdapterInfo(adapter)
+            )
         );
     } catch (error) {
         device.destroy();
@@ -530,13 +514,11 @@ async function closeMstgWriter(writer: StreamMstgWriterLike): Promise<void> {
  * VideoFrame surface pools.
  * @param scope - Injected browser scope.
  * @param stage - Stage container port.
- * @param webgpuAdapter - Probed WebGPU adapter metadata.
  * @returns Frozen StreamFrameRenderer.
  */
 function createMstgRenderer(
     scope: StreamScope,
-    stage: StreamStagePort,
-    webgpuAdapter: WebGpuAdapterInfo | null
+    stage: StreamStagePort
 ): StreamFrameRenderer {
     if (
         !isMstgCtor(scope.MediaStreamTrackGenerator) ||
@@ -618,7 +600,7 @@ function createMstgRenderer(
             inFlightWrites += 1;
             void writeMstgFrame(clone);
         },
-        webgpuAdapter
+        webgpuAdapter: null
     });
 }
 
@@ -627,29 +609,27 @@ function createMstgRenderer(
  * order: MSTG zero-copy hardware overlay, WebGL2, then 2D canvas.
  * @param scope - Injected browser scope.
  * @param stage - Stage container port.
- * @param webgpuAdapter - Probed WebGPU adapter metadata.
  * @returns Frozen StreamFrameRenderer.
  */
 function createAutoRenderer(
     scope: StreamScope,
-    stage: StreamStagePort,
-    webgpuAdapter: WebGpuAdapterInfo | null
+    stage: StreamStagePort
 ): StreamFrameRenderer {
     if (
         isMstgCtor(scope.MediaStreamTrackGenerator) &&
         isMediaStreamCtor(scope.MediaStream)
     ) {
         try {
-            return createMstgRenderer(scope, stage, webgpuAdapter);
+            return createMstgRenderer(scope, stage);
         } catch {
             // Fall through to WebGL2 when video MSTG initialization fails.
         }
     }
 
     try {
-        return onCanvas(stage, createWebGl2Renderer, webgpuAdapter);
+        return onCanvas(stage, createWebGl2Renderer);
     } catch {
-        return onCanvas(stage, create2dRenderer, webgpuAdapter);
+        return onCanvas(stage, create2dRenderer);
     }
 }
 
@@ -660,30 +640,28 @@ function createAutoRenderer(
  * @param kind - Render request (auto, 2d, webgl2, webgpu or mstg).
  * @param scope - Injected browser scope.
  * @param stage - Stage container port.
- * @param webgpuAdapter - Probed WebGPU adapter metadata.
  * @returns Frozen StreamFrameRenderer.
  */
 export async function createWebCodecsRenderer(
     kind: WebCodecsRenderRequest,
     scope: StreamScope,
-    stage: StreamStagePort,
-    webgpuAdapter: WebGpuAdapterInfo | null
+    stage: StreamStagePort
 ): Promise<StreamFrameRenderer> {
     if (kind === 'auto') {
-        return createAutoRenderer(scope, stage, webgpuAdapter);
+        return createAutoRenderer(scope, stage);
     }
 
     if (kind === '2d') {
-        return onCanvas(stage, create2dRenderer, webgpuAdapter);
+        return onCanvas(stage, create2dRenderer);
     }
 
     if (kind === 'webgl2') {
-        return onCanvas(stage, createWebGl2Renderer, webgpuAdapter);
+        return onCanvas(stage, createWebGl2Renderer);
     }
 
     if (kind === 'webgpu') {
         return createWebGpuRenderer(scope, stage);
     }
 
-    return createMstgRenderer(scope, stage, webgpuAdapter);
+    return createMstgRenderer(scope, stage);
 }

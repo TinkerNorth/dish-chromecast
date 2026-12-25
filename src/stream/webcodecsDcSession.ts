@@ -9,7 +9,6 @@ import {
     isEncodedVideoChunkCtor,
     isPeerConnectionCtor,
     isVideoDecoderStatic,
-    probeWebGpuAdapter,
     unsupportedError
 } from './guards';
 import {
@@ -268,15 +267,10 @@ export async function startWebCodecsDcSession(
     request: StreamStartRequest
 ): Promise<StartedStreamSession> {
     const ctors = requireDcCtors(scope, request);
-    const probedAdapter =
-        ctors.renderRequest === 'webgpu'
-            ? null
-            : await probeWebGpuAdapter(scope);
     const renderer = await createWebCodecsRenderer(
         ctors.renderRequest,
         scope,
-        stage,
-        probedAdapter
+        stage
     );
     const clockSync = createClockSync(CLOCK_SYNC_WINDOW);
     const deps: DcDeps = {
