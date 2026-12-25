@@ -142,26 +142,100 @@ function createMeter(limitMs: number): Meter {
     };
 }
 
+/** A page that is open, or opening. */
+interface OpenPage {
+    readonly opening: ReturnType<OpenAppPage>;
+    readonly sessionId: string;
+}
+
+/** Opens and closes pages, one after the other. */
+interface Turns {
+    /** Close the page of a session, or forget that it waits for its turn. */
+    readonly close: (sessionId: string) => void;
+    /** Close the page that is open, and open none after it. */
+    readonly closeAll: () => Promise<void>;
+    /** Open the page of a session, once the one before it has closed. */
+    readonly open: (sessionId: string) => void;
+}
+
+/**
+ * Let one page at a time be open. Each is a browser of its own, and a sender
+ * can ask for one and take it back faster than one opens or closes.
+ * @param begin - Opens the page of a session.
+ * @param end - Closes a page; resolves once its browser is gone.
+ * @param say - Writes a line.
+ * @returns The turns.
+ */
+function createTurns(
+    begin: (sessionId: string) => OpenPage,
+    end: (page: OpenPage) => Promise<void>,
+    say: (text: string) => void
+): Turns {
+    let closing: Promise<void> | null = null;
+    let next: string | null = null;
+    let page: OpenPage | null = null;
+
+    const giveWay = async (last: OpenPage): Promise<void> => {
+        await end(last);
+        closing = null;
+
+        if (next !== null) {
+            page = begin(next);
+            next = null;
+        }
+    };
+    const closeOpen = (): void => {
+        if (page !== null) {
+            closing = giveWay(page);
+            page = null;
+        }
+    };
+
+    return {
+        close: (sessionId): void => {
+            if (sessionId === next) {
+                next = null;
+            } else {
+                closeOpen();
+            }
+        },
+        closeAll: async (): Promise<void> => {
+            next = null;
+            closeOpen();
+            await closing;
+        },
+        open: (sessionId): void => {
+            if (closing === null) {
+                page = begin(sessionId);
+            } else {
+                next = sessionId;
+                say('The receiver opens once the browser before it has closed');
+            }
+        }
+    };
+}
+
 /**
  * Close a page and the browser it is in.
  * @param pageServer - Server of the page.
- * @param sessionId - Its session.
- * @param opening - Resolves with what closes the browser.
+ * @param page - The page.
  * @param say - Writes a line.
  */
 async function closePage(
     pageServer: PageServer,
-    sessionId: string,
-    opening: Promise<() => Promise<void>> | undefined,
+    page: OpenPage,
     say: (text: string) => void
 ): Promise<void> {
+    const { opening, sessionId } = page;
+
+    say('Closing the receiver');
     pageServer.send(sessionId, { type: 'shutdown' }, null);
     pageServer.forget(sessionId);
 
     try {
         const closeBrowser = await opening;
 
-        await closeBrowser?.();
+        await closeBrowser();
     } catch (error) {
         const [why] = errorLines(error);
 
@@ -177,9 +251,7 @@ async function closePage(
  */
 export async function startAppHost(options: AppHostOptions): Promise<AppHost> {
     const { count, launchMs, log, mediaMs, onEvent, openAppPage } = options;
-    const closing = new Set<Promise<void>>();
     const meter = createMeter(mediaMs);
-    const pages = new Map<string, Promise<() => Promise<void>>>();
     let launchTimer: NodeJS.Timeout | undefined;
     let receiverStatus: unknown = null;
     const say = (text: string): void => {
@@ -224,34 +296,38 @@ export async function startAppHost(options: AppHostOptions): Promise<AppHost> {
             onEvent({ sessionId, type: 'AppEnded' });
         }
     };
-    const close = (sessionId: string): void => {
-        const closed = closePage(
-            pageServer,
-            sessionId,
-            pages.get(sessionId),
-            say
-        );
+    const openPage = (sessionId: string): OpenPage => {
+        const opening = openAppPage({
+            linkUrl: pageServer.allow(sessionId),
+            log: (text) => {
+                count('page', text);
+            },
+            onClosed: () => {
+                onEvent({ sessionId, type: 'AppEnded' });
+            },
+            url: pageServer.pageUrl
+        });
 
-        pages.delete(sessionId);
+        say('Opening the receiver');
+        void watchOpening(sessionId, opening);
 
-        say('Closing the receiver');
-        clearTimeout(launchTimer);
-        receiverStatus = null;
-        closing.add(closed);
-        void (async (): Promise<void> => {
-            await closed;
-            closing.delete(closed);
-        })();
+        return { opening, sessionId };
     };
+    const turns = createTurns(
+        openPage,
+        async (page) => closePage(pageServer, page, say),
+        say
+    );
 
     return {
-        close,
+        close: (sessionId): void => {
+            clearTimeout(launchTimer);
+            receiverStatus = null;
+            turns.close(sessionId);
+        },
         closeAll: async (): Promise<void> => {
-            for (const sessionId of [...pages.keys()]) {
-                close(sessionId);
-            }
-
-            await Promise.all(closing);
+            clearTimeout(launchTimer);
+            await turns.closeAll();
             await pageServer.close();
         },
         markGone: pageServer.markGone,
@@ -260,24 +336,12 @@ export async function startAppHost(options: AppHostOptions): Promise<AppHost> {
                 pageServer.ask(sessionId, { id, type: 'media' });
             }),
         open: (sessionId): void => {
-            const opening = openAppPage({
-                linkUrl: pageServer.allow(sessionId),
-                log: (text) => {
-                    count('page', text);
-                },
-                onClosed: () => {
-                    onEvent({ sessionId, type: 'AppEnded' });
-                },
-                url: pageServer.pageUrl
-            });
-
-            say('Opening the receiver');
-            pages.set(sessionId, opening);
+            // Its turn is part of the wait: a browser that hangs holds nobody up.
             launchTimer = setTimeout(() => {
                 say('The receiver did not start in time');
                 onEvent({ sessionId, type: 'AppEnded' });
             }, launchMs);
-            void watchOpening(sessionId, opening);
+            turns.open(sessionId);
         },
         receiverStatus: () => receiverStatus,
         send: pageServer.send,

@@ -60,6 +60,7 @@ beforeAll(async () => {
 }, 30_000);
 
 afterEach(async () => {
+    vi.useRealTimers();
     vi.restoreAllMocks();
 
     for (const cleanup of cleanups.splice(0).reverse()) {
@@ -1063,6 +1064,294 @@ describe('bridge', () => {
         expect(page.closes).toBe(1);
         await setup.sender.closed;
         await expect(status(setup.bridge)).rejects.toThrow('fetch failed');
+    });
+
+    describe('one browser at a time', () => {
+        interface SlowBrowser {
+            /** Let it open, or let it go once it was told to close. */
+            readonly go: () => void;
+            readonly mostOpen: () => number;
+            /** Browsers that are open, opening or closing. */
+            readonly open: () => number;
+            readonly pages: readonly FakePage[];
+        }
+
+        /**
+         * Start a bridge whose browser opens and closes only when the test
+         * says so.
+         * @param timing - Timing to change.
+         * @returns The bridge and its browser.
+         */
+        async function setUpSlowly(
+            timing: Partial<BridgeDependencies['timing']> = {}
+        ): Promise<Setup & { readonly browser: SlowBrowser }> {
+            const pages: FakePage[] = [];
+            const waiting: (() => void)[] = [];
+            let isOver = false;
+            let open = 0;
+            let most = 0;
+            const turn = async (): Promise<void> =>
+                new Promise((resolve) => {
+                    if (isOver) {
+                        resolve();
+                    } else {
+                        waiting.push(resolve);
+                    }
+                });
+            const openAppPage: OpenAppPage = async (app) => {
+                pages.push(new FakePage(app));
+                open += 1;
+                most = Math.max(most, open);
+                await turn();
+
+                return async (): Promise<void> => {
+                    await turn();
+                    open -= 1;
+                };
+            };
+            const setup = await setUp({
+                openAppPage,
+                timing: { ...DEFAULT_TIMING, ...timing }
+            });
+
+            cleanups.push(async () => {
+                isOver = true;
+
+                for (const resolve of waiting.splice(0)) {
+                    resolve();
+                }
+
+                return Promise.resolve();
+            });
+
+            return {
+                ...setup,
+                browser: {
+                    go: (): void => {
+                        waiting.shift()?.();
+                    },
+                    mostOpen: () => most,
+                    open: () => open,
+                    pages
+                }
+            };
+        }
+
+        /**
+         * Ask for the app, or for its end.
+         * @param sender - Connected sender.
+         * @param type - LAUNCH or STOP.
+         * @param requestId - Id of the request.
+         */
+        function ask(
+            sender: CastClient,
+            type: 'LAUNCH' | 'STOP',
+            requestId: number
+        ): void {
+            sender.send('receiver-0', NAMESPACE.RECEIVER, {
+                requestId,
+                type,
+                ...(type === 'LAUNCH' ? { appId: APP_ID } : {})
+            });
+        }
+
+        /**
+         * Let every browser open and close until nothing is left to do.
+         * @param browser - Slow browser.
+         * @param isDone - Tells whether what the test waits for is there.
+         */
+        async function goUntil(
+            browser: SlowBrowser,
+            isDone: () => boolean
+        ): Promise<void> {
+            await eventually(() => {
+                if (!isDone()) {
+                    browser.go();
+                }
+
+                expect(isDone()).toBe(true);
+            });
+        }
+
+        test('500 times LAUNCH and STOP opens one, and closes it', async () => {
+            const { bridge, browser, sender } = await setUpSlowly();
+
+            for (let pair = 0; pair < 500; pair += 1) {
+                ask(sender, 'LAUNCH', 2 * pair + 1);
+                ask(sender, 'STOP', 2 * pair + 2);
+            }
+
+            await sender.settled();
+            expect(browser.mostOpen()).toBe(1);
+            await goUntil(browser, () => browser.open() === 0);
+            await sender.settled();
+            expect(browser.pages).toHaveLength(1);
+            expect(await status(bridge)).toMatchObject({ app: null });
+            expect(
+                sender.received.filter(
+                    ({ body }) => body['reason'] === 'CANCELLED'
+                )
+            ).toHaveLength(500);
+        });
+
+        test('500 times LAUNCH and STOP and a last LAUNCH leaves the app running', async () => {
+            const { bridge, browser, log, sender } = await setUpSlowly();
+
+            for (let pair = 0; pair < 500; pair += 1) {
+                ask(sender, 'LAUNCH', 2 * pair + 1);
+                ask(sender, 'STOP', 2 * pair + 2);
+            }
+
+            ask(sender, 'LAUNCH', 1001);
+            await sender.settled();
+            expect(browser.pages).toHaveLength(1);
+            expect(await status(bridge)).toMatchObject({
+                app: { state: 'launching' }
+            });
+            expect(log).toHaveBeenCalledWith(
+                'The receiver opens once the browser before it has closed'
+            );
+            await goUntil(browser, () => browser.pages.length === 2);
+
+            const page = browser.pages[1] ?? expect.fail('no second page');
+
+            expect(await page.connect()).toBe(101);
+            page.tell({ namespaces: [APP_NAMESPACE], type: 'started' });
+            await sender.receive(
+                ({ body }) =>
+                    body['type'] === 'RECEIVER_STATUS' &&
+                    body['requestId'] === 1001
+            );
+            expect(browser.mostOpen()).toBe(1);
+            expect(browser.open()).toBe(1);
+            expect(browser.pages).toHaveLength(2);
+        });
+
+        test('LAUNCH and STOP that meet it opening, open and closing never open two', async () => {
+            const { browser, sender } = await setUpSlowly();
+
+            for (let round = 0; round < 60; round += 1) {
+                ask(sender, 'LAUNCH', 2 * round);
+
+                if (round % 2 === 0) {
+                    await sender.settled();
+                }
+
+                for (let step = 0; step < round % 5; step += 1) {
+                    browser.go();
+                }
+
+                ask(sender, 'STOP', 2 * round + 1);
+
+                if (round % 3 === 0) {
+                    await sender.settled();
+                }
+            }
+
+            await sender.settled();
+            await goUntil(browser, () => browser.open() === 0);
+            expect(browser.pages.length).toBeGreaterThan(5);
+            expect(browser.mostOpen()).toBe(1);
+        });
+
+        test('a launch waits for the one before it no longer than any other, and opens nothing after that', async () => {
+            const { browser, sender } = await setUpSlowly({ launchMs: 100 });
+
+            ask(sender, 'LAUNCH', 1);
+            ask(sender, 'STOP', 2);
+            ask(sender, 'LAUNCH', 3);
+            expect(
+                await sender.receive(
+                    ({ body }) =>
+                        body['type'] === 'LAUNCH_ERROR' &&
+                        body['requestId'] === 3
+                )
+            ).toMatchObject({ body: { reason: 'SYSTEM_ERROR' } });
+            await goUntil(browser, () => browser.open() === 0);
+            await sender.settled();
+            expect(browser.pages).toHaveLength(1);
+        });
+
+        test('nothing opens any more once the stand-in ends', async () => {
+            const { bridge, browser, sender } = await setUpSlowly();
+
+            ask(sender, 'LAUNCH', 1);
+            ask(sender, 'STOP', 2);
+            ask(sender, 'LAUNCH', 3);
+            await sender.settled();
+
+            const ended = bridge.close();
+
+            await sender.closed;
+            await goUntil(browser, () => browser.open() === 0);
+            await ended;
+            expect(browser.pages).toHaveLength(1);
+        });
+
+        test('the stand-in has ended only once the browser is gone', async () => {
+            let isGone = false;
+            const setup = await setUp({
+                openAppPage: async (app) => {
+                    const page = new FakePage(app);
+
+                    await page.connect();
+                    page.tell({ namespaces: [APP_NAMESPACE], type: 'started' });
+
+                    return async (): Promise<void> => {
+                        await new Promise((resolve) => {
+                            setTimeout(resolve, 50);
+                        });
+                        isGone = true;
+                    };
+                }
+            });
+
+            ask(setup.sender, 'LAUNCH', 1);
+            await setup.sender.receive(
+                ({ body }) =>
+                    body['type'] === 'RECEIVER_STATUS' &&
+                    body['requestId'] === 1
+            );
+            await setup.bridge.close();
+            expect(isGone).toBe(true);
+        });
+
+        test('a launch that was stopped is not called late afterwards', async () => {
+            vi.useFakeTimers({ toFake: ['clearTimeout', 'setTimeout'] });
+
+            const { log, sender } = await setUpSlowly();
+
+            ask(sender, 'LAUNCH', 1);
+            ask(sender, 'STOP', 2);
+            await sender.settled();
+            vi.advanceTimersByTime(20_000);
+            expect(log).not.toHaveBeenCalledWith(
+                'The receiver did not start in time'
+            );
+        });
+
+        test('no timer keeps the stand-in alive once it has ended while the app opens', async () => {
+            vi.useFakeTimers({
+                toFake: [
+                    'clearInterval',
+                    'clearTimeout',
+                    'setInterval',
+                    'setTimeout'
+                ]
+            });
+
+            const { bridge, browser, sender } = await setUpSlowly();
+
+            ask(sender, 'LAUNCH', 1);
+            await sender.settled();
+
+            const ended = bridge.close();
+
+            await sender.closed;
+            await goUntil(browser, () => browser.open() === 0);
+            await ended;
+            expect(vi.getTimerCount()).toBe(0);
+        });
     });
 
     test('says which port is taken and leaves nothing running', async () => {
