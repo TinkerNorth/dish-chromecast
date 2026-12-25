@@ -45,7 +45,7 @@ What goes where `[wire-coordinated]`:
 
 Nothing keeps the order between the two channels. The receiver holds a delta back while an older frame is still arriving, but it does not wait for a frame of which nothing has come yet: the picture then stands still until the next keyframe. A sender that keeps the first of its [duties](#duties) begins a frame only when the one before it has left, so this takes a lost packet at that very moment.
 
-A sender may also open one channel of each label itself. The receiver then listens to its own and to the sender's, and closes any further one. A video channel that keeps no order, or has a limit on what it sends again, counts as one that can lose a frame.
+A sender may also open one channel of each label itself. The receiver then listens to its own and to the sender's, and closes any further one. With two `video` channels, send all descriptions and keyframes on the same one: on two they overtake each other, and a keyframe is decoded with the description of another. A video channel that keeps no order, or has a limit on what it sends again, counts as one that can lose a frame.
 
 ## Messages
 
