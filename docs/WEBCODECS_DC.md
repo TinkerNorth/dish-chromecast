@@ -21,7 +21,9 @@ Send `STREAM_START` with `mode` `webcodecs-dc`. A field left out has its default
 | `dcAudio`          | `false`     | Nothing: it belongs to `webrtc-media`                                                                                       |
 | `hintMs`           | `null`      | Nothing: it belongs to `webrtc-media`                                                                                       |
 
-The SDP of `STREAM_OFFER` has one `m=application` section and nothing else. Answer it with `STREAM_ANSWER`, exchange `STREAM_ICE`, and wait for the channels to open. The first frame is a keyframe, and it has to be on the screen within 12 seconds of `STREAM_START`.
+The SDP of `STREAM_OFFER` has one `m=application` section and nothing else. Answer it with `STREAM_ANSWER`, exchange `STREAM_ICE`, and wait until the channels are open and the first ping has come on `clock`. The first frame is a keyframe, and it has to be on the screen within 12 seconds of `STREAM_START`.
+
+Do wait for that ping. What a sender sends in the moment a channel opens arrives, but Chromium can go on counting it in the `bufferedAmount` of that channel until the next message goes out on it. A sender that keeps the first of its [duties](#duties) would wait for that and never send again.
 
 ## Channels
 
