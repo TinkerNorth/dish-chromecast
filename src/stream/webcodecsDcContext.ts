@@ -21,6 +21,12 @@ import type {
     StreamVideoFrameLike
 } from './types';
 
+/**
+ * How long a video frame that is not complete is wanted. The lossy channel
+ * resends what is lost for as long, and the reassembler waits for as long.
+ */
+export const FRAME_WANTED_MS = 80;
+
 export interface InFlightDecodeMeta {
     readonly arrivalMs: number;
     readonly decodeStartMs: number;

@@ -12,7 +12,7 @@ import { takeRemoteChannels } from './peerControl';
 import { FRAME_CHECK_INTERVAL_MS } from './sessionHealth';
 import { breakChain, sendOwedKeyframeRequest } from './webcodecsDcChain';
 import { onCompleteFrame } from './webcodecsDcConfig';
-import type { DcContext } from './webcodecsDcContext';
+import { FRAME_WANTED_MS, type DcContext } from './webcodecsDcContext';
 import type { StreamDataChannelLike, StreamPeerConnectionLike } from './types';
 
 const CLOCK_BURST_COUNT = 16;
@@ -334,8 +334,14 @@ export function openDcChannels(
 
     attachVideo(pc.createDataChannel('video', { ordered: true }));
 
+    // In order: a delta is decoded after the one before it in any case.
     if (ctx.request.unorderedVideo) {
-        attachVideo(pc.createDataChannel('video-u', unordered));
+        attachVideo(
+            pc.createDataChannel('video-u', {
+                maxPacketLifeTime: FRAME_WANTED_MS,
+                ordered: true
+            })
+        );
     }
 
     attachClock(pc.createDataChannel('clock', unordered));

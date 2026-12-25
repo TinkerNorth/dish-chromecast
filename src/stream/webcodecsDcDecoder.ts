@@ -11,6 +11,7 @@ import { breakChain } from './webcodecsDcChain';
 import {
     closeDecoderSafely,
     createDcState,
+    FRAME_WANTED_MS,
     type DcContext,
     type DcDecoderEvents,
     type DcDeps,
@@ -36,7 +37,6 @@ const KEYFRAME_MIN_INTERVAL_MS = 250;
 const MAX_DECODER_RECOVERIES = 5;
 const MAX_IN_FLIGHT_DECODE = 120;
 const METRIC_WINDOW_SIZE = 256;
-const REASSEMBLER_MAX_AGE_MS = 80;
 const REASSEMBLER_MAX_PENDING = 32;
 
 /**
@@ -236,7 +236,7 @@ export function createDcContext(deps: DcDeps): DcContext {
         rafTracker: createRafTracker(deps.scope),
         reassembler: createFrameReassembler(
             REASSEMBLER_MAX_PENDING,
-            REASSEMBLER_MAX_AGE_MS
+            FRAME_WANTED_MS
         ),
         state: createDcState(
             deps.request.videoSyncDelayMs,

@@ -332,6 +332,7 @@ export interface StreamPeerConnectionLike {
     readonly createDataChannel: (
         label: string,
         init?: {
+            readonly maxPacketLifeTime?: number;
             readonly maxRetransmits?: number;
             readonly ordered?: boolean;
         }

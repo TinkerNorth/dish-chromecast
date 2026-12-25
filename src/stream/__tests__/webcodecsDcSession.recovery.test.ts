@@ -12,7 +12,7 @@ import { startWebCodecsDcSession } from '../webcodecsDcSession';
 import { flush } from './webcodecsDcSession.helpers';
 
 describe('startWebCodecsDcSession', () => {
-    test('creates unordered video-u DC, emits rate-limited STREAM_KEYFRAME on timeout/error, resolves auto render to mstg and handles DESC switches cleanly', async () => {
+    test('creates a video-u DC that resends for 80 ms, emits rate-limited STREAM_KEYFRAME on timeout/error, resolves auto render to mstg and handles DESC switches cleanly', async () => {
         const stage = createFakeStage();
         const keyframeRequests: StreamKeyframeOutgoing[] = [];
         const env = createFakeStreamEnv();
@@ -40,7 +40,10 @@ describe('startWebCodecsDcSession', () => {
         const videoUDc = pc?.channels.find((ch) => ch.label === 'video-u');
 
         expect(videoDc?.init).toEqual({ ordered: true });
-        expect(videoUDc?.init).toEqual({ maxRetransmits: 0, ordered: false });
+        expect(videoUDc?.init).toEqual({
+            maxPacketLifeTime: 80,
+            ordered: true
+        });
 
         // Accept remote 'video-u' channel as well.
         const remoteVideoUDc = createFakeDataChannel('video-u', 'open');
