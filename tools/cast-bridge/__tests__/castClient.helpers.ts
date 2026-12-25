@@ -6,7 +6,7 @@ import {
     type CastMessage,
     type CastPayload
 } from '../castMessage.ts';
-import { NAMESPACE } from '../deviceModel.ts';
+import { NAMESPACE, PLATFORM_ID } from '../deviceModel.ts';
 import { createFrameReader, encodeFrame } from '../frames.ts';
 
 const WAIT_MS = 15_000;
@@ -37,6 +37,11 @@ export interface CastClient {
         namespace: string,
         bytes: Uint8Array
     ) => void;
+    /**
+     * Resolves once the bridge has handled all that was sent before, or has
+     * hung up: it answers a heartbeat in its turn.
+     */
+    readonly settled: () => Promise<void>;
     readonly socket: TLSSocket;
 }
 
@@ -77,6 +82,7 @@ export async function connectCastClient(
     const reader = createFrameReader();
     const received: ReceivedJson[] = [];
     const waiting = new Set<() => void>();
+    let asked = 0;
     const closed = new Promise<void>((resolve) => {
         socket.on('close', () => {
             resolve();
@@ -142,38 +148,58 @@ export async function connectCastClient(
     });
     await once(socket, 'secureConnect');
 
+    const receive: CastClient['receive'] = async (matches) =>
+        new Promise((resolve, reject) => {
+            const timer = setTimeout(() => {
+                waiting.delete(check);
+                reject(
+                    new Error(
+                        `No such message among ${JSON.stringify(received)}`
+                    )
+                );
+            }, WAIT_MS);
+            const check = (): void => {
+                const found = received.find(matches);
+
+                if (found !== undefined) {
+                    clearTimeout(timer);
+                    waiting.delete(check);
+                    resolve(found);
+                }
+            };
+
+            waiting.add(check);
+            check();
+        });
+
     return {
         close: (): void => {
             socket.end();
         },
         closed,
-        receive: async (matches): Promise<ReceivedJson> =>
-            new Promise((resolve, reject) => {
-                const timer = setTimeout(() => {
-                    waiting.delete(check);
-                    reject(
-                        new Error(
-                            `No such message among ${JSON.stringify(received)}`
-                        )
-                    );
-                }, WAIT_MS);
-                const check = (): void => {
-                    const found = received.find(matches);
-
-                    if (found !== undefined) {
-                        clearTimeout(timer);
-                        waiting.delete(check);
-                        resolve(found);
-                    }
-                };
-
-                waiting.add(check);
-                check();
-            }),
+        receive,
         received,
         send,
         sendBytes: (to, namespace, bytes): void => {
             sendPayload(to, namespace, { bytes, kind: 'binary' });
+        },
+        settled: async (): Promise<void> => {
+            const isAnswer = ({ body }: ReceivedJson): boolean =>
+                body['type'] === 'PONG';
+
+            asked += 1;
+
+            const turn = asked;
+
+            send(PLATFORM_ID, NAMESPACE.HEARTBEAT, { type: 'PING' });
+            await Promise.race([
+                closed,
+                receive(
+                    (message) =>
+                        isAnswer(message) &&
+                        received.filter(isAnswer).length >= turn
+                )
+            ]);
         },
         socket
     };

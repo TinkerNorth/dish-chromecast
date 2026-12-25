@@ -5,6 +5,7 @@ import { DNS_TYPE } from '../dns.ts';
 import { startMdnsResponder } from '../mdnsResponder.ts';
 import { openMulticastSocket } from '../multicastSocket.ts';
 import { queryPacket, SERVICE } from './dns.helpers.ts';
+import { eventually } from './eventually.helpers.ts';
 import { GROUP, IDENTITY, LOOPBACK, respond } from './mdns.helpers.ts';
 
 /** A second question whose label is 63 bytes of 0xFF: not text in any way. */
@@ -39,7 +40,7 @@ describe('mDNS responder', () => {
             [LOOPBACK, GROUP],
             ['192.0.2.7', GROUP]
         ]);
-        await vi.waitFor(() => {
+        await eventually(() => {
             expect(sent).toHaveLength(4);
         });
         update(null);
@@ -238,7 +239,7 @@ describe('mDNS responder', () => {
             peer.send(datagram, ports[0] ?? 0, LOOPBACK);
         }
 
-        await vi.waitFor(() => {
+        await eventually(() => {
             expect(answers).toEqual([5, 77]);
         });
         peer.close();

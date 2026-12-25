@@ -1,13 +1,18 @@
+import { subscribe, unsubscribe } from 'node:diagnostics_channel';
 import { request } from 'node:http';
 import { Socket } from 'node:net';
 import type { Duplex } from 'node:stream';
 import type { AppPage } from '../appHost.ts';
 import { clientFrame } from './webSocket.helpers.ts';
 
+/** Node names every socket a server of this process takes here. */
+const SERVER_SOCKETS = 'net.server.socket';
+
 /** A receiver page without a browser: the test speaks for it. */
 export class FakePage {
     public readonly app: AppPage;
     public closes = 0;
+    private bridgeEnd: Socket | null = null;
     private received = Buffer.alloc(0);
     private socket: Duplex | null = null;
 
@@ -26,6 +31,17 @@ export class FakePage {
         withKey = true
     ): Promise<number> {
         const url = this.app.linkUrl.replace(/^ws:/u, 'http:');
+        const taken: Socket[] = [];
+        const remember = (event: unknown): void => {
+            const socket: unknown = Reflect.get(Object(event), 'socket');
+
+            if (socket instanceof Socket) {
+                taken.push(socket);
+            }
+        };
+
+        subscribe(SERVER_SOCKETS, remember);
+
         const handshake = request(url, {
             headers: {
                 Connection: 'Upgrade',
@@ -35,9 +51,15 @@ export class FakePage {
             }
         });
 
-        return new Promise((resolve) => {
+        const status = await new Promise<number>((resolve) => {
             handshake.on('upgrade', (response, socket) => {
                 this.socket = socket;
+                this.bridgeEnd =
+                    taken.find(
+                        ({ remotePort }) =>
+                            socket instanceof Socket &&
+                            remotePort === socket.localPort
+                    ) ?? null;
                 socket.on('data', (chunk: Buffer) => {
                     this.received = Buffer.concat([this.received, chunk]);
                 });
@@ -50,6 +72,10 @@ export class FakePage {
             });
             handshake.end();
         });
+
+        unsubscribe(SERVER_SOCKETS, remember);
+
+        return status;
     }
 
     /**
@@ -68,14 +94,22 @@ export class FakePage {
         this.socket?.write(bytes);
     }
 
-    /** Stop reading, as a page that hangs does. */
-    public pause(): void {
-        this.socket?.pause();
+    /**
+     * Take nothing more, as a page that hangs does once every buffer between it
+     * and the bridge is full. How much those hold is different on each system,
+     * so the bridge's own end of the link keeps back what is written to it.
+     */
+    public jam(): void {
+        if (this.bridgeEnd === null) {
+            throw new Error('This page has no link to the bridge');
+        }
+
+        this.bridgeEnd.cork();
     }
 
-    /** Read again. */
-    public resume(): void {
-        this.socket?.resume();
+    /** Take what was kept back, and read on. */
+    public release(): void {
+        this.bridgeEnd?.uncork();
     }
 
     /** Drop the connection without a word. */

@@ -31,6 +31,7 @@ import { MAX_LOG_LINE_LENGTH } from '../limits.ts';
 import { parseOptions } from '../options.ts';
 import { protobufFields, refuseAnswer } from './authVerifier.helpers.ts';
 import { connectCastClient, type CastClient } from './castClient.helpers.ts';
+import { eventually } from './eventually.helpers.ts';
 import { FakePage } from './fakePage.helpers.ts';
 import { clientFrame } from './webSocket.helpers.ts';
 
@@ -177,7 +178,7 @@ async function launch(
         requestId: 1,
         type: 'LAUNCH'
     });
-    await vi.waitFor(() => {
+    await eventually(() => {
         expect(pages).toHaveLength(before + 1);
     });
 
@@ -200,7 +201,7 @@ describe('bridge', () => {
     test('shows an idle device on its status page, and nothing on other paths', async () => {
         const { bridge } = await setUp();
 
-        await vi.waitFor(async () => {
+        await eventually(async () => {
             expect(await status(bridge)).toMatchObject({
                 app: null,
                 connections: ['connection-1'],
@@ -221,13 +222,15 @@ describe('bridge', () => {
     });
 
     test('launches, relays both ways, keeps the last STATUS, measures and stops', async () => {
-        const setup = await setUp();
+        const setup = await setUp({
+            timing: { ...DEFAULT_TIMING, mediaMs: 60_000 }
+        });
         const { bridge, pages, sender } = setup;
         const { page, sessionId } = await launch(setup);
 
         sender.send(sessionId, NAMESPACE.CONNECTION, { type: 'CONNECT' });
         sender.send(sessionId, APP_NAMESPACE, { type: 'PING' });
-        await vi.waitFor(() => {
+        await eventually(() => {
             expect(page.heard()).toContain('"data":{"type":"PING"}');
         });
         page.tell({ text: 'Ready', type: 'applicationState' });
@@ -250,7 +253,7 @@ describe('bridge', () => {
 
         const reading = status(bridge);
 
-        await vi.waitFor(() => {
+        await eventually(() => {
             expect(page.heard()).toContain('"type":"media"');
         });
 
@@ -275,10 +278,10 @@ describe('bridge', () => {
             type: 'STOP'
         });
         await sender.receive(({ body }) => body['requestId'] === 2);
-        await vi.waitFor(() => {
+        await eventually(() => {
             expect(pages[0]?.closes).toBe(1);
+            expect(page.heard()).toContain('{"type":"shutdown"}');
         });
-        expect(page.heard()).toContain('{"type":"shutdown"}');
         expect(await status(bridge)).toMatchObject({
             app: null,
             media: null,
@@ -292,7 +295,7 @@ describe('bridge', () => {
         await launch(setup);
         expect(await status(setup.bridge)).toMatchObject({ media: null });
         setup.sender.send('nobody', APP_NAMESPACE, {});
-        await vi.waitFor(() => {
+        await eventually(() => {
             expect(setup.log).toHaveBeenCalledWith(
                 expect.stringContaining('dropped a message from sender-0')
             );
@@ -341,7 +344,7 @@ describe('bridge', () => {
                 body['requestId'] === 0 &&
                 !JSON.stringify(body).includes('applications')
         );
-        await vi.waitFor(() => {
+        await eventually(() => {
             expect(page.closes).toBe(1);
         });
     });
@@ -361,7 +364,7 @@ describe('bridge', () => {
                 ({ body }) => body['type'] === 'LAUNCH_ERROR'
             )
         ).toMatchObject({ body: { reason: 'SYSTEM_ERROR', requestId: 1 } });
-        await vi.waitFor(() => {
+        await eventually(() => {
             expect(failing.log).toHaveBeenCalledWith(
                 'The receiver page is gone already: Error: no browser'
             );
@@ -376,17 +379,27 @@ describe('bridge', () => {
             requestId: 1,
             type: 'LAUNCH'
         });
-        await vi.waitFor(async () => {
-            expect(await status(slow.bridge)).toMatchObject({
-                app: { state: 'launching' }
-            });
-        });
         await slow.sender.receive(
             ({ body }) => body['type'] === 'LAUNCH_ERROR'
         );
         expect(slow.log).toHaveBeenCalledWith(
             'The receiver did not start in time'
         );
+    });
+
+    test('says that the app is launching for as long as its page has not started', async () => {
+        const { bridge, sender } = await setUp();
+
+        sender.send('receiver-0', NAMESPACE.RECEIVER, {
+            appId: APP_ID,
+            requestId: 1,
+            type: 'LAUNCH'
+        });
+        await sender.settled();
+        expect(await status(bridge)).toMatchObject({
+            app: { senders: [], state: 'launching', statusText: '' },
+            media: null
+        });
     });
 
     test('serves the built files and lets only the launched page connect, once', async () => {
@@ -399,7 +412,7 @@ describe('bridge', () => {
         expect((await fetch(new URL('/none.js', url))).status).toBe(404);
         expect(await page.connect()).toBe(403);
         page.app.onClosed();
-        await vi.waitFor(() => {
+        await eventually(() => {
             expect(page.closes).toBe(1);
         });
         expect(await page.connect()).toBe(403);
@@ -408,7 +421,7 @@ describe('bridge', () => {
             requestId: 5,
             type: 'LAUNCH'
         });
-        await vi.waitFor(() => {
+        await eventually(() => {
             expect(pages).toHaveLength(2);
         });
         expect(await pages[1]?.connect('https://example.com')).toBe(403);
@@ -438,7 +451,7 @@ describe('bridge', () => {
         const destroy = vi.spyOn(Socket.prototype, 'destroy');
 
         page.vanish();
-        await vi.waitFor(() => {
+        await eventually(() => {
             expect(page.closes).toBe(1);
         });
 
@@ -460,7 +473,7 @@ describe('bridge', () => {
         const { log, sender } = await setUp();
 
         sender.send('app\u001b[2J', 'evil\r\nfaked line\u0007\u009b\u202e', {});
-        await vi.waitFor(() => {
+        await eventually(() => {
             expect(log).toHaveBeenCalledWith(
                 'connection-1: dropped a message from sender-0 to app\\u{1b}[2J on evil\\u{d}\\u{a}faked line\\u{7}\\u{9b}\\u{202e}: an id is longer than 128 characters or not printable ASCII'
             );
@@ -494,109 +507,98 @@ describe('bridge', () => {
         return client;
     }
 
-    test('drops the sender that filled the queue of a page that does not read, not the one that sends next', async () => {
+    test('drops the sender that filled the queue of a page that does not read, and nobody else', async () => {
         const setup = await setUp();
         const { bridge, log, sender: flooder } = setup;
         const { page, sessionId } = await launch(setup);
 
         flooder.send(sessionId, NAMESPACE.CONNECTION, { type: 'CONNECT' });
+        await flooder.settled();
 
         const owner = await joinApp(bridge, sessionId);
 
-        await vi.waitFor(() => {
-            expect(page.heard()).toContain(
-                '"senderId":"connection-2:sender-0"'
-            );
-        });
-        page.pause();
+        page.jam();
+        owner.send(sessionId, APP_NAMESPACE, { candidate: 1 });
+        await owner.settled();
 
-        let sent = 0;
-
-        // The owner sends on after the queue was full, and only the flooder pays.
-        for (let after = 0; after < 5;) {
-            for (let count = 0; count < 20; count += 1) {
-                flooder.send(sessionId, APP_NAMESPACE, {
-                    text: 'x'.repeat(3000)
-                });
-            }
-
-            sent += 1;
-            owner.send(sessionId, APP_NAMESPACE, {
-                candidate: sent,
-                text: 'x'.repeat(10_000)
+        // More than the queue and the link hold together, on any system.
+        for (let count = 0; count < 40; count += 1) {
+            flooder.send(sessionId, APP_NAMESPACE, {
+                text: 'x'.repeat(60_000)
             });
-            await new Promise(setImmediate);
-            after += flooder.socket.destroyed ? 1 : 0;
+            await flooder.settled();
         }
 
+        await flooder.closed;
+        owner.send(sessionId, APP_NAMESPACE, { candidate: 2 });
+        await owner.settled();
         expect(owner.socket.destroyed).toBe(false);
         expect(log).toHaveBeenCalledWith(
             'connection-1: dropped, as it has the most waiting for a page that does not keep up'
         );
-        await vi.waitFor(async () => {
+        await eventually(async () => {
             expect(await status(bridge)).toMatchObject({
                 app: { senders: ['connection-2:sender-0'], state: 'running' },
                 counts: { floodedPage: 1 }
             });
         });
-
-        page.resume();
-        await vi.waitFor(() => {
-            expect(page.heard()).toContain(`"candidate":${sent},`);
+        page.release();
+        await eventually(() => {
+            expect(page.heard()).toMatch(/candidate\W+2/u);
         });
         expect(page.heard()).toContain(
             '"reason":"unknown","senders":["connection-2:sender-0"]'
         );
-        expect(page.heard().match(/"candidate"/gu)).toHaveLength(sent);
+        expect(page.heard().match(/candidate/gu)).toHaveLength(2);
     });
 
-    test('a sender of small messages outlives six that flood and come back', async () => {
+    test('tells the page who is left when what a sender that hung up left behind is thrown away', async () => {
         const setup = await setUp();
         const { bridge, sender } = setup;
         const { page, sessionId } = await launch(setup);
-        let sent = 0;
-        let drops = 0;
 
         sender.send(sessionId, NAMESPACE.CONNECTION, { type: 'CONNECT' });
-        page.pause();
+        await sender.settled();
 
-        const isOver = (): boolean => drops >= 10;
-        const flood = async (): Promise<void> => {
-            const flooder = await joinApp(bridge, sessionId);
+        const guest = await joinApp(bridge, sessionId);
 
-            while (!flooder.socket.destroyed && !isOver()) {
-                for (let count = 0; count < 10; count += 1) {
-                    flooder.send(sessionId, APP_NAMESPACE, {
-                        text: 'x'.repeat(3000 + 500 * count)
-                    });
-                }
+        await guest.settled();
+        page.jam();
 
-                sent += 1;
-                sender.send(sessionId, APP_NAMESPACE, {
-                    small: sent,
-                    text: 'x'.repeat(3000)
-                });
-                await new Promise(setImmediate);
-            }
+        for (let count = 0; count < 5; count += 1) {
+            guest.send(sessionId, APP_NAMESPACE, { text: 'x'.repeat(60_000) });
+        }
 
-            flooder.socket.destroy();
-            drops += 1;
-
-            if (!isOver()) {
-                await flood();
-            }
-        };
-
-        await Promise.all(Array.from({ length: 6 }, flood));
-        page.resume();
-        await vi.waitFor(() => {
-            expect(page.heard()).toContain(`"small":${sent},`);
+        await guest.settled();
+        guest.socket.destroy();
+        await eventually(async () => {
+            expect(await status(bridge)).toHaveProperty(
+                'connections.length',
+                1
+            );
         });
-        expect(sender.socket.destroyed).toBe(false);
-        expect(page.heard().match(/"small"/gu)).toHaveLength(sent);
-    }, 30_000);
 
-    test('senders that hang up all together do not close a page that does not read', async () => {
+        // Together it is too much, and the sender that is there does not pay.
+        for (let count = 0; count < 17; count += 1) {
+            sender.send(sessionId, APP_NAMESPACE, {
+                text: 'y'.repeat(58_000)
+            });
+        }
+
+        await sender.settled();
+        expect(sender.socket.destroyed).toBe(false);
+        page.release();
+        await eventually(() => {
+            expect(page.heard().match(/y{58000}/gu)).toHaveLength(17);
+        });
+        expect(page.heard().match(/"reason":[^\]]+\]/gu)).toEqual([
+            '"reason":"unknown","senders":["connection-1:sender-0"]'
+        ]);
+        // What its link had taken by then is all that is left of the guest.
+        expect(page.heard().match(/x{60000}/gu)?.length).toBeLessThan(5);
+    });
+
+    test('senders that come and hang up again and again do not close a page that does not read', async () => {
         const setup = await setUp();
         const { bridge, log, sender } = setup;
         const { page, sessionId } = await launch(setup);
@@ -604,89 +606,128 @@ describe('bridge', () => {
 
         sender.send(sessionId, NAMESPACE.CONNECTION, { type: 'CONNECT' });
 
-        for (let round = 0; round < 7; round += 1) {
-            crowd.push(
-                await joinApp(
-                    bridge,
-                    sessionId,
-                    Array.from({ length: 7 }, (_value, index) =>
-                        `${index}`.padEnd(128, '"')
-                    )
+        // They stay, so that every list of those that are left is long.
+        for (let count = 0; count < 9; count += 1) {
+            const client = await joinApp(
+                bridge,
+                sessionId,
+                Array.from({ length: 7 }, (_value, index) =>
+                    `${index}`.padEnd(128, '"')
                 )
             );
+
+            await client.settled();
+            crowd.push(client);
         }
 
-        await vi.waitFor(async () => {
-            expect(await status(bridge)).toMatchObject({
-                app: { senders: { length: 50 } }
-            });
-        });
-        page.pause();
+        await sender.settled();
+        page.jam();
 
-        for (let count = 0; count < 17; count += 1) {
+        for (let count = 0; count < 15; count += 1) {
             sender.send(sessionId, APP_NAMESPACE, { text: 'x'.repeat(58_000) });
         }
+
+        await sender.settled();
+
+        // Together they leave more behind than may wait for the page at all.
+        for (let wave = 0; wave < 16; wave += 1) {
+            const guests = await Promise.all(
+                Array.from({ length: 5 }, async () =>
+                    joinApp(bridge, sessionId)
+                )
+            );
+
+            await Promise.all(guests.map(async (guest) => guest.settled()));
+
+            for (const guest of guests) {
+                guest.socket.destroy();
+            }
+
+            await eventually(async () => {
+                expect(await status(bridge)).toHaveProperty(
+                    'connections.length',
+                    10
+                );
+            });
+        }
+
+        expect(log).not.toHaveBeenCalledWith(
+            'The page does not read what it is sent'
+        );
+        expect(sender.socket.destroyed).toBe(false);
 
         for (const client of crowd) {
             client.socket.destroy();
         }
 
-        await vi.waitFor(async () => {
-            expect(await status(bridge)).toMatchObject({
-                app: { senders: ['connection-1:sender-0'] }
-            });
-        });
-        page.resume();
-        await vi.waitFor(() => {
-            expect(page.heard()).toContain(
-                '"senders":["connection-1:sender-0"]'
+        await eventually(async () => {
+            expect(await status(bridge)).toHaveProperty(
+                'connections.length',
+                1
             );
         });
-        expect(log).not.toHaveBeenCalledWith(
-            'The page does not read what it is sent'
+        sender.send(sessionId, APP_NAMESPACE, { text: 'the end' });
+        page.release();
+        await eventually(() => {
+            expect(page.heard()).toContain('the end');
+        });
+        expect(page.heard()).toMatch(
+            /"type":"sendersLeft"\}[^{]+\{[^}]+the end/u
         );
+        expect(page.heard().match(/x{58000}/gu)).toHaveLength(15);
     });
 
     test('logs one line a second for authentication requests, and ten for connections that come and go', async () => {
+        const now = vi.spyOn(performance, 'now').mockReturnValue(1000);
         const { bridge, log, sender } = await setUp();
-
-        for (let count = 0; count < 50; count += 1) {
-            sender.sendBytes(
-                'receiver-0',
-                NAMESPACE.DEVICE_AUTH,
-                Uint8Array.of(0x0a, 0)
-            );
-        }
-
-        for (let count = 0; count < 60; count += 1) {
-            const guest = await connectCastClient(
-                bridge.castPort,
-                certificate.cert
-            );
-
-            guest.send('receiver-0', NAMESPACE.HEARTBEAT, { type: 'PING' });
-            await guest.receive(({ body }) => body['type'] === 'PONG');
-            guest.socket.destroy();
-        }
-
-        await vi.waitFor(async () => {
-            expect(await status(bridge)).toMatchObject({
-                counts: {
-                    authentication: 50,
-                    connected: 61,
-                    disconnected: 60
-                }
-            });
-        });
-
         const linesWith = (text: string): number =>
             log.mock.calls.filter(([line]) => line.includes(text)).length;
+        const comeAndGo = async (): Promise<void> => {
+            for (let count = 0; count < 15; count += 1) {
+                const guest = await connectCastClient(
+                    bridge.castPort,
+                    certificate.cert
+                );
 
-        expect(linesWith('asked for device authentication')).toBeLessThan(50);
-        expect(linesWith('connected from')).toBeLessThan(61);
+                sender.sendBytes(
+                    'receiver-0',
+                    NAMESPACE.DEVICE_AUTH,
+                    Uint8Array.of(0x0a, 0)
+                );
+                await guest.settled();
+                guest.socket.destroy();
+            }
+
+            await sender.settled();
+        };
+
+        await comeAndGo();
+        await eventually(async () => {
+            expect(await status(bridge)).toMatchObject({
+                counts: { authentication: 15, connected: 16, disconnected: 15 }
+            });
+        });
+        expect(linesWith('asked for device authentication')).toBe(1);
+        expect(linesWith('connected from')).toBe(10);
+        expect(linesWith('disconnected')).toBe(10);
+        now.mockReturnValue(2000);
+        await comeAndGo();
+        await eventually(async () => {
+            expect(await status(bridge)).toMatchObject({
+                counts: { authentication: 30, connected: 31, disconnected: 30 }
+            });
+        });
+        expect(linesWith('asked for device authentication')).toBe(2);
+        expect(linesWith('connected from')).toBe(20);
+        expect(linesWith('disconnected')).toBe(20);
+        expect(log).toHaveBeenCalledWith(
+            expect.stringContaining('(and 14 more like it before)')
+        );
     });
 
-    test('counts a flood of dropped messages and connections instead of logging it', async () => {
+    test('counts a flood of dropped messages instead of logging it', async () => {
+        vi.spyOn(performance, 'now').mockReturnValue(1000);
+
         let index = 0;
         const { bridge, log } = await setUp();
         const flooder = await connectCastClient(
@@ -707,7 +748,7 @@ describe('bridge', () => {
             });
         }
 
-        await vi.waitFor(async () => {
+        await eventually(async () => {
             expect(await status(bridge)).toMatchObject({
                 counts: { badId: 3000 }
             });
@@ -717,10 +758,8 @@ describe('bridge', () => {
             line.includes('dropped a message')
         );
 
-        expect(lines.length).toBeLessThan(100);
-        expect(Math.max(...lines.map(([line]) => line.length))).toBeLessThan(
-            400
-        );
+        expect(lines).toHaveLength(1);
+        expect(lines[0]?.[0].length).toBeLessThan(400);
     });
 
     test('says on which address there is no announcement, and runs without it', async () => {
@@ -744,7 +783,7 @@ describe('bridge', () => {
         const { log, sender } = await setUp();
 
         sender.send('\u200b'.repeat(48), '\u200b'.repeat(48), {});
-        await vi.waitFor(() => {
+        await eventually(() => {
             expect(log).toHaveBeenCalledWith(
                 expect.stringContaining('dropped a message')
             );
@@ -755,13 +794,22 @@ describe('bridge', () => {
     });
 
     test('measures once for requests that come close together, and only for its own names', async () => {
+        const now = vi.spyOn(performance, 'now').mockReturnValue(1000);
         const setup = await setUp();
         const { bridge } = setup;
         const { page } = await launch(setup);
+        const questions = (): number =>
+            page.heard().match(/"type":"media"/gu)?.length ?? 0;
 
         await Promise.all([status(bridge), status(bridge)]);
+        now.mockReturnValue(2000);
         await status(bridge);
-        expect(page.heard().match(/"type":"media"/gu)).toHaveLength(1);
+        now.mockReturnValue(2001);
+        await status(bridge);
+        await eventually(() => {
+            expect(questions()).toBeGreaterThan(1);
+        });
+        expect(questions()).toBe(2);
 
         const { port } = new URL(bridge.statusUrl);
         const askAs = async (host: string): Promise<number> =>
@@ -868,7 +916,7 @@ describe('bridge', () => {
 
         page.write(clientFrame(0x9, 'hello'));
         page.tell({ type: 'nonsense' });
-        await vi.waitFor(() => {
+        await eventually(() => {
             expect(page.heard()).toContain('\u008a\u0005hello');
             expect(setup.log).toHaveBeenCalledWith(
                 'The page sent something the bridge does not know'
@@ -894,7 +942,7 @@ describe('bridge', () => {
                 )
             ])
         );
-        await vi.waitFor(() => {
+        await eventually(() => {
             expect(page.closes).toBe(1);
         });
         expect(sessionId).not.toBe('');

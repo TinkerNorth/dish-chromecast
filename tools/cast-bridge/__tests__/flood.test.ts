@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import type { AppPage } from '../appHost.ts';
 import { startPageServer, type PageServer } from '../pageServer.ts';
+import { eventually } from './eventually.helpers.ts';
 import { FakePage } from './fakePage.helpers.ts';
 
 const SESSION = 'session-1';
@@ -33,6 +34,7 @@ beforeEach(async () => {
 
     page = new FakePage(app);
     expect(await page.connect()).toBe(101);
+    page.jam();
 });
 
 afterEach(async () => {
@@ -62,111 +64,71 @@ function send(
     );
 }
 
-/** Stop the page and fill what the system and the socket take by themselves. */
-function jam(): void {
-    page.pause();
-    expect(send(null, 900_000)).toEqual([]);
+/**
+ * Read what the page heard, once a message with some mark has arrived.
+ * @param mark - The mark.
+ * @returns Every mark so far, in order.
+ */
+async function marksUntil(mark: string): Promise<readonly string[]> {
+    return eventually(() => {
+        const marks = page.heard().match(/(?<="mark":")[^"]+/gu) ?? [];
+
+        expect(marks).toContain(mark);
+
+        return marks;
+    });
 }
 
 describe('the link to a page that does not read', () => {
-    test('throws away what the connection with the most waiting sent, and keeps the rest', async () => {
-        page.pause();
+    test('throws away what the connection with the most waiting sent, and the page hears the rest', async () => {
+        send('honest', 10, 'first');
 
-        // One small message of its own, before and after the flood.
-        expect(send('honest', 10, 'first')).toEqual([]);
+        // More than the queue and the link hold together, on any system.
+        const removed = Array.from({ length: 30 }, () => send('flooder'));
 
-        let removed: readonly string[] = [];
-
-        while (removed.length === 0) {
-            removed = send('flooder', 60_000, 'flood');
-        }
-
-        expect(removed).toEqual(['flooder']);
-        send('flooder', 1_000_000, 'again');
-        // This one crosses the limit, but is not the one that filled it.
-        expect(send('honest', 50_000, 'second')).toEqual(['flooder']);
-
-        page.resume();
-        await vi.waitFor(() => {
-            expect(page.heard()).toContain('"mark":"second"');
-        });
-        expect(page.heard()).toContain('"mark":"first"');
-        expect(page.heard()).not.toContain('"mark":"again"');
+        expect(new Set(removed.flat())).toEqual(new Set(['flooder']));
+        expect(send('honest', 10, 'second')).toEqual([]);
+        page.release();
+        expect(await marksUntil('second')).toEqual(['first', 'second']);
         expect(gone).not.toHaveBeenCalled();
     });
 
-    test('throws away what a connection that is gone left behind first', () => {
-        jam();
-        send('gone', 300_000);
-        send('there', 700_000);
-        server.markGone(SESSION, 'gone');
-        server.markGone(SESSION, 'never seen');
-        expect(send('there', 100_000)).toEqual(['gone']);
-    });
-
-    test('still takes what the page must hear when senders have filled their share', async () => {
-        jam();
-
-        for (let index = 0; index < 10; index += 1) {
-            send(`c${index}`, 104_000);
+    test('is closed once 2 MiB wait that the page must hear, and says so once', async () => {
+        for (let count = 0; count < 34; count += 1) {
+            send(null);
         }
 
-        expect(send(null, 20_000, 'must hear')).toEqual([]);
-        page.resume();
-        await vi.waitFor(() => {
-            expect(page.heard()).toContain('"mark":"must hear"');
-        });
-        expect(gone).not.toHaveBeenCalled();
-    });
+        expect(log).not.toHaveBeenCalled();
 
-    test('holds one list of the senders that are left, the last one', async () => {
-        jam();
-        send('filler', 10);
-
-        for (let index = 0; index < 10_000; index += 1) {
-            server.sendSenderList(SESSION, {
-                senders: ['x'.repeat(1000), index]
-            });
-        }
-
-        page.resume();
-        await vi.waitFor(() => {
-            expect(page.heard()).toContain('9999]');
-        });
-        expect(page.heard().match(/"senders"/gu)).toHaveLength(1);
-        expect(gone).not.toHaveBeenCalled();
-    });
-
-    test('is closed once it does not even take what the page must hear, and says so once', async () => {
-        page.pause();
-
-        for (let index = 0; index < 60; index += 1) {
+        for (let count = 0; count < 30; count += 1) {
             send(null);
         }
 
         expect(log.mock.calls).toEqual([
             ['The page does not read what it is sent']
         ]);
-        await vi.waitFor(() => {
+        await eventually(() => {
             expect(gone).toHaveBeenCalledWith(SESSION);
         });
     });
 
-    test('is asked nothing while something waits for it', () => {
-        jam();
-        server.ask(SESSION, { mark: 'question' });
-        page.resume();
-        expect(page.heard()).not.toContain('question');
+    test('is asked nothing while something waits for it, and again once nothing does', async () => {
+        send('sender', 10, 'waits');
+        server.ask(SESSION, { mark: 'too early' });
+        send('sender', 10, 'after');
+        page.release();
+        expect(await marksUntil('after')).toEqual(['waits', 'after']);
+        await eventually(() => {
+            server.ask(SESSION, { mark: 'question' });
+            expect(page.heard()).toContain('question');
+        });
     });
 
     test('hears what waits before it is told to go', async () => {
-        jam();
-        send('filler', 10, 'last');
+        send('filler', 100_000);
+        send('sender', 10, 'last');
         server.forget(SESSION);
-        page.resume();
-        await vi.waitFor(() => {
-            expect(page.heard()).toContain('"mark":"last"');
-        });
+        await marksUntil('last');
     });
 
     test('nothing is thrown away for a page that is not there', () => {

@@ -1,8 +1,8 @@
 import { createSocket, Socket } from 'node:dgram';
 import { once } from 'node:events';
 import { X509Certificate } from 'node:crypto';
-import { connect as connectTcp } from 'node:net';
-import { connect as connectTls } from 'node:tls';
+import { connect as connectTcp, Server } from 'node:net';
+import { connect as connectTls, TLSSocket } from 'node:tls';
 import { afterEach, beforeAll, describe, expect, test, vi } from 'vitest';
 import { startCastServer, type CastServer } from '../castServer.ts';
 import { createTally } from '../tally.ts';
@@ -12,6 +12,7 @@ import { encodeFrame } from '../frames.ts';
 import { openMulticastSocket, type Endpoint } from '../multicastSocket.ts';
 import { findPrimaryAddress, listAddresses } from '../network.ts';
 import { connectCastClient } from './castClient.helpers.ts';
+import { eventually } from './eventually.helpers.ts';
 
 const LOOPBACK = '127.0.0.1';
 const NEVER = { idleMs: 60_000, pingMs: 60_000 };
@@ -25,6 +26,9 @@ beforeAll(async () => {
 });
 
 afterEach(async () => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+
     for (const cleanup of cleanups.splice(0)) {
         await cleanup();
     }
@@ -135,7 +139,7 @@ describe('CASTV2 server', () => {
         const client = await connectCastClient(server.port, certificate.cert);
 
         client.send('receiver-0', 'n', { a: 1 });
-        await vi.waitFor(() => {
+        await eventually(() => {
             expect(onMessage).toHaveBeenCalledWith('connection-1', {
                 destinationId: 'receiver-0',
                 namespace: 'n',
@@ -152,7 +156,7 @@ describe('CASTV2 server', () => {
         });
         await client.receive(({ body }) => body['b'] === 2);
         client.close();
-        await vi.waitFor(() => {
+        await eventually(() => {
             expect(lost).toHaveBeenCalledWith('connection-1');
         });
         expect(server.connections()).toEqual([]);
@@ -165,7 +169,7 @@ describe('CASTV2 server', () => {
         client.socket.write(
             encodeFrame(Uint8Array.of(0xff)) ?? new Uint8Array()
         );
-        await vi.waitFor(() => {
+        await eventually(() => {
             expect(log).toHaveBeenCalledWith(
                 'connection-1: dropped a malformed message'
             );
@@ -206,42 +210,75 @@ describe('CASTV2 server', () => {
     });
 
     test('pings, keeps a sender that answers and drops one that stays silent', async () => {
-        const { log, server } = await serve({
-            heartbeat: { idleMs: 400, pingMs: 50 }
+        vi.useFakeTimers({
+            toFake: [
+                'clearInterval',
+                'clearTimeout',
+                'setInterval',
+                'setTimeout'
+            ]
         });
-        const alive = await connectCastClient(server.port, certificate.cert);
+
+        const { log, onMessage, server } = await serve({
+            heartbeat: { idleMs: 15_000, pingMs: 5000 }
+        });
+        const answers = (id: string): number =>
+            onMessage.mock.calls.filter(([from]) => from === id).length;
+
+        await connectCastClient(server.port, certificate.cert);
+
         const silent = await connectCastClient(server.port, certificate.cert, {
             answersPings: false
         });
 
-        await alive.receive(
-            ({ body, namespace }) =>
-                namespace === NAMESPACE.HEARTBEAT && body['type'] === 'PING'
+        await eventually(() => {
+            expect(server.connections()).toHaveLength(2);
+        });
+
+        for (const round of [1, 2]) {
+            vi.advanceTimersByTime(5000);
+            await eventually(() => {
+                expect(answers('connection-1')).toBe(round);
+            });
+        }
+
+        vi.advanceTimersByTime(4999);
+        expect(log).not.toHaveBeenCalledWith(
+            expect.stringContaining('silent for too long')
         );
+        vi.advanceTimersByTime(1);
         await silent.closed;
         expect(log).toHaveBeenCalledWith('connection-2: silent for too long');
-        await vi.waitFor(() => {
+        await eventually(() => {
             expect(server.connections()).toEqual(['connection-1']);
         });
+        expect(answers('connection-2')).toBe(0);
     });
 
     test('logs one line a second for handshakes that fail', async () => {
+        const now = vi.spyOn(performance, 'now').mockReturnValue(1000);
         const { log, server } = await serve();
-
-        for (let index = 0; index < 20; index += 1) {
+        const fail = async (): Promise<void> => {
             const plain = connectTcp(server.port, LOOPBACK);
 
             plain.on('error', () => plain.destroy());
             plain.write('hello, this is not a TLS client hello\n');
             await once(plain, 'close');
+        };
+
+        for (let index = 0; index < 20; index += 1) {
+            await fail();
         }
+
+        now.mockReturnValue(2000);
+        await fail();
 
         const lines = log.mock.calls.filter(([line]) =>
             line.includes('A TLS handshake failed')
         );
 
-        expect(lines.length).toBeGreaterThan(0);
-        expect(lines.length).toBeLessThan(20);
+        expect(lines).toHaveLength(2);
+        expect(lines[1]?.[0]).toContain('(and 19 more like it before)');
     });
 
     test('logs a reset connection and a peer that does not speak TLS', async () => {
@@ -250,7 +287,7 @@ describe('CASTV2 server', () => {
 
         plain.on('error', () => plain.destroy());
         plain.write('hello, this is not a TLS client hello\n');
-        await vi.waitFor(() => {
+        await eventually(() => {
             expect(log).toHaveBeenCalledWith(
                 expect.stringContaining('A TLS handshake failed')
             );
@@ -260,11 +297,11 @@ describe('CASTV2 server', () => {
         const secure = connectTls({ ca: certificate.cert, socket: raw });
 
         secure.on('error', () => secure.destroy());
-        await vi.waitFor(() => {
+        await eventually(() => {
             expect(server.connections()).toEqual(['connection-1']);
         });
         raw.resetAndDestroy();
-        await vi.waitFor(() => {
+        await eventually(() => {
             expect(log).toHaveBeenCalledWith(
                 expect.stringMatching(/^connection-1: .*ECONNRESET/u)
             );
@@ -292,7 +329,7 @@ describe('CASTV2 server', () => {
         );
         waiting[0]?.destroy();
         client.send('receiver-0', 'n', {});
-        await vi.waitFor(async () => {
+        await eventually(async () => {
             const next = await connectCastClient(server.port, certificate.cert);
 
             next.close();
@@ -303,29 +340,50 @@ describe('CASTV2 server', () => {
         }
     });
 
-    test('drops a sender that does not read what it is sent', async () => {
+    test('drops a sender for which more than 1 MiB waits, and says so', async () => {
+        const listening = vi.spyOn(Server.prototype, 'listen');
         const { log, server } = await serve();
-        const client = await connectCastClient(server.port, certificate.cert);
+        const [tlsServer] = listening.mock.contexts;
 
-        client.socket.pause();
-        await vi.waitFor(
-            () => {
-                server.send('connection-1', {
-                    destinationId: 'sender-0',
-                    namespace: 'n',
-                    payload: { kind: 'string', text: 'x'.repeat(60_000) },
-                    sourceId: 'receiver-0'
-                });
-                expect(log).toHaveBeenCalledWith(
-                    'connection-1: does not read what it is sent'
-                );
-            },
-            { interval: 1, timeout: 5000 }
+        if (!(tlsServer instanceof Server)) {
+            expect.fail('no server listens');
+        }
+
+        const accepted = once(tlsServer, 'secureConnection');
+        const client = await connectCastClient(server.port, certificate.cert);
+        const ends: readonly unknown[] = await accepted;
+        const [end] = ends;
+
+        if (!(end instanceof TLSSocket)) {
+            expect.fail('the server has no socket');
+        }
+
+        const send = (): void => {
+            server.send('connection-1', {
+                destinationId: 'sender-0',
+                namespace: 'n',
+                payload: { kind: 'string', text: 'x'.repeat(60_000) },
+                sourceId: 'receiver-0'
+            });
+        };
+
+        // It takes nothing more, whatever the system would take for it.
+        end.cork();
+
+        for (let count = 0; count < 17; count += 1) {
+            send();
+        }
+
+        expect(end.destroyed).toBe(false);
+        send();
+        expect(end.destroyed).toBe(true);
+        expect(log).toHaveBeenCalledWith(
+            'connection-1: does not read what it is sent'
         );
-        await vi.waitFor(() => {
+        await client.closed;
+        await eventually(() => {
             expect(server.connections()).toEqual([]);
         });
-        client.socket.destroy();
     });
 
     test('refuses a port that is taken, on any of its addresses', async () => {
@@ -394,7 +452,7 @@ describe('multicast socket', () => {
         peer.bind(0, LOOPBACK);
         await once(peer, 'listening');
         peer.send('ask', socket.port, LOOPBACK);
-        await vi.waitFor(() => {
+        await eventually(() => {
             expect(onMessage).toHaveBeenCalledWith(Buffer.from('ask'), {
                 address: LOOPBACK,
                 port: peer.address().port

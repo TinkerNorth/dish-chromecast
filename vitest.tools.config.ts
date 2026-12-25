@@ -19,6 +19,9 @@ export default defineConfig({
                 lines: 100,
                 statements: 100
             }
-        }
+        },
+        // Real sockets, TLS and openssl: a slow computer is no failure.
+        hookTimeout: 60_000,
+        testTimeout: 60_000
     }
 });
