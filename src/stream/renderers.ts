@@ -23,6 +23,7 @@ import type {
     StreamScope,
     StreamStagePort,
     StreamVideoFrameLike,
+    StreamVideoHandle,
     StreamWebGl2ContextLike,
     VideoPlaybackQualityLike
 } from './types';
@@ -508,17 +509,40 @@ async function closeMstgWriter(writer: StreamMstgWriterLike): Promise<void> {
 }
 
 /**
+ * Start MSTG video playback, surfacing non-AbortError rejections while the
+ * renderer is active so autoplay or playback failures end the stream cleanly.
+ * @param video - Mounted video element handle.
+ * @param isDestroyed - Whether the renderer has already been destroyed.
+ * @param onPlayError - Optional playback failure callback.
+ */
+async function startMstgPlayback(
+    video: StreamVideoHandle,
+    isDestroyed: () => boolean,
+    onPlayError?: (error: unknown) => void
+): Promise<void> {
+    try {
+        await video.play();
+    } catch (error) {
+        if (!isDestroyed()) {
+            onPlayError?.(error);
+        }
+    }
+}
+
+/**
  * Create a MediaStreamTrackGenerator renderer feeding a fullscreen video
  * element with bounded in-flight write backpressure, desiredSize gating and
  * playback quality telemetry so slow video sinks never exhaust hardware
  * VideoFrame surface pools.
  * @param scope - Injected browser scope.
  * @param stage - Stage container port.
+ * @param onPlayError - Optional callback invoked if video.play() rejects.
  * @returns Frozen StreamFrameRenderer.
  */
 function createMstgRenderer(
     scope: StreamScope,
-    stage: StreamStagePort
+    stage: StreamStagePort,
+    onPlayError?: (error: unknown) => void
 ): StreamFrameRenderer {
     if (
         !isMstgCtor(scope.MediaStreamTrackGenerator) ||
@@ -532,14 +556,14 @@ function createMstgRenderer(
     const stream = new scope.MediaStream([generator]);
     const video = stage.mountVideo(true);
 
-    video.setSrcObject(stream);
-    void video.play();
-
     let destroyed = false;
     let dropped = 0;
     let hasPicture = false;
     let inFlightWrites = 0;
     let written = 0;
+
+    video.setSrcObject(stream);
+    void startMstgPlayback(video, () => destroyed, onPlayError);
 
     video.onFirstPicture(() => {
         hasPicture = true;
@@ -572,7 +596,15 @@ function createMstgRenderer(
             video.setSrcObject(null);
             video.unmount();
         },
-        drawnCount: (): number => (hasPicture ? written : 0),
+        drawnCount: (): number => {
+            if (!hasPicture || written === 0) {
+                return 0;
+            }
+
+            const total = video.getPlaybackQuality()?.totalVideoFrames ?? 0;
+
+            return total > 0 ? total : written;
+        },
         droppedCount: (): number => dropped,
         getPlaybackQuality: (): VideoPlaybackQualityLike | null =>
             video.getPlaybackQuality(),
@@ -609,18 +641,20 @@ function createMstgRenderer(
  * order: MSTG zero-copy hardware overlay, WebGL2, then 2D canvas.
  * @param scope - Injected browser scope.
  * @param stage - Stage container port.
+ * @param onPlayError - Optional callback invoked if MSTG video.play() rejects.
  * @returns Frozen StreamFrameRenderer.
  */
 function createAutoRenderer(
     scope: StreamScope,
-    stage: StreamStagePort
+    stage: StreamStagePort,
+    onPlayError?: (error: unknown) => void
 ): StreamFrameRenderer {
     if (
         isMstgCtor(scope.MediaStreamTrackGenerator) &&
         isMediaStreamCtor(scope.MediaStream)
     ) {
         try {
-            return createMstgRenderer(scope, stage);
+            return createMstgRenderer(scope, stage, onPlayError);
         } catch {
             // Fall through to WebGL2 when video MSTG initialization fails.
         }
@@ -640,15 +674,17 @@ function createAutoRenderer(
  * @param kind - Render request (auto, 2d, webgl2, webgpu or mstg).
  * @param scope - Injected browser scope.
  * @param stage - Stage container port.
+ * @param onPlayError - Optional callback invoked if MSTG video.play() rejects.
  * @returns Frozen StreamFrameRenderer.
  */
 export async function createWebCodecsRenderer(
     kind: WebCodecsRenderRequest,
     scope: StreamScope,
-    stage: StreamStagePort
+    stage: StreamStagePort,
+    onPlayError?: (error: unknown) => void
 ): Promise<StreamFrameRenderer> {
     if (kind === 'auto') {
-        return createAutoRenderer(scope, stage);
+        return createAutoRenderer(scope, stage, onPlayError);
     }
 
     if (kind === '2d') {
@@ -663,5 +699,5 @@ export async function createWebCodecsRenderer(
         return createWebGpuRenderer(scope, stage);
     }
 
-    return createMstgRenderer(scope, stage);
+    return createMstgRenderer(scope, stage, onPlayError);
 }

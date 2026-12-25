@@ -96,9 +96,17 @@ describe('requireStreamStage and createDomStreamStage', () => {
         expect(firstPicture).toHaveBeenCalledTimes(1);
 
         const pauseSpy = vi.fn<() => void>();
+        const abortErr = Object.assign(new Error('load aborted'), {
+            name: 'AbortError'
+        });
+        const autoplayErr = Object.assign(new Error('autoplay blocked'), {
+            name: 'NotAllowedError'
+        });
         const playSpy = vi
             .fn<() => Promise<void>>()
-            .mockRejectedValueOnce(new Error('autoplay blocked'))
+            .mockRejectedValueOnce(abortErr)
+            .mockRejectedValueOnce(autoplayErr)
+            .mockRejectedValueOnce(null)
             .mockResolvedValueOnce(undefined);
 
         if (videoEl !== null) {
@@ -107,6 +115,8 @@ describe('requireStreamStage and createDomStreamStage', () => {
         }
 
         await expect(videoHandle.play()).resolves.toBeUndefined();
+        await expect(videoHandle.play()).rejects.toThrow('autoplay blocked');
+        await expect(videoHandle.play()).rejects.toBeNull();
         await expect(videoHandle.play()).resolves.toBeUndefined();
         videoHandle.pause();
         videoHandle.setSrcObject(null);

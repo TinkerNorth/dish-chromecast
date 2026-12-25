@@ -138,7 +138,11 @@ describe('createSessionHealth', () => {
         connection.health.observeLiveness(0, 1, 60_000, false);
         expect(connection.reports).toEqual(['connection-failed']);
 
-        for (const failure of ['decoder-failed', 'unsupported'] as const) {
+        for (const failure of [
+            'decoder-failed',
+            'start-failed',
+            'unsupported'
+        ] as const) {
             const { health, reports } = createRig();
 
             health.reportFailed(failure);

@@ -12,7 +12,9 @@ export interface SessionHealth {
     ) => void;
     /** Report a stall again: nobody hears one before the first picture. */
     readonly repeatStall: () => void;
-    readonly reportFailed: (health: 'decoder-failed' | 'unsupported') => void;
+    readonly reportFailed: (
+        health: 'decoder-failed' | 'start-failed' | 'unsupported'
+    ) => void;
     readonly watchPeer: (pc: StreamPeerConnectionLike) => void;
 }
 
@@ -49,10 +51,7 @@ export function createSessionHealth(
         silent: false
     };
     const publish = (health: StreamHealth): void => {
-        const final =
-            state.reported === 'connection-failed' ||
-            state.reported === 'decoder-failed' ||
-            state.reported === 'unsupported';
+        const final = state.reported !== 'live' && state.reported !== 'stalled';
 
         if (isStopped() || final || state.reported === health) {
             return;

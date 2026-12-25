@@ -666,6 +666,7 @@ export interface FakeStageBundle {
 export interface FakeStageOptions {
     readonly canvasContext?: ((contextId: string) => unknown) | undefined;
     readonly hasRvfc?: boolean | undefined;
+    readonly play?: (() => Promise<void>) | undefined;
 }
 
 /**
@@ -731,6 +732,10 @@ export function createFakeStage(
         },
         play: async (): Promise<void> => {
             plays += 1;
+
+            if (options.play !== undefined) {
+                return options.play();
+            }
 
             return Promise.resolve();
         },

@@ -759,6 +759,26 @@ describe('webcodecs-dc: a decoder that lags', () => {
 
         expect(metrics).toMatchObject({ framesDropped: 33 });
     });
+
+    test('clears in-flight decode metadata when emptying the decoder so discarded timestamps do not pollute decode latency', async () => {
+        const rig = await startDecoding();
+        const [decoder] = rig.env.decoders;
+
+        // Frame 1 was submitted at t=1000 with timestamp 0 and never emitted.
+        rig.env.advanceTime(1000);
+        sendWhile(rig, 2, [32]);
+        rig.reliable(3, { flags: KEY });
+
+        // A stale/late output carrying the discarded frame 1 timestamp must not match old inFlightDecode metadata.
+        decoder?.emitOutput(createFakeVideoFrame(0, 1920, 1080));
+
+        const { metrics } = await rig.metrics();
+
+        expect(metrics).toMatchObject({
+            decodeP50Ms: null,
+            framesDecoded: 1
+        });
+    });
 });
 
 describe('webcodecs-dc: the reliable channel', () => {

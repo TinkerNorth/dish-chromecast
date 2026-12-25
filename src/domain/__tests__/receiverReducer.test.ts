@@ -42,7 +42,9 @@ const HEALTHS: readonly StreamHealth[] = [
     'connection-failed',
     'decoder-failed',
     'live',
-    'stalled'
+    'stalled',
+    'start-failed',
+    'unsupported'
 ];
 
 const COMMANDS: readonly IncomingCommand[] = [

@@ -20,6 +20,20 @@ function readQualityField(quality: object, key: string): number | null {
 }
 
 /**
+ * Tell whether a play() rejection is an AbortError caused by intentional
+ * teardown or a superseding media load.
+ * @param error - Value caught from HTMLMediaElement.play().
+ * @returns True when error is an AbortError.
+ */
+function isAbortError(error: unknown): boolean {
+    return (
+        typeof error === 'object' &&
+        error !== null &&
+        Reflect.get(error, 'name') === 'AbortError'
+    );
+}
+
+/**
  * Wrap an HTMLVideoElement in a Chrome 90 safe StreamVideoHandle that
  * feature-detects requestVideoFrameCallback and getVideoPlaybackQuality.
  * @param video - Mounted HTMLVideoElement.
@@ -80,9 +94,10 @@ function wrapVideoElement(
         play: async (): Promise<void> => {
             try {
                 await video.play();
-            } catch {
-                // play() rejects on autoplay policy or when a new srcObject
-                // aborts the pending load; autoplay retries on the next track.
+            } catch (error) {
+                if (!isAbortError(error)) {
+                    throw error;
+                }
             }
         },
         requestVideoFrameCallback: (

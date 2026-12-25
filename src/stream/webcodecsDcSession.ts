@@ -3,7 +3,7 @@ import {
     isWebCodecsRenderRequest,
     type WebCodecsRenderRequest
 } from '../domain/protocol';
-import { describeError } from '../domain/report';
+import { describeError, isNotSupportedError } from '../domain/report';
 import { createWebCodecsAudioPipeline } from './audioRenderers';
 import {
     isEncodedVideoChunkCtor,
@@ -18,6 +18,7 @@ import {
     type PeerIceControl
 } from './peerControl';
 import { createWebCodecsRenderer } from './renderers';
+import { createSessionHealth } from './sessionHealth';
 import {
     closeDecoderSafely,
     type DcAudio,
@@ -267,16 +268,24 @@ export async function startWebCodecsDcSession(
     request: StreamStartRequest
 ): Promise<StartedStreamSession> {
     const ctors = requireDcCtors(scope, request);
+    let stopped = false;
+    const health = createSessionHealth(request.onHealth, () => stopped);
     const renderer = await createWebCodecsRenderer(
         ctors.renderRequest,
         scope,
-        stage
+        stage,
+        (error): void => {
+            health.reportFailed(
+                isNotSupportedError(error) ? 'unsupported' : 'start-failed'
+            );
+        }
     );
     const clockSync = createClockSync(CLOCK_SYNC_WINDOW);
     const deps: DcDeps = {
         audio: startDcAudio(scope, stage, request, clockSync),
         clockSync,
         EncodedVideoChunkCtor: ctors.EncodedVideoChunkCtor,
+        health,
         renderer,
         request,
         scope,
@@ -295,6 +304,7 @@ export async function startWebCodecsDcSession(
         }
     );
     const stop = (): void => {
+        stopped = true;
         stopDcSession(ctx, pc);
     };
     const peerControl = runOrRelease(() => wireDcSession(ctx, pc), stop);

@@ -6,7 +6,6 @@ import { createMonotonicTimestampAnchor } from '../domain/monotonicTimestamp';
 import { createFpsWindow, createSampleWindow } from '../domain/rollingStats';
 import { expectDefined } from '../domain/report';
 import { createRafTracker } from './peerControl';
-import { createSessionHealth } from './sessionHealth';
 import { breakChain } from './webcodecsDcChain';
 import {
     closeDecoderSafely,
@@ -224,10 +223,6 @@ export function createDcContext(deps: DcDeps): DcContext {
         decodeWindow: createSampleWindow(METRIC_WINDOW_SIZE),
         delayedFrames: [],
         drawWindow: createSampleWindow(METRIC_WINDOW_SIZE),
-        health: createSessionHealth(
-            deps.request.onHealth,
-            () => ctx.state.stopped
-        ),
         inFlightDecode: new Map<number, InFlightDecodeMeta>(),
         intervals: [],
         keyframeGate: createKeyframeRequestGate(KEYFRAME_MIN_INTERVAL_MS),
@@ -289,6 +284,7 @@ function emptyDecoder(ctx: DcContext): void {
 
     if (decodeQueueSize > 0) {
         state.framesDropped += decodeQueueSize;
+        ctx.inFlightDecode.clear();
         state.decoder.reset();
         state.decoder.configure(
             expectDefined(state.decoderConfig, 'decoder config')

@@ -105,6 +105,7 @@ export interface DcDeps {
     readonly audio: DcAudio;
     readonly clockSync: ClockSyncTracker;
     readonly EncodedVideoChunkCtor: StreamEncodedVideoChunkCtor;
+    readonly health: SessionHealth;
     readonly renderer: StreamFrameRenderer;
     readonly request: StreamStartRequest;
     readonly scope: StreamScope;
@@ -127,7 +128,6 @@ export interface DcContext extends DcDeps {
     readonly decodeWindow: SampleWindow;
     readonly delayedFrames: DelayedVideoFrame[];
     readonly drawWindow: SampleWindow;
-    readonly health: SessionHealth;
     readonly inFlightDecode: Map<number, InFlightDecodeMeta>;
     readonly intervals: number[];
     readonly keyframeGate: KeyframeRequestGate;

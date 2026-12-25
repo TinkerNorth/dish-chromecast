@@ -755,4 +755,119 @@ describe('startWebRtcMediaSession', () => {
         });
         degraded.session.stop();
     });
+
+    test('reports start-failed or unsupported when video.play() rejects, and ignores rejections after stop', async () => {
+        const autoplayReports: string[] = [];
+        const autoplayEnv = createFakeStreamEnv();
+        const autoplayStage = createFakeStage({
+            play: async () =>
+                Promise.reject(
+                    Object.assign(new Error('autoplay blocked'), {
+                        name: 'NotAllowedError'
+                    })
+                )
+        });
+
+        await startWebRtcMediaSession(autoplayEnv.scope, autoplayStage.port, {
+            audio: true,
+            audioRender: 'auto',
+            dcAudio: false,
+            frameKeepalive: false,
+            hintMs: null,
+            mode: 'webrtc-media',
+            onHealth: (health) => {
+                autoplayReports.push(health);
+            },
+            onIceCandidate: () => undefined,
+            onKeyframeRequest: () => undefined,
+            onRendering: () => undefined,
+            present: 'immediate',
+            render: 'video',
+            sessionId: 's-play-fail',
+            unorderedVideo: false,
+            videoSyncDelayMs: 0
+        });
+        autoplayEnv.pcs[0]?.emitTrack({ kind: 'video' });
+        await flush();
+        expect(autoplayReports).toEqual(['start-failed']);
+
+        const unsupportedReports: string[] = [];
+        const unsupportedEnv = createFakeStreamEnv();
+        const unsupportedStage = createFakeStage({
+            play: async () =>
+                Promise.reject(
+                    Object.assign(new Error('format unsupported'), {
+                        name: 'NotSupportedError'
+                    })
+                )
+        });
+
+        await startWebRtcMediaSession(
+            unsupportedEnv.scope,
+            unsupportedStage.port,
+            {
+                audio: false,
+                audioRender: 'auto',
+                dcAudio: false,
+                frameKeepalive: false,
+                hintMs: null,
+                mode: 'webrtc-media',
+                onHealth: (health) => {
+                    unsupportedReports.push(health);
+                },
+                onIceCandidate: () => undefined,
+                onKeyframeRequest: () => undefined,
+                onRendering: () => undefined,
+                present: 'immediate',
+                render: 'video',
+                sessionId: 's-play-unsup',
+                unorderedVideo: false,
+                videoSyncDelayMs: 0
+            }
+        );
+        unsupportedEnv.pcs[0]?.emitTrack({ kind: 'video' });
+        await flush();
+        expect(unsupportedReports).toEqual(['unsupported']);
+
+        const rejectHolder: { reject: ((reason: unknown) => void) | null } = {
+            reject: null
+        };
+        const stoppedReports: string[] = [];
+        const stoppedEnv = createFakeStreamEnv();
+        const stoppedStage = createFakeStage({
+            play: async () =>
+                new Promise<void>((_resolve, reject) => {
+                    rejectHolder.reject = reject;
+                })
+        });
+        const stopped = await startWebRtcMediaSession(
+            stoppedEnv.scope,
+            stoppedStage.port,
+            {
+                audio: false,
+                audioRender: 'auto',
+                dcAudio: false,
+                frameKeepalive: false,
+                hintMs: null,
+                mode: 'webrtc-media',
+                onHealth: (health) => {
+                    stoppedReports.push(health);
+                },
+                onIceCandidate: () => undefined,
+                onKeyframeRequest: () => undefined,
+                onRendering: () => undefined,
+                present: 'immediate',
+                render: 'video',
+                sessionId: 's-play-stop',
+                unorderedVideo: false,
+                videoSyncDelayMs: 0
+            }
+        );
+
+        stoppedEnv.pcs[0]?.emitTrack({ kind: 'video' });
+        stopped.session.stop();
+        rejectHolder.reject?.(new Error('late reject after stop'));
+        await flush();
+        expect(stoppedReports).toEqual([]);
+    });
 });

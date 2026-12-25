@@ -300,4 +300,83 @@ describe('startWebCodecsDcSession', () => {
             }
         }
     );
+
+    test('reports start-failed or unsupported immediately when mstg video.play() rejects, and ignores rejections after stop', async () => {
+        const autoplayReports: string[] = [];
+        const autoplayEnv = createFakeStreamEnv();
+        const autoplayStage = createFakeStage({
+            play: async () =>
+                Promise.reject(
+                    Object.assign(new Error('autoplay blocked'), {
+                        name: 'NotAllowedError'
+                    })
+                )
+        });
+        const autoplaySession = await startWebCodecsDcSession(
+            autoplayEnv.scope,
+            autoplayStage.port,
+            dcRequest({
+                onHealth: (health) => {
+                    autoplayReports.push(health);
+                },
+                render: 'mstg'
+            })
+        );
+
+        await flush();
+        expect(autoplayReports).toEqual(['start-failed']);
+        autoplaySession.session.stop();
+
+        const unsupReports: string[] = [];
+        const unsupEnv = createFakeStreamEnv();
+        const unsupStage = createFakeStage({
+            play: async () =>
+                Promise.reject(
+                    Object.assign(new Error('video unsupported'), {
+                        name: 'NotSupportedError'
+                    })
+                )
+        });
+        const unsupSession = await startWebCodecsDcSession(
+            unsupEnv.scope,
+            unsupStage.port,
+            dcRequest({
+                onHealth: (health) => {
+                    unsupReports.push(health);
+                },
+                render: 'mstg'
+            })
+        );
+
+        await flush();
+        expect(unsupReports).toEqual(['unsupported']);
+        unsupSession.session.stop();
+
+        const rejectHolder: { reject: ((reason: unknown) => void) | null } = {
+            reject: null
+        };
+        const stoppedReports: string[] = [];
+        const stoppedEnv = createFakeStreamEnv();
+        const stoppedStage = createFakeStage({
+            play: async () =>
+                new Promise<void>((_resolve, reject) => {
+                    rejectHolder.reject = reject;
+                })
+        });
+        const stoppedSession = await startWebCodecsDcSession(
+            stoppedEnv.scope,
+            stoppedStage.port,
+            dcRequest({
+                onHealth: (health) => {
+                    stoppedReports.push(health);
+                },
+                render: 'mstg'
+            })
+        );
+
+        stoppedSession.session.stop();
+        rejectHolder.reject?.(new Error('late reject after stop'));
+        await flush();
+        expect(stoppedReports).toEqual([]);
+    });
 });

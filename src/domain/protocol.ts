@@ -66,7 +66,12 @@ export type StreamFailureReason =
     | 'unsupported';
 
 export type StreamHealth =
-    'connection-failed' | 'decoder-failed' | 'live' | 'stalled' | 'unsupported';
+    | 'connection-failed'
+    | 'decoder-failed'
+    | 'live'
+    | 'stalled'
+    | 'start-failed'
+    | 'unsupported';
 
 export type ErrorCode =
     | 'engine-error'

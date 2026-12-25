@@ -411,4 +411,66 @@ describe('createWebCodecsRenderer', () => {
         expect(auto2d.kind).toBe('2d');
         auto2d.destroy();
     });
+
+    test('surfaces mstg video.play() rejections to onPlayError while active and ignores them after destroy or without a callback', async () => {
+        const errors: unknown[] = [];
+        const autoplayErr = new Error('autoplay blocked');
+        const env = createFakeStreamEnv();
+        const stage = createFakeStage({
+            play: async () => Promise.reject(autoplayErr)
+        });
+        const renderer = await createWebCodecsRenderer(
+            'mstg',
+            env.scope,
+            stage.port,
+            (error) => {
+                errors.push(error);
+            }
+        );
+
+        await new Promise((resolve) => {
+            setTimeout(resolve, 0);
+        });
+        expect(errors).toEqual([autoplayErr]);
+        renderer.destroy();
+
+        // Without onPlayError callback, a rejection is caught cleanly without escaping.
+        const noCbRenderer = await createWebCodecsRenderer(
+            'mstg',
+            createFakeStreamEnv().scope,
+            stage.port
+        );
+
+        await new Promise((resolve) => {
+            setTimeout(resolve, 0);
+        });
+        noCbRenderer.destroy();
+
+        // Rejecting after destroy() does not invoke onPlayError.
+        const rejectHolder: { reject: ((reason: unknown) => void) | null } = {
+            reject: null
+        };
+        const lateErrors: unknown[] = [];
+        const lateStage = createFakeStage({
+            play: async () =>
+                new Promise<void>((_resolve, reject) => {
+                    rejectHolder.reject = reject;
+                })
+        });
+        const lateRenderer = await createWebCodecsRenderer(
+            'mstg',
+            createFakeStreamEnv().scope,
+            lateStage.port,
+            (error) => {
+                lateErrors.push(error);
+            }
+        );
+
+        lateRenderer.destroy();
+        rejectHolder.reject?.(new Error('late reject'));
+        await new Promise((resolve) => {
+            setTimeout(resolve, 0);
+        });
+        expect(lateErrors).toEqual([]);
+    });
 });

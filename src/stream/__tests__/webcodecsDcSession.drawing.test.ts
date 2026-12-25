@@ -294,6 +294,67 @@ describe('webcodecs-dc is live when a picture is drawn', () => {
         rig.env.fireRaf();
         expect(rig.events).toEqual([]);
     });
+
+    test('a generated track whose video element stops advancing totalVideoFrames stalls even while frames are written, and resumes once it moves', async () => {
+        const stage = createFakeStage();
+        const rig = await startSession(stage, {
+            frameKeepalive: true,
+            render: 'mstg'
+        });
+
+        stage.setPlaybackQuality({
+            droppedVideoFrames: 0,
+            totalVideoFrames: 1
+        });
+        stage.emitFirstPicture();
+        rig.frame();
+        await flush();
+        rig.env.fireRaf();
+        expect(rig.events).toEqual(['picture']);
+
+        // Writer keeps accepting frames and pongs keep arriving, but <video> is frozen at 1 frame.
+        for (let second = 0; second < 6; second += 1) {
+            pong(rig.env);
+            rig.frame();
+            await flush();
+            rig.env.advanceTime(1000);
+            rig.env.fireIntervals();
+        }
+
+        expect(rig.events).toEqual(['picture', 'stalled']);
+
+        stage.setPlaybackQuality({
+            droppedVideoFrames: 0,
+            totalVideoFrames: 2
+        });
+        rig.env.advanceTime(1000);
+        rig.env.fireIntervals();
+        expect(rig.events).toEqual(['picture', 'stalled', 'live']);
+    });
+
+    test('a generated track whose video element reports zero totalVideoFrames falls back to frames written', async () => {
+        const stage = createFakeStage();
+        const rig = await startSession(stage, {
+            frameKeepalive: true,
+            render: 'mstg'
+        });
+
+        stage.setPlaybackQuality({
+            droppedVideoFrames: 0,
+            totalVideoFrames: 0
+        });
+        stage.emitFirstPicture();
+
+        for (let second = 0; second < 8; second += 1) {
+            rig.frame();
+            await flush();
+            rig.env.fireRaf();
+            rig.env.advanceTime(1000);
+            rig.env.fireIntervals();
+        }
+
+        expect(rig.events).toEqual(['picture']);
+    });
 });
 
 describe('webcodecs-dc decoder recoveries', () => {
