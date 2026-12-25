@@ -527,4 +527,94 @@ describe('startWebCodecsDcSession', () => {
         savedClockOpen?.();
         savedOnDc?.({ channel: createFakeDataChannel('video') });
     });
+
+    test('probes prefer-hardware across all codec level candidates before falling back to no-preference or prefer-software', async () => {
+        const recorded: [string, string | undefined][] = [];
+        const env = createFakeStreamEnv({
+            isConfigSupported: async (config) => {
+                recorded.push([config.codec, config.hardwareAcceleration]);
+
+                const supported =
+                    (config.codec === 'avc1.64002a' &&
+                        config.hardwareAcceleration === 'prefer-hardware') ||
+                    (config.codec === 'avc1.640034' &&
+                        config.hardwareAcceleration === 'no-preference');
+
+                return Promise.resolve({ config, supported });
+            }
+        });
+        const stage = createFakeStage();
+        const started = await startWebCodecsDcSession(
+            env.scope,
+            stage.port,
+            dcRequest()
+        );
+        const videoDc = env.pcs[0]?.channels.find((ch) => ch.label === 'video');
+
+        videoDc?.emitMessage(
+            encodeDhwcChunk(
+                {
+                    chunkCount: 1,
+                    chunkIdx: 0,
+                    codec: DHWC_CODEC_ID.H264_ANNEXB,
+                    flags: DHWC_FLAG.KEY,
+                    frameId: 1,
+                    hostDrawMs: 100
+                },
+                new Uint8Array([0x00, 0x00, 0x00, 0x01, 0x65])
+            )
+        );
+        await flush();
+
+        expect(recorded).toEqual([
+            ['avc1.640034', 'prefer-hardware'],
+            ['avc1.64002a', 'prefer-hardware']
+        ]);
+        expect(env.decoders[0]?.configs[0]).toMatchObject({
+            codec: 'avc1.64002a',
+            hardwareAcceleration: 'prefer-hardware'
+        });
+        started.session.stop();
+
+        const fullOrder: [string, string | undefined][] = [];
+        const fullEnv = createFakeStreamEnv({
+            isConfigSupported: async (config) => {
+                fullOrder.push([config.codec, config.hardwareAcceleration]);
+
+                return Promise.resolve({ supported: false });
+            }
+        });
+        const fullSession = await startWebCodecsDcSession(
+            fullEnv.scope,
+            createFakeStage().port,
+            dcRequest()
+        );
+
+        fullEnv.pcs[0]?.channels
+            .find((ch) => ch.label === 'video')
+            ?.emitMessage(
+                encodeDhwcChunk(
+                    {
+                        chunkCount: 1,
+                        chunkIdx: 0,
+                        codec: DHWC_CODEC_ID.H264_ANNEXB,
+                        flags: DHWC_FLAG.KEY,
+                        frameId: 1,
+                        hostDrawMs: 100
+                    },
+                    new Uint8Array([0x00, 0x00, 0x00, 0x01, 0x65])
+                )
+            );
+        await flush();
+
+        expect(fullOrder).toEqual([
+            ['avc1.640034', 'prefer-hardware'],
+            ['avc1.64002a', 'prefer-hardware'],
+            ['avc1.640034', 'no-preference'],
+            ['avc1.64002a', 'no-preference'],
+            ['avc1.640034', 'prefer-software'],
+            ['avc1.64002a', 'prefer-software']
+        ]);
+        fullSession.session.stop();
+    });
 });

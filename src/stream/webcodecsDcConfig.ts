@@ -36,7 +36,8 @@ type ConfigOutcome =
 
 /**
  * Expand codec string candidates into the ordered decoder config probe list
- * (each codec tried with every hardware preference in turn).
+ * (every candidate tried at each hardware preference in turn before falling
+ * back to the next preference).
  * @param candidates - Codec strings in preference order.
  * @param description - avcC/hvcC description, or null when not required.
  * @returns Ordered decoder configs to probe.
@@ -45,15 +46,13 @@ function buildDecoderConfigs(
     candidates: readonly string[],
     description: Uint8Array | null
 ): readonly StreamVideoDecoderConfigLike[] {
-    return candidates.flatMap((codec) =>
-        HARDWARE_PREFERENCES.map(
-            (preference): StreamVideoDecoderConfigLike => ({
-                codec,
-                hardwareAcceleration: preference,
-                optimizeForLatency: true,
-                ...(description === null ? {} : { description })
-            })
-        )
+    return HARDWARE_PREFERENCES.flatMap((hardwareAcceleration) =>
+        candidates.map((codec): StreamVideoDecoderConfigLike => ({
+            codec,
+            hardwareAcceleration,
+            optimizeForLatency: true,
+            ...(description === null ? {} : { description })
+        }))
     );
 }
 
