@@ -54,7 +54,6 @@ export function breakChain(
 
     state.chainBroken = true;
     state.owedReason = reason ?? state.owedReason ?? 'missing-keyframe';
-    state.owedFrameId = frameId;
 
     if (
         frameId !== null &&
@@ -63,6 +62,8 @@ export function breakChain(
     ) {
         state.lostFrameId = frameId;
     }
+
+    state.owedFrameId = frameId === null ? null : state.lostFrameId;
 
     sendOwedKeyframeRequest(ctx, nowMs);
 }

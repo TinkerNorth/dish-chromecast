@@ -723,6 +723,13 @@ describe('bridge', () => {
         );
     });
 
+    test('says on which address there is no announcement, and runs without it', async () => {
+        const { bridge, log } = await setUp({}, []);
+
+        expect(log).toHaveBeenCalledWith('No mDNS on 127.0.0.1: Error: unused');
+        expect(await status(bridge)).toMatchObject({ counts: { mdns: 1 } });
+    });
+
     test('cuts a line that is too long', async () => {
         const setup = await setUp();
         const { page } = await launch(setup);

@@ -229,6 +229,17 @@ describe('webcodecs-dc: a broken chain', () => {
         expect(rig.decoded()).toEqual([1, 2, 5, 6]);
     });
 
+    test('the request names the latest frame that is missing, also when an older one comes late', async () => {
+        const rig = await startDecoding();
+
+        rig.lossy(5, { part: [0, 2] });
+        rig.wait(80);
+        rig.lossy(6);
+        rig.lossy(3);
+        rig.wait(260);
+        expect(rig.requests.map(({ frameId }) => frameId)).toEqual([5, 6]);
+    });
+
     test('a delta the decoder refuses breaks the chain', async () => {
         const rig = await startDecoding();
 
