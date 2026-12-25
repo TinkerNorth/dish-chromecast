@@ -394,22 +394,44 @@ describe('webcodecs-dc: a keyframe that was overtaken', () => {
         ]);
     });
 
-    test.each([[[2, 4]], [[4, 2]]])(
-        'by the later of two frames given up together mends nothing, whichever came first: %j',
-        async (begun) => {
-            const rig = await startDecoding();
+    test.each([
+        ['in order', 1, [1, 3]],
+        ['the later one first', 1, [3, 1]],
+        ['in order, across the wrap', LATEST_ID - 1, [1, 3]],
+        ['the later one first, across the wrap', LATEST_ID - 1, [3, 1]]
+    ])(
+        'by the later of two frames given up together mends nothing; they began to come %s',
+        async (_name, first, begun) => {
+            const rig = await startDecoding(first);
+            const id = (offset: number): number => (first + offset) >>> 0;
 
-            for (const frameId of begun) {
-                rig.lossy(frameId, { part: [0, 2] });
+            for (const offset of begun) {
+                rig.lossy(id(offset), { part: [0, 2] });
             }
 
             rig.wait(90);
-            rig.reliable(3, { flags: KEY });
+            rig.reliable(id(2), { flags: KEY });
             rig.wait(260);
-            expect(rig.decoded()).toEqual([1, 3]);
-            expect(rig.requests.map(({ frameId }) => frameId)).toEqual([4, 4]);
+            expect(rig.decoded()).toEqual([first % 256, id(2) % 256]);
+            expect(rig.requests.map(({ frameId }) => frameId)).toEqual([
+                id(3),
+                id(3)
+            ]);
         }
     );
+
+    test('by a frame the decoder had when it failed mends nothing', async () => {
+        const rig = await startDecoding();
+
+        rig.reliable(5, { flags: KEY });
+        rig.env.decoders[0]?.emitError(new Error('decode failed'));
+        rig.reliable(3, { flags: KEY });
+        await flush();
+        rig.lossy(4);
+        rig.wait(250);
+        expect(rig.decoded()).toEqual([1, 5, 3]);
+        expect(rig.requests).toHaveLength(2);
+    });
 
     test('and given up, but then comes whole, mends the chain', async () => {
         const rig = await startDecoding();
@@ -590,14 +612,14 @@ describe('webcodecs-dc: no request while its answer is arriving', () => {
     );
 
     test.each([
-        ['', 5],
-        [' across the wrap', 0]
+        ['', 1],
+        [' across the wrap', LATEST_ID]
     ])(
-        'after an error of the decoder any keyframe is one%s',
-        async (_name, id) => {
-            const rig = await startDecoding();
+        'after an error of the decoder a keyframe newer than what it was given is one%s',
+        async (_name, first) => {
+            const rig = await startDecoding(first);
 
-            rig.reliable(id, { flags: KEY, part: [0, 2] });
+            rig.reliable((first + 4) >>> 0, { flags: KEY, part: [0, 2] });
             rig.env.decoders[0]?.emitError(new Error('decode failed'));
             rig.wait(250);
             expect(rig.requests).toEqual([]);
@@ -1038,6 +1060,25 @@ describe('webcodecs-dc: a keyframe is owed while the chain is broken', () => {
         rig.env.advanceTime(1);
         rig.lossy(5);
         expect(rig.requests.map(({ atMs }) => atMs)).toEqual([1000, 1250]);
+    });
+
+    test('a delta that comes late does not change what a request after an error of the decoder names', async () => {
+        const rig = await startDecoding();
+
+        rig.lossy(4);
+        rig.reliable(5, { flags: KEY });
+        rig.env.decoders[0]?.emitError(new Error('decode failed'));
+        rig.lossy(3);
+        rig.wait(250);
+        expect(rig.requests).toEqual([
+            { atMs: 1000, frameId: 4, reason: 'missing-keyframe' },
+            { atMs: 1250, frameId: null, reason: 'decoder-error' }
+        ]);
+        rig.lossy(6);
+        rig.wait(250);
+        expect(rig.requests.slice(2)).toEqual([
+            { atMs: 1500, frameId: 6, reason: 'decoder-error' }
+        ]);
     });
 
     test('nothing is owed before the first frame, nor for a new description', async () => {

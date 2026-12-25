@@ -42,7 +42,7 @@ export function sendOwedKeyframeRequest(ctx: DcContext, nowMs: number): void {
  * asked for.
  * @param ctx - Session context.
  * @param reason - Why, or null when it was broken before.
- * @param frameId - The frame that is missing, or null when it is no single one.
+ * @param frameId - The frame that is missing, or null for all the decoder had.
  * @param nowMs - Current client time.
  */
 export function breakChain(
@@ -52,19 +52,19 @@ export function breakChain(
     nowMs: number
 ): void {
     const { state } = ctx;
+    const lostId = frameId ?? state.lastFrameId;
 
     state.chainBroken = true;
     state.owedReason = reason ?? state.owedReason ?? 'missing-keyframe';
 
+    // An older one that comes late changes nothing: the newest is what counts.
     if (
-        frameId !== null &&
-        (state.lostFrameId === null ||
-            serialDistance(state.lostFrameId, frameId) > 0)
+        state.lostFrameId === null ||
+        serialDistance(state.lostFrameId, lostId) > 0
     ) {
-        state.lostFrameId = frameId;
+        state.lostFrameId = lostId;
+        state.owedFrameId = frameId;
     }
-
-    state.owedFrameId = frameId === null ? null : state.lostFrameId;
 
     sendOwedKeyframeRequest(ctx, nowMs);
 }
