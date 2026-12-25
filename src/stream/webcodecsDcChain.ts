@@ -103,10 +103,15 @@ export function followsChain(
 ): boolean {
     const { state } = ctx;
 
-    if (state.chainBroken) {
-        breakChain(ctx, null, frameId, nowMs);
-    } else if (serialDistance(state.lastFrameId, frameId) > 0) {
+    const distance = serialDistance(state.lastFrameId, frameId);
+
+    if (!state.chainBroken && distance === 1) {
         return true;
+    }
+
+    // Ids are consecutive: a gap is a frame of which no chunk came.
+    if (state.chainBroken || distance > 1) {
+        breakChain(ctx, null, frameId, nowMs);
     }
 
     state.framesDropped += 1;

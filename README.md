@@ -102,7 +102,12 @@ When there is no picture, the TV shows the Dish glyph and at most one line: `Sta
 
 A sender may open one data channel of each kind itself, next to the receiver's: `clock`, `video`, `video-u` and `audio` in `webcodecs-dc`, `meta` and `audio` in `webrtc-media`. A second one of a kind is closed.
 
-In `webcodecs-dc` every delta is decoded against the frame before it, so after a frame that is missing no delta is decoded until the next keyframe: the TV keeps the last good picture and asks with `STREAM_KEYFRAME`. A delta that overtakes an older frame still arriving waits for it. On a channel that can lose messages a frame is given up 80 ms after its first chunk. On a channel that is ordered and resends without a limit it is never given up for its age. Frame ids are compared across their wrap from 2^32 - 1 to 0. A frame of which no chunk arrives is not noticed.
+In `webcodecs-dc` every delta is decoded against the frame before it, so after a frame that is missing no delta is decoded until the next keyframe: the TV keeps the last good picture and asks with `STREAM_KEYFRAME`. A delta that overtakes an older frame still arriving waits for it. On a channel that can lose messages a frame is given up 80 ms after its first chunk. On a channel that is ordered and resends without a limit it is never given up for its age. Frame ids are compared across their wrap from 2^32 - 1 to 0. A sender numbers its video frames one by one in decode order, over `video` and `video-u` together, and a description carries the id of its keyframe `[wire-coordinated]`: a gap between two ids is a lost frame.
+
+A sender also puts its frames on the wire in that order, because the receiver does not wait for a frame of which nothing has arrived `[wire-coordinated]`:
+
+- When a whole delta overtakes the frame before it, the picture pauses until the next keyframe.
+- The same holds across the two channels. When a delta on `video-u` arrives before any chunk of the keyframe sent ahead of it on `video`, that keyframe is shown when it comes, but the deltas after it are not: one of them is lost already. The picture goes on with the keyframe after that, which the receiver asks for.
 
 In `webrtc-media`, a sender may decline the data channel by rejecting the `m=application` section in its answer: picture and sound play all the same. The receiver then has no clock pings, so the end-to-end figures in `STREAM_METRICS` are `null`, `rttMs` is the round trip ICE measured, and only the peer connection, or `frameKeepalive`, tells it that a sender has gone quiet.
 

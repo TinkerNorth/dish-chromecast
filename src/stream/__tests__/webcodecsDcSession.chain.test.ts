@@ -144,6 +144,63 @@ describe('webcodecs-dc: a broken chain', () => {
         expect(rig.decoded()).toEqual([1, 5, 6]);
     });
 
+    test.each([
+        ['', 1],
+        [' across the wrap', LATEST_ID]
+    ])(
+        'a frame of which no chunk arrives breaks it too%s',
+        async (_name, first) => {
+            const rig = await startSession();
+            const id = (offset: number): number => (first + offset) >>> 0;
+
+            rig.reliable(first, { flags: KEY });
+            await flush();
+            rig.lossy(id(2));
+            rig.lossy(id(3));
+            expect(rig.decoded()).toEqual([first % 256]);
+            expect(rig.requests).toEqual([
+                { atMs: 1000, frameId: id(2), reason: 'missing-keyframe' }
+            ]);
+            rig.reliable(id(4), { flags: KEY });
+            rig.lossy(id(5));
+            expect(rig.decoded()).toEqual([first % 256, id(4), id(5)]);
+        }
+    );
+
+    test('a keyframe that comes after its first delta is shown, and the deltas after it wait for one more', async () => {
+        const rig = await startDecoding();
+
+        rig.lossy(3);
+        rig.reliable(2, { flags: KEY });
+        rig.lossy(4);
+        rig.lossy(5);
+        expect(rig.decoded()).toEqual([1, 2]);
+
+        rig.wait(260);
+        expect(rig.requests).toMatchObject([
+            { frameId: 3, reason: 'missing-keyframe' },
+            { frameId: 5, reason: 'missing-keyframe' }
+        ]);
+        rig.reliable(6, { flags: KEY });
+        rig.lossy(7);
+        rig.wait(1000);
+        expect(rig.decoded()).toEqual([1, 2, 6, 7]);
+        expect(rig.requests).toHaveLength(2);
+    });
+
+    test('a whole delta that comes after the next one is not decoded, nor is what follows it', async () => {
+        const rig = await startDecoding();
+
+        for (const frameId of [3, 2, 4]) {
+            rig.lossy(frameId);
+        }
+
+        expect(rig.decoded()).toEqual([1]);
+        rig.reliable(5, { flags: KEY });
+        rig.lossy(6);
+        expect(rig.decoded()).toEqual([1, 5, 6]);
+    });
+
     test('a delta that overtakes one still arriving waits for it', async () => {
         const rig = await startDecoding();
 

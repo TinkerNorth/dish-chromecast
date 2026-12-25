@@ -181,13 +181,13 @@ These are enforced, not hoped for:
 
 In `webcodecs-dc` a delta is decoded against the frame before it. `src/stream/webcodecsDcChain.ts` is the one place that decides whether that frame is there:
 
-- **Every cause breaks it the same way** (`breakChain`): a frame the reassembler gave up, a frame the decoder refused, a decoder that failed or lags, a full queue during configuration, a delta of another codec. From then on no delta is decoded.
+- **Every cause breaks it the same way** (`breakChain`): a frame the reassembler gave up, a gap in the ids, a frame the decoder refused, a decoder that failed or lags, a full queue during configuration, a delta of another codec. From then on no delta is decoded.
 - **Only a keyframe mends it** (`mendChain`), and not one that a later loss has already overtaken.
 - **A keyframe is owed while it is broken.** The 250 ms limit delays a request and never drops it: the reassembly sweep sends what is owed, until the keyframe comes.
 - **Order is settled before.** The reassembler (`src/domain/dhwcReassembly.ts`) holds a delta back while an older frame is still arriving, and hands deltas on by id. Every comparison of two ids goes through `serialDistance` (`src/domain/serialNumber.ts`), which reads the difference modulo 2^32 as signed.
 - **Three frames may wait for the decoder**, in its queue or for its configuration: the keyframe and two deltas. A longer queue would only make the decoder start as far behind as counts as lagging. Deltas that were held back come all at once and raise that limit until the decoder has caught up.
 
-A frame of which no chunk arrives is not noticed: that takes a promise about consecutive ids which the protocol does not make.
+A frame of which no chunk arrives is noticed by the gap in the ids (`followsChain`): senders number their frames one by one and send them in that order (`README.md`). The receiver does not wait for such a frame, so one that was only overtaken pauses the picture until the next keyframe. A keyframe that a delta overtook in this way is decoded and shown, but it does not mend the chain, since the delta after it is lost: that takes one more keyframe.
 
 ## Probe Report Delivery
 
