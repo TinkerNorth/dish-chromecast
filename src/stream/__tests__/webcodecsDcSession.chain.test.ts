@@ -551,19 +551,26 @@ describe('webcodecs-dc: no request while its answer is arriving', () => {
         ]);
     });
 
-    test('a keyframe older than the lost frame is no answer', async () => {
-        const rig = await startDecoding();
+    test.each([
+        ['', 1],
+        [' across the wrap', LATEST_ID - 1]
+    ])(
+        'a keyframe older than the lost frame is no answer%s',
+        async (_name, first) => {
+            const rig = await startDecoding(first);
+            const id = (offset: number): number => (first + offset) >>> 0;
 
-        rig.reliable(2, { flags: KEY, part: [0, 9] });
-        rig.lossy(3, { part: [0, 2] });
+            rig.reliable(id(1), { flags: KEY, part: [0, 9] });
+            rig.lossy(id(2), { part: [0, 2] });
 
-        for (let part = 1; part < 9; part += 1) {
-            rig.wait(70);
-            rig.reliable(2, { flags: KEY, part: [part, 9] });
+            for (let part = 1; part < 9; part += 1) {
+                rig.wait(70);
+                rig.reliable(id(1), { flags: KEY, part: [part, 9] });
+            }
+
+            expect(rig.requests.map(({ atMs }) => atMs)).toEqual([1080, 1330]);
         }
-
-        expect(rig.requests.map(({ atMs }) => atMs)).toEqual([1080, 1330]);
-    });
+    );
 
     test.each([
         ['', 5],
@@ -725,6 +732,23 @@ describe('webcodecs-dc: the reliable channel', () => {
         rig.reliable(3);
         expect(rig.decoded()).toEqual([1, 2, 3]);
         expect(rig.requests).toEqual([]);
+    });
+
+    test('a frame that is begun there and not finished is given up once 32 more have come', async () => {
+        const rig = await startDecoding();
+
+        rig.reliable(2, { part: [0, 2] });
+
+        for (let frameId = 3; frameId < 34; frameId += 1) {
+            rig.reliable(frameId);
+        }
+
+        rig.wait(1000);
+        expect(rig.requests).toEqual([]);
+        rig.reliable(34);
+        expect(rig.requests).toEqual([
+            { atMs: 2000, frameId: 2, reason: 'incomplete-frame' }
+        ]);
     });
 
     test.each([
@@ -984,6 +1008,19 @@ describe('webcodecs-dc: a keyframe is owed while the chain is broken', () => {
         rig.reliable(3, { flags: KEY });
         rig.wait(2000);
         expect(rig.requests).toHaveLength(5);
+    });
+
+    test('the limit is 250 ms, whatever comes meanwhile', async () => {
+        const rig = await startDecoding();
+
+        rig.lossy(3);
+        rig.env.advanceTime(249);
+        rig.env.fireIntervals();
+        rig.lossy(4);
+        expect(rig.requests).toHaveLength(1);
+        rig.env.advanceTime(1);
+        rig.lossy(5);
+        expect(rig.requests.map(({ atMs }) => atMs)).toEqual([1000, 1250]);
     });
 
     test('nothing is owed before the first frame, nor for a new description', async () => {
