@@ -11,13 +11,16 @@ describe('display size fuzzing', () => {
         let known = 0;
 
         for (let index = 0; index < ITERATIONS; index += 1) {
-            const size = measureDisplay({
-                devicePixelRatio: prng.hostileNumber(),
-                screen: {
-                    height: prng.hostileNumber(),
-                    width: prng.hostileNumber()
-                }
-            });
+            const size = measureDisplay(
+                {
+                    devicePixelRatio: prng.hostileNumber(),
+                    screen: {
+                        height: prng.hostileNumber(),
+                        width: prng.hostileNumber()
+                    }
+                },
+                prng.bool()
+            );
             const label = `seed ${prng.seed} iteration ${index}`;
 
             if (size !== null) {

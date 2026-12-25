@@ -1,5 +1,7 @@
 import type { DisplaySize } from './protocol';
 
+const UHD_DISPLAY: DisplaySize = Object.freeze({ height: 2160, width: 3840 });
+
 /** The part of the browser's global scope that says how large the screen is. */
 export interface DisplayScope {
     readonly devicePixelRatio: number;
@@ -24,11 +26,17 @@ function toPhysicalPixels(
 }
 
 /**
- * Measure the screen in physical pixels, as best the page can know.
+ * Measure the screen in physical pixels, as best the page can know. On 4K
+ * Cast devices whose web UI framebuffer renders below 4K, promotes a smaller
+ * measured size to 3840x2160 when the platform reports 4K display support.
  * @param scope - Browser scope.
+ * @param is4kSupported - Whether the Cast platform reports 4K output support.
  * @returns Frozen display size, or null when it cannot be known.
  */
-export function measureDisplay(scope: DisplayScope): DisplaySize | null {
+export function measureDisplay(
+    scope: DisplayScope,
+    is4kSupported = false
+): DisplaySize | null {
     if (scope.screen === undefined) {
         return null;
     }
@@ -39,7 +47,17 @@ export function measureDisplay(scope: DisplayScope): DisplaySize | null {
     );
     const width = toPhysicalPixels(scope.screen.width, scope.devicePixelRatio);
 
-    return height === null || width === null
-        ? null
-        : Object.freeze({ height, width });
+    if (height === null || width === null) {
+        return null;
+    }
+
+    if (
+        is4kSupported &&
+        width < UHD_DISPLAY.width &&
+        height < UHD_DISPLAY.height
+    ) {
+        return UHD_DISPLAY;
+    }
+
+    return Object.freeze({ height, width });
 }

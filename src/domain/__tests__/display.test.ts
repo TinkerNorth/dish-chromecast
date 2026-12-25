@@ -43,5 +43,51 @@ describe('display size', () => {
 
     test('is unknown when the page has no screen to read', () => {
         expect(measureDisplay({ devicePixelRatio: 1 })).toBeNull();
+        expect(measureDisplay({ devicePixelRatio: 1 }, true)).toBeNull();
+    });
+
+    test('promotes smaller measured dimensions to 3840x2160 when 4K output is supported, without shrinking larger or ultrawide displays', () => {
+        const promoted1080 = measureDisplay(
+            { devicePixelRatio: 1, screen: { height: 1080, width: 1920 } },
+            true
+        );
+
+        expect(promoted1080).toEqual({ height: 2160, width: 3840 });
+        expect(Object.isFrozen(promoted1080)).toBe(true);
+
+        expect(
+            measureDisplay(
+                { devicePixelRatio: 1, screen: { height: 720, width: 1280 } },
+                true
+            )
+        ).toEqual({ height: 2160, width: 3840 });
+
+        expect(
+            measureDisplay(
+                { devicePixelRatio: 1, screen: { height: 1080, width: 1920 } },
+                false
+            )
+        ).toEqual({ height: 1080, width: 1920 });
+
+        expect(
+            measureDisplay(
+                { devicePixelRatio: 2, screen: { height: 2160, width: 3840 } },
+                true
+            )
+        ).toEqual({ height: 4320, width: 7680 });
+
+        expect(
+            measureDisplay(
+                { devicePixelRatio: 1, screen: { height: 1600, width: 3840 } },
+                true
+            )
+        ).toEqual({ height: 1600, width: 3840 });
+
+        expect(
+            measureDisplay(
+                { devicePixelRatio: 1, screen: { height: 2160, width: 1920 } },
+                true
+            )
+        ).toEqual({ height: 2160, width: 1920 });
     });
 });
