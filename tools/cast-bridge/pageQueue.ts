@@ -13,6 +13,14 @@ interface Waiting {
     readonly payer: Payer;
 }
 
+/** What waits of one connection. */
+interface Share {
+    readonly bytes: number;
+    readonly isGone: boolean;
+}
+
+const NO_SHARE: Share = { bytes: 0, isGone: false };
+
 /** What waits for a page, in order, and which connection each of it is from. */
 export interface PageQueue {
     /**
@@ -38,8 +46,7 @@ export interface PageQueue {
  * @returns The queue.
  */
 export function createPageQueue(socket: Duplex): PageQueue {
-    const gone = new Set<string>();
-    const paid = new Map<string, number>();
+    const shares = new Map<string, Share>();
     let waiting: Waiting[] = [];
     let bytes = 0;
 
@@ -49,13 +56,13 @@ export function createPageQueue(socket: Duplex): PageQueue {
         bytes += change;
 
         if (payer !== null) {
-            const left = (paid.get(payer) ?? 0) + change;
+            const before = shares.get(payer) ?? NO_SHARE;
+            const left = before.bytes + change;
 
             if (left === 0) {
-                paid.delete(payer);
-                gone.delete(payer);
+                shares.delete(payer);
             } else {
-                paid.set(payer, left);
+                shares.set(payer, { ...before, bytes: left });
             }
         }
     };
@@ -94,18 +101,17 @@ export function createPageQueue(socket: Duplex): PageQueue {
         write();
     };
     const findHeaviest = (): string | undefined => {
-        const [heaviest] = [...paid].sort(
-            ([a, aBytes], [b, bBytes]) =>
-                Number(gone.has(b)) * MAX_PAGE_WAITING_BYTES_IN_ALL +
-                bBytes -
-                Number(gone.has(a)) * MAX_PAGE_WAITING_BYTES_IN_ALL -
-                aBytes
+        // One that is gone outweighs every one that is there.
+        const weigh = ({ bytes: own, isGone }: Share): number =>
+            isGone ? MAX_PAGE_WAITING_BYTES_IN_ALL + own : own;
+        const [heaviest] = [...shares].sort(
+            ([, a], [, b]) => weigh(b) - weigh(a)
         );
 
         return heaviest?.[0];
     };
     const paidInAll = (): number =>
-        [...paid.values()].reduce((sum, each) => sum + each, 0);
+        [...shares.values()].reduce((sum, { bytes: own }) => sum + own, 0);
 
     socket.on('drain', write);
 
@@ -133,8 +139,10 @@ export function createPageQueue(socket: Duplex): PageQueue {
             writeWhile(() => true);
         },
         markGone: (connectionId): void => {
-            if (paid.has(connectionId)) {
-                gone.add(connectionId);
+            const share = shares.get(connectionId);
+
+            if (share !== undefined) {
+                shares.set(connectionId, { ...share, isGone: true });
             }
         }
     };

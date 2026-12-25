@@ -28,7 +28,6 @@ import {
     loadDevelopmentChain,
     type DevelopmentChain
 } from '../developmentChain.ts';
-import { MAX_LOG_LINE_LENGTH } from '../limits.ts';
 import { parseOptions } from '../options.ts';
 import { protobufFields, refuseAnswer } from './authVerifier.helpers.ts';
 import { connectCastClient, type CastClient } from './castClient.helpers.ts';
@@ -658,13 +657,7 @@ describe('bridge', () => {
         }
 
         await guest.settled();
-        guest.socket.destroy();
-        await eventually(async () => {
-            expect(await status(bridge)).toHaveProperty(
-                'connections.length',
-                1
-            );
-        });
+        await hangUp(bridge, guest, 1);
 
         // Together it is too much, and the sender that is there does not pay.
         for (let count = 0; count < 17; count += 1) {
@@ -675,6 +668,8 @@ describe('bridge', () => {
 
         await sender.settled();
         expect(sender.socket.destroyed).toBe(false);
+        // Nobody was dropped: the guest had gone by itself.
+        expect(await status(bridge)).not.toHaveProperty('counts.floodedPage');
         page.release();
         await eventually(() => {
             expect(page.heard().match(/y{58000}/gu)).toHaveLength(17);
@@ -686,15 +681,19 @@ describe('bridge', () => {
         expect(page.heard().match(/x{60000}/gu)?.length).toBeLessThan(5);
     });
 
-    test('senders that come and hang up again and again do not close a page that does not read', async () => {
-        const setup = await setUp();
-        const { bridge, log, sender } = setup;
-        const { page, sessionId } = await launch(setup);
+    /**
+     * Connect nine senders with seven long names each. While they stay, every
+     * list of the senders that are left takes 17,000 bytes.
+     * @param bridge - Running bridge.
+     * @param sessionId - Session of the app.
+     * @returns The senders.
+     */
+    async function joinCrowd(
+        bridge: Bridge,
+        sessionId: string
+    ): Promise<readonly CastClient[]> {
         const crowd: CastClient[] = [];
 
-        sender.send(sessionId, NAMESPACE.CONNECTION, { type: 'CONNECT' });
-
-        // They stay, so that every list of those that are left is long.
         for (let count = 0; count < 9; count += 1) {
             const client = await joinApp(
                 bridge,
@@ -707,6 +706,143 @@ describe('bridge', () => {
             await client.settled();
             crowd.push(client);
         }
+
+        return crowd;
+    }
+
+    /**
+     * Send the app texts from one sender, and wait until they are handled.
+     * @param client - The sender.
+     * @param sessionId - Session of the app.
+     * @param letter - What the texts are made of.
+     * @param sizes - Length of each text.
+     */
+    async function sendTexts(
+        client: CastClient,
+        sessionId: string,
+        letter: string,
+        sizes: readonly number[]
+    ): Promise<void> {
+        for (const size of sizes) {
+            client.send(sessionId, APP_NAMESPACE, {
+                text: letter.repeat(size)
+            });
+        }
+
+        await client.settled();
+    }
+
+    /**
+     * Read how long the texts are that a page heard.
+     * @param page - The page.
+     * @param letter - What the texts are made of.
+     * @returns Their lengths, in order.
+     */
+    function textsHeard(page: FakePage, letter: string): readonly number[] {
+        return (
+            page.heard().match(new RegExp(`${letter}{1000,}`, 'gu')) ?? []
+        ).map((text) => text.length);
+    }
+
+    /**
+     * Name one length several times.
+     * @param count - How often.
+     * @param size - The length.
+     * @returns The lengths.
+     */
+    function times(count: number, size: number): readonly number[] {
+        return Array.from({ length: count }, () => size);
+    }
+
+    /**
+     * Hang up, and wait until the bridge has noticed.
+     * @param bridge - Running bridge.
+     * @param client - The sender that hangs up.
+     * @param left - How many connections are left then.
+     */
+    async function hangUp(
+        bridge: Bridge,
+        client: CastClient,
+        left: number
+    ): Promise<void> {
+        client.socket.destroy();
+        await eventually(async () => {
+            expect(await status(bridge)).toHaveProperty(
+                'connections.length',
+                left
+            );
+        });
+    }
+
+    test('a sender that hangs up with much still waiting pays for the word that it is gone', async () => {
+        const setup = await setUp();
+        const { bridge, sender } = setup;
+        const { page, sessionId } = await launch(setup);
+
+        sender.send(sessionId, NAMESPACE.CONNECTION, { type: 'CONNECT' });
+        await joinCrowd(bridge, sessionId);
+
+        const guest = await joinApp(bridge, sessionId);
+
+        await guest.settled();
+        page.block();
+
+        // Both together are 11,000 bytes below 1 MiB, less than the list takes.
+        const sizes = [...times(9, 60_000), 15_000];
+
+        await sendTexts(guest, sessionId, 'g', times(8, 60_000));
+        await sendTexts(sender, sessionId, 's', sizes);
+        await hangUp(bridge, guest, 10);
+        await sender.settled();
+        expect(sender.socket.destroyed).toBe(false);
+        expect(await status(bridge)).not.toHaveProperty('counts.floodedPage');
+        page.release();
+        await eventually(() => {
+            expect(page.heard()).toContain('"type":"sendersLeft"');
+        });
+        expect(textsHeard(page, 's')).toEqual(sizes);
+        expect(textsHeard(page, 'g')).toEqual([]);
+    });
+
+    test('the word that a sender is gone is given up before anything of one that is there', async () => {
+        const setup = await setUp();
+        const { bridge, sender } = setup;
+        const { page, sessionId } = await launch(setup);
+
+        sender.send(sessionId, NAMESPACE.CONNECTION, { type: 'CONNECT' });
+        await joinCrowd(bridge, sessionId);
+
+        const guest = await joinApp(bridge, sessionId);
+
+        await eventually(() => {
+            expect(page.heard()).toContain('"senderId":"connection-11:');
+        });
+        page.block();
+        // Nothing else of this sender waits.
+        await hangUp(bridge, guest, 10);
+
+        // Below 1 MiB alone, above it with the word about the other.
+        const sizes = [...times(17, 60_000), 20_000];
+
+        await sendTexts(sender, sessionId, 's', sizes);
+        expect(sender.socket.destroyed).toBe(false);
+        expect(await status(bridge)).not.toHaveProperty('counts.floodedPage');
+        page.release();
+        await eventually(() => {
+            expect(page.heard()).toContain('"type":"sendersLeft"');
+        });
+        expect(textsHeard(page, 's')).toEqual(sizes);
+    });
+
+    test('senders that come and hang up again and again do not close a page that does not read', async () => {
+        const setup = await setUp();
+        const { bridge, log, sender } = setup;
+        const { page, sessionId } = await launch(setup);
+
+        sender.send(sessionId, NAMESPACE.CONNECTION, { type: 'CONNECT' });
+
+        // They stay, so that every list of those that are left is long.
+        const crowd = await joinCrowd(bridge, sessionId);
 
         await sender.settled();
         page.jam();
@@ -864,7 +1000,7 @@ describe('bridge', () => {
         page.app.log(`Receiver console: ${'x'.repeat(10_000)}`);
         expect(
             Math.max(...setup.log.mock.calls.map(([line]) => line.length))
-        ).toBe(MAX_LOG_LINE_LENGTH);
+        ).toBe(500);
     });
 
     test('no line is longer than the limit, however many characters are written out', async () => {
@@ -878,7 +1014,7 @@ describe('bridge', () => {
         });
         expect(
             Math.max(...log.mock.calls.map(([line]) => line.length))
-        ).toBeLessThanOrEqual(MAX_LOG_LINE_LENGTH);
+        ).toBeLessThanOrEqual(500);
     });
 
     test('measures once for requests that come close together, and only for its own names', async () => {

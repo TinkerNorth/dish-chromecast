@@ -107,6 +107,15 @@ export class FakePage {
         this.bridgeEnd.cork();
     }
 
+    /**
+     * Take nothing more, and leave no room in the link either: all that the page
+     * is sent from here on waits in the bridge's queue.
+     */
+    public block(): void {
+        this.jam();
+        this.bridgeEnd?.write(' '.repeat(65_536));
+    }
+
     /** Take what was kept back, and read on. */
     public release(): void {
         this.bridgeEnd?.uncork();

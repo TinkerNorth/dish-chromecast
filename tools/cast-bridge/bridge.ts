@@ -135,8 +135,8 @@ async function describeBridge(
 
 /**
  * Send a command to the page. When too much waits for it, the connection with
- * the most of that is dropped, and the page told which senders are left: what
- * it was still to hear about that connection is gone.
+ * the most of that is dropped, and the page told which senders there are: what
+ * it was still to hear about those of that connection is thrown away.
  * @param effect - The command and the connection it is from.
  * @param state - Device state.
  * @param parts - What the effects act on.
@@ -170,10 +170,7 @@ function sendToPage(
 
     appHost.sendSenderList(sessionId, {
         reason: 'unknown',
-        senders: senderIds(state).filter(
-            (senderId) =>
-                !removed.some((gone) => senderId.startsWith(`${gone}:`))
-        ),
+        senders: senderIds(state),
         type: 'sendersLeft'
     } satisfies PageCommand);
 }

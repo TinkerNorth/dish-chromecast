@@ -84,6 +84,20 @@ describe('development chain', { timeout: 30_000 }, () => {
         expect(readdirSync(folder).sort()).toEqual(kept);
     });
 
+    test('no key that could sign another device is ever where the chain is kept', async () => {
+        const moved: (readonly string[])[] = [];
+
+        await loadDevelopmentChain(state, 'openssl', async (from, to) => {
+            moved.push(
+                readdirSync(String(from)).filter((name) =>
+                    name.endsWith('.key')
+                )
+            );
+            await rename(from, to);
+        });
+        expect(moved).toEqual([['device.key']]);
+    });
+
     test.skipIf(process.platform === 'win32')(
         'keeps the key for its owner, and tightens what was loosened',
         async () => {

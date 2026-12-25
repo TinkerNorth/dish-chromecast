@@ -8,15 +8,6 @@ import {
     type DeviceEvent
 } from '../deviceModel.ts';
 import {
-    MAX_ASKED_APPS,
-    MAX_ID_LENGTH,
-    MAX_CONNECTIONS,
-    MAX_EXTRA_LAUNCHES,
-    MAX_EXTRA_LAUNCHES_PER_CONNECTION,
-    MAX_EXTRA_PEERS,
-    MAX_EXTRA_PEERS_PER_CONNECTION
-} from '../limits.ts';
-import {
     APP_ID,
     APP_NAMESPACE,
     connect,
@@ -65,30 +56,36 @@ describe('device: limits', () => {
     test.each(['receiver-0', SESSION])(
         'one connection gets a few virtual connections to %s, and a CLOSE for the rest',
         (to) => {
-            const before = runningState();
-            const free = MAX_EXTRA_PEERS_PER_CONNECTION;
-            const result = run(before, connects(to));
+            const result = run(runningState(), connects(to));
             const { appPeers, platformPeers } = result.state;
 
-            expect(appPeers.length + platformPeers.length).toBe(free + 2);
-            expect(counted(result, 'refusedConnect')).toBe(FLOOD - free);
+            expect(appPeers.length + platformPeers.length).toBe(8);
+            expect(counted(result, 'refusedConnect')).toBe(2994);
             expect(
                 sentJson(result.effects).map(({ body, from }) => [body, from])
             ).toEqual(
-                Array.from({ length: FLOOD - free }, () => [
-                    { type: 'CLOSE' },
-                    to
-                ])
+                Array.from({ length: 2994 }, () => [{ type: 'CLOSE' }, to])
             );
             expect(pageCommands(result.effects)).toHaveLength(
-                to === SESSION ? free : 0
+                to === SESSION ? 6 : 0
             );
         }
     );
 
+    test('one connection gets 8 virtual connections to the platform and the app together', () => {
+        const inTurns = connects(SESSION).flatMap((toApp, index) => [
+            toApp,
+            ...connects('receiver-0').slice(index, index + 1)
+        ]);
+        const { state } = run(runningState(), inTurns.slice(0, 100));
+
+        expect(state.appPeers).toHaveLength(4);
+        expect(state.platformPeers).toHaveLength(4);
+    });
+
     test('many connections together get a bounded number, and each its first two', () => {
         const ids = Array.from(
-            { length: MAX_CONNECTIONS - 1 },
+            { length: 31 },
             (_value, index) => `c${index + 2}`
         );
         const { state } = run(
@@ -99,14 +96,12 @@ describe('device: limits', () => {
             ])
         );
 
-        expect(state.appPeers.length + state.platformPeers.length).toBe(
-            2 * MAX_CONNECTIONS + MAX_EXTRA_PEERS
-        );
+        expect(state.appPeers.length + state.platformPeers.length).toBe(128);
 
         for (const peers of [state.appPeers, state.platformPeers]) {
             expect(
                 new Set(peers.map(({ connectionId }) => connectionId)).size
-            ).toBe(MAX_CONNECTIONS);
+            ).toBe(32);
         }
 
         const { state: after } = run(state, [
@@ -155,14 +150,14 @@ describe('device: limits', () => {
     });
 
     test('the longest list of senders that are left is the size limits.ts says', () => {
-        const events = Array.from({ length: MAX_CONNECTIONS }, (_value, id) =>
+        const events = Array.from({ length: 32 }, (_value, id) =>
             Array.from({ length: 200 }, (_peer, index) =>
                 message(
                     NAMESPACE.CONNECTION,
                     { type: 'CONNECT' },
                     {
                         connectionId: `connection-${Number.MAX_SAFE_INTEGER - id}`,
-                        from: `${index}`.padEnd(MAX_ID_LENGTH, '"'),
+                        from: `${index}`.padEnd(128, '"'),
                         to: SESSION
                     }
                 )
@@ -284,20 +279,31 @@ describe('device: limits', () => {
         }
     );
 
-    test('an id of the longest length is taken', () => {
-        const from = 'x'.repeat(MAX_ID_LENGTH);
-        const { state } = run(runningState(), [
-            message(
-                NAMESPACE.CONNECTION,
-                { type: 'CONNECT' },
-                { from, to: SESSION }
-            )
-        ]);
+    test('an id of 128 characters is taken, one of 129 is not, and the log repeats 48 of it', () => {
+        const [longest, longer] = [128, 129].map((length) => {
+            const from = 'x'.repeat(length);
 
-        expect(state.appPeers).toContainEqual({
-            connectionId: 'c1',
-            peerId: from
+            return run(runningState(), [
+                message(
+                    NAMESPACE.CONNECTION,
+                    { type: 'CONNECT' },
+                    { from, to: SESSION }
+                )
+            ]);
         });
+
+        expect(longest?.state.appPeers).toContainEqual({
+            connectionId: 'c1',
+            peerId: 'x'.repeat(128)
+        });
+        expect(longer?.state).toEqual(runningState());
+        expect(longer?.effects).toEqual([
+            {
+                kind: 'badId',
+                text: `c1: dropped a message from ${'x'.repeat(47)}… to ${SESSION} on ${NAMESPACE.CONNECTION}: an id is longer than 128 characters or not printable ASCII`,
+                type: 'Count'
+            }
+        ]);
     });
 
     test.each([1.5, -1, 1e300, Number.MAX_SAFE_INTEGER + 1, '1'])(
@@ -325,12 +331,8 @@ describe('device: limits', () => {
         ];
         const one = run(INITIAL_DEVICE_STATE, launches('c1'));
 
-        expect(one.state.launch?.requests).toHaveLength(
-            MAX_EXTRA_LAUNCHES_PER_CONNECTION + 1
-        );
-        expect(counted(one, 'refusedLaunch')).toBe(
-            FLOOD - MAX_EXTRA_LAUNCHES_PER_CONNECTION - 1
-        );
+        expect(one.state.launch?.requests).toHaveLength(8);
+        expect(counted(one, 'refusedLaunch')).toBe(2992);
         expect(
             sentJson(one.effects).filter(
                 ({ body }) =>
@@ -338,25 +340,23 @@ describe('device: limits', () => {
                     body !== null &&
                     Reflect.get(body, 'type') === 'LAUNCH_ERROR'
             )
-        ).toHaveLength(FLOOD - MAX_EXTRA_LAUNCHES_PER_CONNECTION - 1);
+        ).toHaveLength(2992);
 
         const all = run(
             INITIAL_DEVICE_STATE,
-            Array.from({ length: 20 }, (_value, index) =>
+            Array.from({ length: 32 }, (_value, index) =>
                 launches(`c${index}`)
             ).flat()
         );
 
-        expect(all.state.launch?.requests).toHaveLength(
-            20 + MAX_EXTRA_LAUNCHES
-        );
+        expect(all.state.launch?.requests).toHaveLength(96);
         expect(
             new Set(
                 all.state.launch?.requests.map(
                     ({ connectionId }) => connectionId
                 )
             ).size
-        ).toBe(20);
+        ).toBe(32);
         expect(run(all.state, [STARTED]).state.launch).toBeNull();
     });
 
@@ -375,7 +375,7 @@ describe('device: limits', () => {
 
         expect(
             JSON.stringify(reply?.body).match(/APP_UNAVAILABLE/gu)
-        ).toHaveLength(MAX_ASKED_APPS);
+        ).toHaveLength(32);
         expect(JSON.stringify(reply?.body)).not.toContain('xxx');
     });
 });

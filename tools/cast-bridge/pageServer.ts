@@ -202,7 +202,7 @@ function createSender(
         send: (sessionId, command, payer): readonly string[] => {
             const link = links.get(sessionId) ?? null;
 
-            if (link === null || link.socket.destroyed) {
+            if (link === null) {
                 return [];
             }
 
