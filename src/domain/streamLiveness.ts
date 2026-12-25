@@ -14,8 +14,8 @@ export interface LivenessMonitor {
 /**
  * Create a transport liveness monitor for one stream session. It is fed two
  * cumulative counters the session already keeps (video frames shown and
- * answered clock pings) by a check that runs once or twice a second, so the
- * frame path does no extra work.
+ * answered clock pings) by a check that runs twice a second, so the frame path
+ * does no extra work.
  *
  * A sender showing a static screen sends no video at all, so frames alone
  * never prove a stall: the link is stalled only when neither counter moved for

@@ -15,7 +15,8 @@ export const MAX_PROBE_WAITERS = 16;
 
 /**
  * The sender waits six seconds for the offer and six more for the connection,
- * so the receiver never gives up on a starting stream before its sender does.
+ * so the receiver does not give up first. That holds for every start after an
+ * ending: one that repeats a start still waiting has what is left of its time.
  */
 export const STREAM_START_TIMEOUT_MS = 12_000;
 

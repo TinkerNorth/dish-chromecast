@@ -83,35 +83,35 @@ The rules that make it robust:
 
 Machines that follow this pattern:
 
-| Machine                                                                                                           | Coordinator                                                            |
-| ----------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
-| `reduceReceiver` (`receiverReducer.ts`, `receiverStreamReducer.ts`, `receiverProbeReducer.ts`, `receiverView.ts`) | `createReceiver` (`src/app/receiver.ts`)                               |
-| `createLivenessMonitor` (`streamLiveness.ts`)                                                                     | Each stream session's steady ping tick (`src/stream/sessionHealth.ts`) |
+| Machine                                                                                                           | Coordinator                                                        |
+| ----------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| `reduceReceiver` (`receiverReducer.ts`, `receiverStreamReducer.ts`, `receiverProbeReducer.ts`, `receiverView.ts`) | `createReceiver` (`src/app/receiver.ts`)                           |
+| `createLivenessMonitor` (`streamLiveness.ts`)                                                                     | Each stream session's steady check (`src/stream/sessionHealth.ts`) |
 
 ### The Schedule
 
 The schedule lives on the machines, not in the coordinator, so it is pinned by unit tests instead of observed by waiting. The architecture test checks this table against the code.
 
-| Constant                     | Value (ms) | Why                                                                                                                                  |
-| ---------------------------- | ---------: | ------------------------------------------------------------------------------------------------------------------------------------ |
-| `SENDER_GRACE_MS`            |      30000 | How long the TV says why a stream failed before the receiver closes, and how long a receiver with no sender waits for one.           |
-| `STREAM_START_TIMEOUT_MS`    |      12000 | The sender waits 6 s for the offer and 6 s for the connection, so the receiver never gives up first, and that holds for every start. |
-| `STREAM_STALL_AFTER_MS`      |       5000 | How long neither a clock pong nor a frame (with `frameKeepalive`: no frame) may arrive before the link counts as stalled.            |
-| `STREAM_STALL_FAIL_AFTER_MS` |      15000 | How long a stalled stream may stay stalled before it is ended.                                                                       |
+| Constant                     | Value (ms) | Why                                                                                                                                                                                                         |
+| ---------------------------- | ---------: | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `SENDER_GRACE_MS`            |      30000 | How long the TV says why a stream failed before the receiver closes, and how long a receiver with no sender waits for one.                                                                                  |
+| `STREAM_START_TIMEOUT_MS`    |      12000 | The sender waits 6 s for the offer and 6 s for the connection, so the receiver does not give up first. That holds for every start after an ending: one that repeats a start still waiting has what is left. |
+| `STREAM_STALL_AFTER_MS`      |       5000 | How long neither a clock pong nor a frame (when frames are due: no frame) may arrive before the link counts as stalled.                                                                                     |
+| `STREAM_STALL_FAIL_AFTER_MS` |      15000 | How long a stalled stream may stay stalled before it is ended.                                                                                                                                              |
 
 ### Stream Stages and Failures
 
 A stream session moves `starting` -> `live` on its first rendered frame, `live` <-> `stalled` as its session reports health, and ends either cleanly (`STREAM_STOP`, a plain `STOP`, its owner disconnecting on purpose, a restart) or with a failure reason:
 
-| Reason              | When                                                                                                                                                          |
-| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `unsupported`       | The engine refused the start with a `NotSupportedError`: this device cannot run that mode. Or a `webcodecs-dc` frame came in a codec this device cannot play. |
-| `start-failed`      | The engine refused the start for another reason.                                                                                                              |
-| `start-timeout`     | No frame rendered within `STREAM_START_TIMEOUT_MS` of the start that put `Starting…` on the TV.                                                               |
-| `connection-failed` | The peer connection reported `failed`, or the owner's Cast connection was lost without it asking.                                                             |
-| `decoder-failed`    | The video decoder failed six times without ten seconds of decoding between two of them.                                                                       |
-| `sender-failed`     | The owner sent `STOP` with `reason` `failed`: its own capture or encoder failed.                                                                              |
-| `stall-timeout`     | The stream stayed stalled for `STREAM_STALL_FAIL_AFTER_MS`.                                                                                                   |
+| Reason              | When                                                                                                                                                                  |
+| ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `unsupported`       | The engine refused the start with a `NotSupportedError`: this device cannot run that mode. Or a `webcodecs-dc` frame came in a codec this device cannot play.         |
+| `start-failed`      | The engine refused the start for another reason.                                                                                                                      |
+| `start-timeout`     | No frame rendered within `STREAM_START_TIMEOUT_MS` of the start that put `Starting…` on the TV.                                                                       |
+| `connection-failed` | The peer connection reported `failed`, or the owner's Cast connection was lost without it asking.                                                                     |
+| `decoder-failed`    | The video decoder failed six times without ten seconds of decoding between two of them, or could not be configured three times in a row with no picture between them. |
+| `sender-failed`     | The owner sent `STOP` with `reason` `failed`: its own capture or encoder failed.                                                                                      |
+| `stall-timeout`     | The stream stayed stalled for `STREAM_STALL_FAIL_AFTER_MS`.                                                                                                           |
 
 **Every failure closes the receiver after `SENDER_GRACE_MS`, whoever is connected.** The state says so by itself: while `streamFailure` is set, the TV shows its line and the leave timer runs. The receiver owns those 30 seconds. A sender that connects or leaves, a `STREAM_STOP` and a `STOP` with `failed` change neither the line nor the timer, so a sender's own failure that races one the receiver found gives one line and one close. Only a `STREAM_START` takes the line's place, and a plain `STOP` closes at once.
 
@@ -146,7 +146,7 @@ sequenceDiagram
     Receiver->>Sender: STATUS {stream: {stage: 'stalled' | 'live'}} broadcast
     Sender->>Receiver: STREAM_SYNC_DELAY {videoSyncDelayMs, requestId}
     Receiver->>Sender: STREAM_ACK {sessionId, requestId}
-    Stream-->>Receiver: onKeyframeRequest (rate-limited on reassembly timeout / decoder backlog / decoder error)
+    Stream-->>Receiver: onKeyframeRequest (at most every 250 ms while a keyframe is owed and none arrives)
     Receiver->>Sender: STREAM_KEYFRAME {sessionId, reason, frameId}
     Sender->>Receiver: STREAM_STATS {requestId}
     Receiver->>Sender: STREAM_METRICS {sessionId, mode, state, metrics, requestId}
@@ -166,9 +166,9 @@ The frame path is everything that runs per video frame, per audio packet or per 
 
 - **No dispatch per frame.** State machine events are for the life cycle (start, first frame, stalled, live, failed, stop). A session reaches the receiver only through its request callbacks: `onRendering` once, `onHealth` on a change of health, `onIceCandidate` while negotiating and `onKeyframeRequest` at most every 250 ms.
 - **Relays read, they never dispatch.** A keyframe request can be raised from inside the frame path. The ICE and keyframe relays and the engine replies read the published state snapshot to check ownership and generation, then send (`relayToOwner`, `isCurrentGeneration`).
-- **No timer per frame, and every wait has a bound.** The bounds are cold one-shot timers the machine arms: the start bound and the stall bound. Liveness is checked on each session's existing steady ping tick (1 Hz or 2 Hz). Only a session whose sender set `frameKeepalive` has a check of its own, one 2 Hz interval armed at setup, because its ping channel may never open.
-- **No new work per frame.** The liveness check reads counters the session already keeps: frames drawn (or taken by the video element) and pings answered. In `webcodecs-dc` pongs excuse a missing picture only while nothing is decoded, so a renderer that fails every frame is a stall. The one counter this needed, `ClockSyncTracker.totalSamples`, is written once per answered ping, a few times a second at most. A new per-frame or per-packet counter needs its case made in its pull request.
-- **Missing frames prove a stall only when frames were promised.** A sender showing a static screen sends no video at all while it keeps answering pings. A link is stalled only when both went quiet, and only once the sender has answered at least one ping. With `frameKeepalive` the sender promises frames for a still picture too, so from the first picture on frames are the only evidence and pongs excuse nothing.
+- **No timer per frame, and every wait has a bound.** The bounds are cold one-shot timers the machine arms: the start bound and the stall bound. Liveness is checked twice a second. A `webrtc-media` session does it on its steady ping tick. Every `webcodecs-dc` session, and one whose sender set `frameKeepalive`, has one interval of its own for it, armed at setup, because the ping channel may never open.
+- **No new work per frame.** The liveness check reads counters the session already keeps: frames drawn (or taken by the video element) and pings answered. The one counter this needed, `ClockSyncTracker.totalSamples`, is written once per answered ping, a few times a second at most. A new per-frame or per-packet counter needs its case made in its pull request.
+- **Missing frames prove a stall only when frames are due.** A sender showing a static screen sends no video at all while it keeps answering pings. Its link is stalled only when both went quiet, and only once it has answered at least one ping. Frames are due when the sender promised them, for a still picture too (`frameKeepalive`). In `webcodecs-dc` they are also due while the picture waits for a keyframe, and when frames came since the last check: a decoder or a renderer that makes no picture of them is a stall. Then, from the first picture on, frames are the only evidence and pongs excuse nothing.
 - **Telemetry stays cold.** `STREAM_METRICS` is pulled by the sender and the HUD refreshes on its own timer. Neither feeds the state machine, and the HUD's code loads with the stream bundle, so the idle receiver never parses it.
 
 These are enforced, not hoped for:
@@ -179,15 +179,16 @@ These are enforced, not hoped for:
 
 ### The Chain of Deltas
 
-In `webcodecs-dc` a delta is decoded against the frame before it. `src/stream/webcodecsDcChain.ts` is the one place that decides whether that frame is there:
+In `webcodecs-dc` a delta is decoded against the frame before it. `src/stream/webcodecsDcChain.ts` is the one place that decides whether that frame is there. What a sender has to do for its part is in [Writing a `webcodecs-dc` sender](WEBCODECS_DC.md).
 
-- **Every cause breaks it the same way** (`breakChain`): a frame the reassembler gave up, a gap in the ids, a frame the decoder refused, a decoder that failed or lags, a full queue during configuration, a delta of another codec. From then on no delta is decoded.
-- **Only a keyframe mends it** (`mendChain`), and not one that a later loss has already overtaken.
-- **A keyframe is owed while it is broken.** The 250 ms limit delays a request and never drops it: the reassembly sweep sends what is owed, until the keyframe comes.
-- **Order is settled before.** The reassembler (`src/domain/dhwcReassembly.ts`) holds a delta back while an older frame is still arriving, and hands deltas on by id. Every comparison of two ids goes through `serialDistance` (`src/domain/serialNumber.ts`), which reads the difference modulo 2^32 as signed.
-- **Three frames may wait for the decoder**, in its queue or for its configuration: the keyframe and two deltas. A longer queue would only make the decoder start as far behind as counts as lagging. Deltas that were held back come all at once and raise that limit until the decoder has caught up.
+- **Every cause breaks it the same way** (`breakChain`): a frame the reassembler gave up, a gap in the ids, a frame the decoder refused, a decoder that failed or lags, a configuration that failed or takes too long, a delta of another codec. From then on no delta is decoded.
+- **Only a keyframe mends it** (`mendChain`), and not one that the lost frame had overtaken. The lost frame is remembered until a keyframe comes that does mend it. One that is more than 1,000 ids ahead of a keyframe did not overtake it: the ids jumped, and it is forgotten.
+- **The picture never goes back.** While the chain is whole, a keyframe or a description up to 1,000 ids behind the newest frame is dropped.
+- **A keyframe is owed while the chain is broken**, and asked for until one that will mend it begins to arrive. While a chunk of that one came within the last 250 ms nothing is asked for: a second keyframe would queue behind the first and break the chain again. The 250 ms limit between two requests delays one and never drops it: the reassembly sweep sends what is owed.
+- **Order is settled before.** The reassembler (`src/domain/dhwcReassembly.ts`) holds a delta back while an older frame is still arriving, and hands deltas on by id. On a channel that can lose messages it gives up a frame of which no chunk came for 80 ms, which is also how long `video-u` tries to deliver one (`FRAME_WANTED_MS`). On a channel that loses nothing it gives one up only when 32 others wait. Every comparison of two ids goes through `serialDistance` (`src/domain/serialNumber.ts`), which reads the difference modulo 2^32 as signed.
+- **A decoder lags by time, not by count** (`src/stream/webcodecsDcConfig.ts`): when three or more frames have waited for it, or for its configuration, for a whole second without a break, or 32 wait at once. Fewer are what a slow keyframe held back, and a decoder that keeps up works them off. The keyframe that ends a lag empties the decoder first, so that it does not go behind what waits there. No other keyframe resets a decoder.
 
-A frame of which no chunk arrives is noticed by the gap in the ids (`followsChain`): senders number their frames one by one and send them in that order (`README.md`). The receiver does not wait for such a frame, so one that was only overtaken pauses the picture until the next keyframe. A keyframe that a delta overtook in this way is decoded and shown, but it does not mend the chain, since the delta after it is lost: that takes one more keyframe.
+A frame of which no chunk arrives is noticed by the gap in the ids (`followsChain`), because senders number their frames one by one. The receiver does not wait for such a frame, so the picture pauses until the next keyframe. A keyframe that a delta overtook in this way, on the other channel, is decoded and shown, but it does not mend the chain, since the delta after it is lost: that takes one more keyframe.
 
 ## Probe Report Delivery
 
@@ -217,6 +218,7 @@ tsconfig.node.json           # Node ES2021 check for e2e/, tools/ and Vite/Vites
 vitest.tools.config.ts       # Unit tests of tools/, with the same coverage thresholds as src/
 docs/
 ├── ARCHITECTURE.md          # Module boundaries, data flows and runtime invariants
+├── WEBCODECS_DC.md          # For whoever writes a webcodecs-dc sender: channels, messages byte by byte, duties, an example
 ├── dish-icon.svg            # Cast application icon source (vector)
 └── dish-icon-512.png        # 512x512 Cast Developer Console icon
 scripts/
@@ -231,7 +233,7 @@ src/
 ├── probe.html               # Probe page (CSP, no-referrer, loads nothing from other origins)
 ├── public/
 │   └── CNAME                # Custom GitHub Pages host (dish-cast.tinkernorth.com)
-├── __tests__/               # Architecture contract test (CSP, CastOS CSS, assets, type-only modules, CI, docs)
+├── __tests__/               # Architecture contract test (CSP, CastOS CSS, assets, type-only modules, CI, docs), and docs/WEBCODECS_DC.md against the code
 ├── app/
 │   ├── receiver.ts          # Coordinator: turns Cast messages, system events, timers and engine callbacks into events; the only writer of the state
 │   ├── receiverRuntime.ts   # Receiver dependencies, the coordinator's working record, the run-to-completion event queue and send
@@ -249,8 +251,8 @@ src/
 │   └── types.ts             # CastRuntimePort and CAF structural interfaces
 ├── domain/
 │   ├── dhwc.ts              # 24-byte DHWC video framing, chunking and 4K60 codec candidates
-│   ├── dhwcReassembly.ts    # Timed bounded frame reassembler that hands deltas on in the order of their ids, and the keyframe request gate
-│   ├── serialNumber.ts      # The distance between two u32 frame ids, across their wrap
+│   ├── dhwcReassembly.ts    # Timed bounded frame reassembler that hands deltas on in the order of their ids and knows whether a keyframe is arriving, and the keyframe request gate
+│   ├── serialNumber.ts      # The distance between two u32 frame ids, across their wrap, and whether one was overtaken
 │   ├── dhwa.ts              # 24-byte DHWA audio packets, AAC AudioSpecificConfig and Opus TOC durations
 │   ├── dhpp.ts              # 32-byte DHPP clock packets, best-of-N clock sync and the lifetime pong count
 │   ├── rollingStats.ts      # Percentiles, rolling sample and FPS windows, roundOrNull
@@ -269,7 +271,7 @@ src/
 │   ├── report.ts            # Report schema, section names, deepFreeze, cycle-safe JSON conversion
 │   ├── reportTarget.ts      # Device label, canonical private-IPv4 report policy, ordered report URL
 │   ├── senderPresence.ts    # When the receiver closes
-│   ├── streamLiveness.ts    # Transport liveness monitor: stalled only after 5 s with no clock pong and no frame, or no frame alone when frames are promised
+│   ├── streamLiveness.ts    # Transport liveness monitor: stalled only after 5 s with no clock pong and no frame, or no frame alone when frames are due
 │   └── webrtcStats.ts       # WebRTC RTCStatsReport extraction (modern + Chrome 90 fallback, media-playout, zero-delta retention) and meta matching
 ├── probe/
 │   ├── types.ts             # ProbeScope and ProbeCancelSignal: browser surface read by the probe
@@ -293,7 +295,7 @@ src/
 │   ├── audioMstgSink.ts     # MediaStreamTrackGenerator audio sink with backpressure and drift shedding
 │   ├── webAudioSink.ts      # Web Audio (f32-planar) audio sink with bounded jitter scheduling
 │   ├── peerControl.ts       # One remote DataChannel of each kind, local ICE forwarding, pre-answer ICE queueing, rAF FPS tracker and shared teardown helpers
-│   ├── sessionHealth.ts     # Session health from the liveness check (ping tick or frame check), peer state events and decoder failure; reports changes, and a stall again after the first picture
+│   ├── sessionHealth.ts     # Session health from the liveness check, peer state events and decoder failure; reports changes, and a stall again after the first picture
 │   ├── webrtcMediaSession.ts # WebRTC Media session (recvonly transceivers, latency hints, track handling, offer/answer)
 │   ├── webrtcSessionCore.ts # WebRTC session state record, optional DC audio pipeline and idempotent teardown
 │   ├── webrtcDataChannels.ts # 'meta' ping/pong and frame matching plus the hybrid 'audio' DataChannel
@@ -302,9 +304,9 @@ src/
 │   ├── webcodecsDcSession.ts # WebCodecs-over-DataChannel session setup, release-on-failure and handle
 │   ├── webcodecsDcContext.ts # DC session state record and safe decoder close
 │   ├── webcodecsDcChain.ts  # The one place that breaks and mends the chain of deltas, and owes the sender keyframe requests
-│   ├── webcodecsDcChannels.ts # 'video'/'video-u'/'clock'/'audio' DataChannels, reassembly sweep and clock pings
-│   ├── webcodecsDcConfig.ts # DESC handling, codec candidates, isConfigSupported and decoder (re)configuration
-│   ├── webcodecsDcDecoder.ts # VideoDecoder lifecycle, recovery from five errors without ten good seconds between them and backlog-gated chunk submission
+│   ├── webcodecsDcChannels.ts # 'video'/'video-u'/'clock'/'audio' DataChannels, reassembly sweep, clock pings and the liveness check
+│   ├── webcodecsDcConfig.ts # DESC handling, codec candidates, isConfigSupported, decoder (re)configuration and when a decoder lags
+│   ├── webcodecsDcDecoder.ts # VideoDecoder lifecycle, recovery from five errors without ten good seconds between them, chunk submission, and emptying a decoder that lagged
 │   ├── webcodecsDcPresent.ts # Immediate/raf presentation, the 32-frame sync delay FIFO and render-failure drops
 │   ├── webcodecsDcMetrics.ts # STREAM_METRICS snapshot for webcodecs-dc
 │   └── streamEngine.ts      # Single-session coordinator with clean restart and cancellation
@@ -349,7 +351,7 @@ tools/
     ├── bridge.ts            # Coordinator: runs the effects of device.ts
     ├── device.ts            # The device as a pure reducer: connections, launch, status, stop, relay
     ├── deviceModel.ts       # Its state, events and effects, and what all of its parts use
-    ├── limits.ts            # Every bound on what a peer can make the bridge keep, send or print
+    ├── limits.ts            # Every bound on what a peer can make the bridge keep, send or print, with its arithmetic
     ├── tally.ts             # Counts what peers cause, with a few log lines per kind each second
     ├── castServer.ts        # CASTV2 over TLS, heartbeats, limits on connections and unread bytes
     ├── castMessage.ts       # CastMessage protobuf codec
@@ -363,7 +365,7 @@ tools/
     ├── dns.ts               # DNS packet codec
     ├── multicastSocket.ts   # UDP multicast on one interface
     ├── network.ts           # This computer's addresses
-    ├── appHost.ts           # Receiver pages: open, talk, measure, close
+    ├── appHost.ts           # Receiver pages, one at a time: open, talk, measure, close
     ├── chromeBrowser.ts     # Opens the page in a sandboxed desktop Chrome through Playwright
     ├── pageServer.ts        # Serves dist/ and the page's WebSocket on 127.0.0.1
     ├── pageQueue.ts         # What waits for the page and whose it is; drops the connection with the most of it
@@ -388,14 +390,14 @@ tools/
 
 ## Verification
 
-| Layer          | Tooling                                                                                                                                                                                                                                                                                                                                                                                                                         |
-| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Static checks  | Prettier, ESLint (`strictTypeChecked`, `stylisticTypeChecked`, `noInlineConfig`, strict boolean expressions, size and complexity caps, layer/global/sink/cast bans, `--max-warnings=0`), split `tsc --noEmit` (`app`, `test`, `node`), Stylelint (`--max-warnings=0 --report-needless-disables`, camelCase selectors)                                                                                                           |
-| Unit tests     | Vitest with injected fakes, 100% V8 statement, branch, function and line coverage on all modules below `src/main.ts` and `src/probe.ts`, plus seeded Mulberry32 fuzz suites for every parser of sender JSON and DataChannel bytes, mock-free tests of the life cycle machine with a totality check over every state and event, and frame-path law tests                                                                         |
-| Contracts      | `src/__tests__/architecture.test.ts`: CSP lockstep and origin limits across both pages, CastOS-safe CSS, accounted-for public and docs assets, type-only modules excluded from coverage, no `waitForTimeout`, workflow permissions and `npm ci --ignore-scripts`, CI/local gate parity, `THIRD_PARTY.md` versus `package.json`, the hot-path import boundary, relays that never dispatch, the schedule table, and this document |
-| End-to-end     | Playwright Chromium against the built `dist/`, with a CAF stand-in, a local report server, a Chrome 90 Cast OS device profile, status broadcasts with stall and start-timeout handling on real timers, and gzip bundle budgets                                                                                                                                                                                                  |
-| Helper scripts | shellcheck for `scripts/*.sh` and the pre-commit hook, ruff (lint and format) and `mypy --strict` for `scripts/check_*.py`, unittest suites for the Python checkers                                                                                                                                                                                                                                                             |
-| Supply chain   | Expanded zero-suppression check, SHA-pinned actions, `npm ci --ignore-scripts`, hash-pinned Python lint tools, grouped Dependabot updates with a 7-day cooldown, OSV-Scanner, Gitleaks, CodeQL (`javascript-typescript`, `python`, `actions`), Dependency Review                                                                                                                                                                |
+| Layer          | Tooling                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Static checks  | Prettier, ESLint (`strictTypeChecked`, `stylisticTypeChecked`, `noInlineConfig`, strict boolean expressions, size and complexity caps, layer/global/sink/cast bans, `--max-warnings=0`), split `tsc --noEmit` (`app`, `test`, `node`), Stylelint (`--max-warnings=0 --report-needless-disables`, camelCase selectors)                                                                                                                                                                                                                                                     |
+| Unit tests     | Vitest with injected fakes, 100% V8 statement, branch, function and line coverage on all modules below `src/main.ts` and `src/probe.ts`, plus seeded Mulberry32 fuzz suites for every parser of sender JSON and DataChannel bytes, mock-free tests of the life cycle machine with a totality check over every state and event, and frame-path law tests                                                                                                                                                                                                                   |
+| Contracts      | `src/__tests__/architecture.test.ts`: CSP lockstep and origin limits across both pages, CastOS-safe CSS, accounted-for public and docs assets, type-only modules excluded from coverage, no `waitForTimeout`, workflow permissions and `npm ci --ignore-scripts`, CI/local gate parity, `THIRD_PARTY.md` versus `package.json`, the hot-path import boundary, relays that never dispatch, the schedule table, and this document. `src/__tests__/webcodecsDcPage.test.ts`: the tables and the example of `docs/WEBCODECS_DC.md` against the decoders and a running session |
+| End-to-end     | Playwright Chromium against the built `dist/`, with a CAF stand-in, a local report server, a Chrome 90 Cast OS device profile, status broadcasts with stall and start-timeout handling on real timers, and gzip bundle budgets                                                                                                                                                                                                                                                                                                                                            |
+| Helper scripts | shellcheck for `scripts/*.sh` and the pre-commit hook, ruff (lint and format) and `mypy --strict` for `scripts/check_*.py`, unittest suites for the Python checkers                                                                                                                                                                                                                                                                                                                                                                                                       |
+| Supply chain   | Expanded zero-suppression check, SHA-pinned actions, `npm ci --ignore-scripts`, hash-pinned Python lint tools, grouped Dependabot updates with a 7-day cooldown, OSV-Scanner, Gitleaks, CodeQL (`javascript-typescript`, `python`, `actions`), Dependency Review                                                                                                                                                                                                                                                                                                          |
 
 ### Enforced Gates
 
@@ -423,4 +425,4 @@ Each entry names the decided shape, so a future change lands on it instead of re
 - **Sender fallback.** The receiver reports why a stream failed; choosing another mode stays with the sender. `unsupported` means the same mode cannot work on this device.
 - **No allocation ratchet for the frame path.** The laws cover callbacks into the receiver and timers. The decided shape for allocations is an allowance list per hot function that can only shrink, as Satellite's lock laws do for locks.
 - **The first picture is not checked on Cast hardware.** In `webcodecs-dc` a stream is `live` when its renderer has drawn a frame, and with a generated track (`mstg`) when the video element has its first picture. In `webrtc-media` a stream is `live` when the video element has its first picture (its one-shot `loadeddata` event or the first `requestVideoFrameCallback` frame, whichever comes first), so the glyph never gives way to an empty screen and a stream whose media never flows ends with `start-timeout`. This is tested in desktop Chromium only.
-- **Liveness needs a sender that answers pings or sets `frameKeepalive`.** With a sender that does neither, a silent link is only noticed through the peer connection's state.
+- **Liveness needs a sender that answers pings or sets `frameKeepalive`.** With a sender that does neither, a silent link is only noticed through the peer connection's state. In `webcodecs-dc` a picture that waits for a keyframe, or frames that show nothing, are noticed without either.
