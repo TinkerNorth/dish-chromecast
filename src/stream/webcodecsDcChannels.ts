@@ -6,7 +6,7 @@ import {
 } from '../domain/dhpp';
 import { decodeDhwaPacket } from '../domain/dhwa';
 import { decodeDhwcChunk, type DhwcFrame } from '../domain/dhwc';
-import { expectDefined } from '../domain/report';
+import { serialDistance } from '../domain/serialNumber';
 import { toBinaryBytes } from './guards';
 import { takeRemoteChannels } from './peerControl';
 import { FRAME_CHECK_INTERVAL_MS } from './sessionHealth';
@@ -34,9 +34,9 @@ function settleReassembly(
     const dropped = ctx.reassembler.drainDrops();
 
     if (dropped.length > 0) {
-        const latest = expectDefined(
-            dropped[dropped.length - 1],
-            'dropped frame'
+        // They are in the order in which they began to come, not in their own.
+        const latest = dropped.reduce((newest, drop) =>
+            serialDistance(newest.frameId, drop.frameId) > 0 ? drop : newest
         );
 
         breakChain(ctx, latest.reason, latest.frameId, nowMs);

@@ -394,6 +394,23 @@ describe('webcodecs-dc: a keyframe that was overtaken', () => {
         ]);
     });
 
+    test.each([[[2, 4]], [[4, 2]]])(
+        'by the later of two frames given up together mends nothing, whichever came first: %j',
+        async (begun) => {
+            const rig = await startDecoding();
+
+            for (const frameId of begun) {
+                rig.lossy(frameId, { part: [0, 2] });
+            }
+
+            rig.wait(90);
+            rig.reliable(3, { flags: KEY });
+            rig.wait(260);
+            expect(rig.decoded()).toEqual([1, 3]);
+            expect(rig.requests.map(({ frameId }) => frameId)).toEqual([4, 4]);
+        }
+    );
+
     test('and given up, but then comes whole, mends the chain', async () => {
         const rig = await startDecoding();
 
