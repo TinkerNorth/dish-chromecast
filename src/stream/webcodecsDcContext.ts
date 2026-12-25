@@ -90,8 +90,6 @@ export interface DcState {
     qMax: number;
     rendered: boolean;
     stopped: boolean;
-    /** Whether the video can never play on: only a new session can. */
-    videoFailed: boolean;
     videoSyncDelayMs: number;
     /** Since when more frames wait than a decoder that keeps up leaves. */
     waitingSinceMs: number | null;
@@ -174,7 +172,6 @@ export function createDcState(
         qMax: 0,
         rendered: false,
         stopped: false,
-        videoFailed: false,
         videoSyncDelayMs,
         waitingSinceMs: null
     };

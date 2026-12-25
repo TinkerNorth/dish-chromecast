@@ -64,7 +64,7 @@ function buildDcMetrics(ctx: DcContext): WebCodecsDcMetrics {
 
 /**
  * Read a frozen metrics snapshot: a closed snapshot once stopped, otherwise
- * full telemetry with 'failed' state once the video can never play on.
+ * full telemetry.
  * @param ctx - Session context.
  * @param pc - Session RTCPeerConnection.
  * @returns Frozen StreamMetricsSnapshot.
@@ -88,6 +88,6 @@ export function readDcMetricsSnapshot(
         metrics,
         mode: 'webcodecs-dc',
         sessionId: ctx.request.sessionId,
-        state: ctx.state.videoFailed ? 'failed' : mapPeerState(pc)
+        state: mapPeerState(pc)
     });
 }

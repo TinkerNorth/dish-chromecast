@@ -1,5 +1,5 @@
 import type { KeyframeReason } from '../domain/protocol';
-import { serialDistance } from '../domain/serialNumber';
+import { isOvertaken, serialDistance } from '../domain/serialNumber';
 import type { DcContext } from './webcodecsDcContext';
 
 /*
@@ -17,11 +17,10 @@ import type { DcContext } from './webcodecsDcContext';
  * @param nowMs - Current client time.
  */
 export function sendOwedKeyframeRequest(ctx: DcContext, nowMs: number): void {
-    const { lostFrameId, owedFrameId, owedReason, videoFailed } = ctx.state;
+    const { lostFrameId, owedFrameId, owedReason } = ctx.state;
 
     if (
         owedReason === null ||
-        videoFailed ||
         ctx.reassembler.isKeyframeArriving(lostFrameId, nowMs) ||
         !ctx.keyframeGate.tryAcquire(nowMs)
     ) {
@@ -71,24 +70,25 @@ export function breakChain(
 }
 
 /**
- * Take a keyframe into the chain. It mends it unless a frame that comes after
- * it is known to be lost: that keyframe was overtaken, and another one is owed.
+ * Take a keyframe into the chain. It mends it unless the frame that was lost
+ * had overtaken it: then another one is owed, and the lost frame is remembered
+ * until one comes that mends it.
  * @param ctx - Session context.
  * @param frameId - Frame id of the keyframe.
  */
 export function mendChain(ctx: DcContext, frameId: number): void {
     const { state } = ctx;
 
+    state.lastFrameId = frameId;
+
     if (
         state.lostFrameId === null ||
-        serialDistance(frameId, state.lostFrameId) <= 0
+        !isOvertaken(frameId, state.lostFrameId)
     ) {
         state.chainBroken = false;
+        state.lostFrameId = null;
         state.owedReason = null;
     }
-
-    state.lastFrameId = frameId;
-    state.lostFrameId = null;
 }
 
 /**

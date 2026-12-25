@@ -1,7 +1,7 @@
 import { expectDefined } from './report';
 import { copyBytes } from './bytes';
 import { DHWC_FLAG, type DhwcChunkMessage, type DhwcFrame } from './dhwc';
-import { serialDistance } from './serialNumber';
+import { isOvertaken, serialDistance } from './serialNumber';
 
 export type DhwcDropReason = 'incomplete-frame' | 'reassembly-timeout';
 
@@ -13,9 +13,9 @@ export interface DhwcDroppedFrame {
 export interface DhwcFrameReassembler {
     readonly drainDrops: () => readonly DhwcDroppedFrame[];
     readonly droppedIncomplete: () => number;
-    /** Tell whether a keyframe newer than a frame, or any for null, is arriving. */
+    /** Tell whether a keyframe is arriving that a lost frame, if any, did not overtake. */
     readonly isKeyframeArriving: (
-        afterId: number | null,
+        lostId: number | null,
         nowMs: number
     ) => boolean;
     readonly pruneExpired: (nowMs: number) => number;
@@ -61,7 +61,7 @@ interface ReassemblerState {
     readonly ageLimitMs: number;
     readonly drops: DhwcDroppedFrame[];
     incompleteDropped: number;
-    /** The last keyframe or delta handed on. */
+    /** The newest keyframe or delta handed on. */
     lastFrameId: number | null;
     readonly limit: number;
     readonly pending: Map<number, PendingFrameEntry>;
@@ -329,8 +329,6 @@ function releases(state: ReassemblerState, frame: DhwcFrame): boolean {
 
     if ((frame.flags & DHWC_FLAG.KEY) !== 0) {
         purgeOlderPending(state, frame.frameId);
-    } else if (!isAwaited(state, frame.frameId)) {
-        return true;
     } else if (state.pending.size > 0) {
         const oldest = findOldest(state, isAwaitedEntry);
 
@@ -342,7 +340,13 @@ function releases(state: ReassemblerState, frame: DhwcFrame): boolean {
         }
     }
 
-    state.lastFrameId = frame.frameId;
+    // One that was overtaken makes nothing older due again.
+    if (
+        state.lastFrameId === null ||
+        !isOvertaken(frame.frameId, state.lastFrameId)
+    ) {
+        state.lastFrameId = frame.frameId;
+    }
 
     return true;
 }
@@ -382,7 +386,7 @@ function pushChunk(
     } else {
         entry = findOrCreateEntry(state, key, message, isReliable);
 
-        if (entry.frame !== null || entry.chunkCount !== message.chunkCount) {
+        if (entry.chunkCount !== message.chunkCount) {
             return null;
         }
 
@@ -431,23 +435,23 @@ function takeNextFrame(state: ReassemblerState): DhwcFrame | null {
 }
 
 /**
- * Tell whether a keyframe newer than a frame is arriving: a chunk of it came
- * only just now.
+ * Tell whether a keyframe is arriving, which it is while its chunks keep
+ * coming, and will let the picture go on.
  * @param state - Reassembler state.
- * @param afterId - The frame, or null for any keyframe.
+ * @param lostId - The latest frame that was lost, or null when none was.
  * @param nowMs - Current monotonic time in milliseconds.
  * @returns True when one is.
  */
 function hasArrivingKeyframe(
     state: ReassemblerState,
-    afterId: number | null,
+    lostId: number | null,
     nowMs: number
 ): boolean {
     for (const { flags, frameId, lastSeenMs } of state.pending.values()) {
         if (
             (flags & DHWC_FLAG.KEY) !== 0 &&
             nowMs - lastSeenMs <= ARRIVING_WITHIN_MS &&
-            (afterId === null || serialDistance(afterId, frameId) > 0)
+            (lostId === null || !isOvertaken(frameId, lostId))
         ) {
             return true;
         }
@@ -484,8 +488,8 @@ export function createFrameReassembler(
                 ? EMPTY_DROPS
                 : Object.freeze(state.drops.splice(0)),
         droppedIncomplete: (): number => state.incompleteDropped,
-        isKeyframeArriving: (afterId: number | null, nowMs: number): boolean =>
-            hasArrivingKeyframe(state, afterId, nowMs),
+        isKeyframeArriving: (lostId: number | null, nowMs: number): boolean =>
+            hasArrivingKeyframe(state, lostId, nowMs),
         pruneExpired: (nowMs: number): number =>
             pruneExpiredFrames(state, nowMs),
         push: (

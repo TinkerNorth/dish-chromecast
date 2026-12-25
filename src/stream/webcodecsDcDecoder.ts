@@ -140,19 +140,18 @@ function handleDecoderOutput(
 }
 
 /**
- * Drop every in-flight, queued and pending frame and invalidate any running
- * configuration so the next keyframe starts a clean decoder configuration.
+ * Drop every in-flight and pending frame and invalidate any running
+ * configuration so the next keyframe starts a clean decoder configuration, in
+ * place of whatever waits for the one before it.
  * Nobody is asked for that keyframe yet: a new description brings its own.
  * @param ctx - Session context.
  */
 export function resetVideoPipeline(ctx: DcContext): void {
     ctx.inFlightDecode.clear();
-    ctx.pendingDuringConfig.length = 0;
     ctx.state.configuringCodec = null;
     ctx.state.configGeneration += 1;
     ctx.state.decoderConfiguredCodec = 0;
     ctx.videoTimestampAnchor.reset();
-    ctx.state.chainBroken = true;
     clearDelayedFrames(ctx);
     closePendingRaf(ctx.state);
 }
@@ -170,16 +169,15 @@ function recoverDecoder(ctx: DcContext, nowMs: number): void {
     closeDecoderSafely(ctx.state.decoder);
     ctx.state.decoderHealthySinceMs = null;
     ctx.state.decoderRecoveries += 1;
-    breakChain(ctx, 'decoder-error', null, nowMs);
 
     if (ctx.state.decoderRecoveries > MAX_DECODER_RECOVERIES) {
-        ctx.state.videoFailed = true;
         ctx.health.reportFailed('decoder-failed');
 
         return;
     }
 
     ctx.state.decoder = spawnDecoder(ctx.VideoDecoderCtor, ctx.decoderEvents);
+    breakChain(ctx, 'decoder-error', null, nowMs);
 }
 
 /**

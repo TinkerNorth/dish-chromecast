@@ -6,6 +6,7 @@ import {
     type DhwcCodecSpec,
     type DhwcFrame
 } from '../domain/dhwc';
+import { isOvertaken } from '../domain/serialNumber';
 import { breakChain, followsChain, mendChain } from './webcodecsDcChain';
 import type { DcContext, DcVideoChunk } from './webcodecsDcContext';
 import { decodeChunk, resetVideoPipeline } from './webcodecsDcDecoder';
@@ -134,15 +135,6 @@ async function ensureDecoderConfigured(
 }
 
 /**
- * Report that this device cannot play what the sender sends: the stream ends.
- * @param ctx - Session context.
- */
-function failUnsupported(ctx: DcContext): void {
-    ctx.state.videoFailed = true;
-    ctx.health.reportFailed('unsupported');
-}
-
-/**
  * Configure the decoder for a keyframe, then decode the frames queued
  * meanwhile. Whether they follow each other was settled when they were queued.
  * @param ctx - Session context.
@@ -171,7 +163,7 @@ async function configureAndDrain(
     state.configuringCodec = null;
 
     if (outcome === 'unsupported') {
-        failUnsupported(ctx);
+        ctx.health.reportFailed('unsupported');
     } else if (outcome === 'configured') {
         // What waited until here did not wait for a decoder that lags.
         state.waitingSinceMs = null;
@@ -329,7 +321,7 @@ export function onCompleteFrame(
 ): void {
     const { state } = ctx;
 
-    if (state.stopped || state.videoFailed) {
+    if (state.stopped) {
         return;
     }
 
@@ -339,7 +331,14 @@ export function onCompleteFrame(
     const spec = isReady ? null : lookupDhwcCodec(frame.codec);
 
     if (!isReady && spec === null) {
-        failUnsupported(ctx);
+        ctx.health.reportFailed('unsupported');
+
+        return;
+    }
+
+    // While the picture goes on, it never goes back.
+    if (!state.chainBroken && isOvertaken(frame.frameId, state.lastFrameId)) {
+        state.framesDropped += 1;
 
         return;
     }

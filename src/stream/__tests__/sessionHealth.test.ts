@@ -124,7 +124,7 @@ describe('createSessionHealth', () => {
         expect(reports).toEqual(['stalled', 'live']);
     });
 
-    test('a failed connection or an exhausted decoder is reported once and nothing follows it', () => {
+    test('a failed connection, an exhausted decoder or a codec that cannot be played is reported once and nothing follows it', () => {
         const connection = createRig();
         const pc = createFakePeerConnection();
 
@@ -139,11 +139,15 @@ describe('createSessionHealth', () => {
         connection.health.observeLiveness(0, 1, 60_000);
         expect(connection.reports).toEqual(['connection-failed']);
 
-        const decoder = createRig();
+        for (const failure of ['decoder-failed', 'unsupported'] as const) {
+            const { health, reports } = createRig();
 
-        decoder.health.reportFailed('decoder-failed');
-        decoder.health.reportFailed('decoder-failed');
-        expect(decoder.reports).toEqual(['decoder-failed']);
+            health.reportFailed(failure);
+            health.reportFailed('decoder-failed');
+            health.observeLiveness(0, 1, 0);
+            health.observeLiveness(0, 1, 60_000);
+            expect(reports).toEqual([failure]);
+        }
     });
 
     test('says again that the link is lost once there is a picture, and only then', () => {

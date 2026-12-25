@@ -44,7 +44,8 @@ interface Rig {
 
 /**
  * Start a session with both video channels and record what it decodes, asks
- * for and reports. A frame's payload is the low byte of its id.
+ * for and reports. Like the receiver, it is stopped once it cannot go on. A
+ * frame's payload is the low byte of its id.
  * @param options - Browser environment options.
  * @returns The rig.
  */
@@ -59,6 +60,10 @@ async function startSession(options: FakeStreamEnvOptions = {}): Promise<Rig> {
         dcRequest({
             onHealth: (value): void => {
                 health.push(value);
+
+                if (value !== 'live' && value !== 'stalled') {
+                    session.stop();
+                }
             },
             onKeyframeRequest: ({ frameId, reason }): void => {
                 requests.push({
@@ -220,17 +225,26 @@ describe('webcodecs-dc: a broken chain', () => {
         expect(rig.requests).toEqual([]);
     });
 
-    test('deltas that overtake a slow keyframe are decoded after it', async () => {
-        const rig = await startDecoding();
+    test.each([
+        ['', 1],
+        [' across the wrap', LATEST_ID - 1]
+    ])(
+        'deltas that overtake a slow keyframe are decoded after it%s',
+        async (_name, first) => {
+            const rig = await startDecoding(first);
+            const id = (offset: number): number => (first + offset) >>> 0;
 
-        rig.reliable(2, { flags: KEY, part: [0, 2] });
-        rig.lossy(3);
-        rig.lossy(4);
-        rig.wait(300);
-        rig.reliable(2, { flags: KEY, part: [1, 2] });
-        expect(rig.decoded()).toEqual([1, 2, 3, 4]);
-        expect(rig.requests).toEqual([]);
-    });
+            rig.reliable(id(1), { flags: KEY, part: [0, 2] });
+            rig.lossy(id(2));
+            rig.lossy(id(3));
+            rig.wait(300);
+            rig.reliable(id(1), { flags: KEY, part: [1, 2] });
+            expect(rig.decoded()).toEqual(
+                [first, id(1), id(2), id(3)].map((frameId) => frameId % 256)
+            );
+            expect(rig.requests).toEqual([]);
+        }
+    );
 
     test('a keyframe slower than a whole second of deltas is still decoded', async () => {
         const rig = await startDecoding();
@@ -265,16 +279,26 @@ describe('webcodecs-dc: a broken chain', () => {
         expect(rig.decoded()).toEqual([1, 2, 5, 6]);
     });
 
-    test('the request names the latest frame that is missing, also when an older one comes late', async () => {
-        const rig = await startDecoding();
+    test.each([
+        ['', 1],
+        [' across the wrap', LATEST_ID - 4]
+    ])(
+        'the request names the latest frame that is missing, also when an older one comes late%s',
+        async (_name, first) => {
+            const rig = await startDecoding(first);
+            const id = (offset: number): number => (first + offset) >>> 0;
 
-        rig.lossy(5, { part: [0, 2] });
-        rig.wait(80);
-        rig.lossy(6);
-        rig.lossy(3);
-        rig.wait(260);
-        expect(rig.requests.map(({ frameId }) => frameId)).toEqual([5, 6]);
-    });
+            rig.lossy(id(4), { part: [0, 2] });
+            rig.wait(80);
+            rig.lossy(id(5));
+            rig.lossy(id(2));
+            rig.wait(260);
+            expect(rig.requests.map(({ frameId }) => frameId)).toEqual([
+                id(4),
+                id(5)
+            ]);
+        }
+    );
 
     test('a delta the decoder refuses breaks the chain', async () => {
         const rig = await startDecoding();
@@ -299,6 +323,139 @@ describe('webcodecs-dc: a broken chain', () => {
         rig.wait(200);
         rig.lossy(7);
         expect(rig.decoded()).toEqual([1, 5, 6, 7]);
+        expect(rig.requests).toEqual([]);
+    });
+});
+
+describe('webcodecs-dc: a keyframe that was overtaken', () => {
+    test.each([
+        ['', 1],
+        [' across the wrap', LATEST_ID - 1]
+    ])(
+        'is shown and mends nothing, nor does the next one that was: another is asked for, also when nothing follows%s',
+        async (_name, first) => {
+            const rig = await startDecoding(first);
+            const id = (offset: number): number => (first + offset) >>> 0;
+
+            rig.lossy(id(3));
+            rig.reliable(id(1), { flags: KEY });
+            rig.reliable(id(2), { flags: KEY });
+            rig.wait(260);
+            expect(rig.decoded()).toEqual(
+                [first, id(1), id(2)].map((frameId) => frameId % 256)
+            );
+            expect(rig.requests.map(({ frameId }) => frameId)).toEqual([
+                id(3),
+                id(3)
+            ]);
+            rig.reliable(id(4), { flags: KEY });
+            rig.lossy(id(5));
+            rig.wait(1000);
+            expect(rig.decoded().slice(-2)).toEqual([id(4), id(5)]);
+            expect(rig.requests).toHaveLength(2);
+        }
+    );
+
+    test('by 1,000 ids was; by more, the ids jumped and it mends', async () => {
+        const rig = await startDecoding(5000);
+
+        rig.lossy(6002);
+        rig.reliable(5002, { flags: KEY });
+        rig.lossy(5003);
+        expect(rig.decoded()).toEqual([5000 % 256, 5002 % 256]);
+
+        // 5003 was dropped: the latest frame that is missing is still 6002.
+        rig.reliable(5001, { flags: KEY });
+        rig.lossy(5002);
+        expect(rig.decoded().slice(-2)).toEqual([5001 % 256, 5002 % 256]);
+    });
+
+    test('after a jump of the ids, a slow one is an answer and what was lost is forgotten', async () => {
+        const rig = await startDecoding(1000);
+
+        rig.lossy(2200);
+
+        for (let part = 0; part < 3; part += 1) {
+            rig.reliable(1100, { flags: KEY, part: [part, 3] });
+            rig.wait(200);
+        }
+
+        rig.lossy(1101);
+        rig.lossy(1103);
+        rig.reliable(1250, { flags: KEY });
+        rig.lossy(1251);
+        expect(rig.decoded().slice(1)).toEqual(
+            [1100, 1101, 1250, 1251].map((frameId) => frameId % 256)
+        );
+        expect(rig.requests.map(({ frameId }) => frameId)).toEqual([
+            2200, 1103
+        ]);
+    });
+
+    test('and given up, but then comes whole, mends the chain', async () => {
+        const rig = await startDecoding();
+
+        rig.lossy(2, { flags: KEY, part: [0, 2] });
+        rig.wait(90);
+        expect(rig.requests).toMatchObject([{ frameId: 2 }]);
+        rig.lossy(2, { flags: KEY });
+        rig.lossy(3);
+        expect(rig.decoded()).toEqual([1, 2, 3]);
+    });
+});
+
+describe('webcodecs-dc: the picture never goes back', () => {
+    test('a keyframe up to 1,000 ids older than the newest frame is dropped; one further back is taken', async () => {
+        const rig = await startDecoding(5000);
+
+        rig.lossy(5001);
+        rig.reliable(4001, { flags: KEY });
+        rig.lossy(5002);
+        rig.reliable(4002, { flags: KEY });
+        expect(rig.decoded()).toEqual(
+            [5000, 5001, 5002].map((frameId) => frameId % 256)
+        );
+        rig.reliable(4001, { flags: KEY });
+        rig.lossy(4002, { part: [0, 2] });
+        rig.lossy(4003);
+        rig.lossy(4002, { part: [1, 2] });
+        expect(rig.decoded().slice(3)).toEqual(
+            [4001, 4002, 4003].map((frameId) => frameId % 256)
+        );
+        expect(rig.requests).toEqual([]);
+
+        const { metrics } = await rig.metrics();
+
+        expect(metrics).toMatchObject({ framesDropped: 2 });
+    });
+
+    test('nor does its description do anything', async () => {
+        const rig = await startSession();
+        const codec = DHWC_CODEC_ID.H264_AVCC;
+
+        rig.reliable(5, { codec, flags: DESC, payload: [1, 2, 3] });
+        rig.reliable(5, { codec, flags: KEY });
+        await flush();
+        rig.lossy(6, { codec });
+        rig.lossy(4, { codec, flags: DESC, payload: [1, 2, 4] });
+        rig.lossy(4, { codec, flags: KEY });
+        await flush();
+        rig.lossy(7, { codec });
+        expect(rig.decoded()).toEqual([5, 6, 7]);
+        expect(rig.env.decoders[0]?.configs).toHaveLength(1);
+        expect(rig.requests).toEqual([]);
+    });
+
+    test('nor does what is older hold back what follows', async () => {
+        const rig = await startDecoding();
+
+        rig.reliable(6, { flags: KEY });
+        rig.lossy(7);
+        rig.lossy(5, { part: [0, 2] });
+        rig.reliable(4, { flags: KEY });
+        rig.lossy(8);
+        expect(rig.decoded()).toEqual([1, 6, 7, 8]);
+        rig.wait(200);
         expect(rig.requests).toEqual([]);
     });
 });
@@ -599,11 +756,16 @@ describe('webcodecs-dc: the reliable channel', () => {
 });
 
 describe('webcodecs-dc: while the decoder is configured', () => {
+    const AVCC = DHWC_CODEC_ID.H264_AVCC;
+    const OLD_DESCRIPTION = [1, 0x64, 0, 0x2a];
+    const NEW_DESCRIPTION = [1, 0x64, 0, 0x34];
+
     /**
      * Start a session whose first configuration waits for an answer.
+     * @param description - Sent ahead of keyframe 1, for a codec that has one.
      * @returns The rig and what answers each question about support.
      */
-    async function startConfiguring(): Promise<{
+    async function startConfiguring(description?: readonly number[]): Promise<{
         readonly answers: ((supported: boolean) => void)[];
         readonly rig: Rig;
     }> {
@@ -617,7 +779,12 @@ describe('webcodecs-dc: while the decoder is configured', () => {
                 })
         });
 
-        rig.reliable(1, { flags: KEY });
+        if (description === undefined) {
+            rig.reliable(1, { flags: KEY });
+        } else {
+            rig.reliable(1, { codec: AVCC, flags: DESC, payload: description });
+            rig.reliable(1, { codec: AVCC, flags: KEY });
+        }
 
         return { answers, rig };
     }
@@ -715,26 +882,39 @@ describe('webcodecs-dc: while the decoder is configured', () => {
     });
 
     test('the description it is configured with, sent again, does not cost the keyframe', async () => {
-        const answers: (() => void)[] = [];
-        const rig = await startSession({
-            isConfigSupported: async () =>
-                new Promise((resolve) => {
-                    answers.push(() => {
-                        resolve({ supported: true });
-                    });
-                })
-        });
-        const codec = DHWC_CODEC_ID.H264_AVCC;
-        const payload = [1, 0x64, 0, 0x2a];
+        const { answers, rig } = await startConfiguring(OLD_DESCRIPTION);
 
-        rig.reliable(1, { codec, flags: DESC, payload });
-        rig.reliable(1, { codec, flags: KEY });
-        rig.reliable(2, { codec, flags: DESC, payload });
-        rig.reliable(2, { codec });
-        answers[0]?.();
+        rig.reliable(2, {
+            codec: AVCC,
+            flags: DESC,
+            payload: OLD_DESCRIPTION
+        });
+        rig.reliable(2, { codec: AVCC });
+        answers[0]?.(true);
         await flush();
         expect(rig.decoded()).toEqual([1, 2]);
         expect(rig.requests).toEqual([]);
+    });
+
+    test('a new description ends the configuration for the old one, also when its keyframe is slow', async () => {
+        const { answers, rig } = await startConfiguring(OLD_DESCRIPTION);
+
+        rig.reliable(2, {
+            codec: AVCC,
+            flags: DESC,
+            payload: NEW_DESCRIPTION
+        });
+        answers[0]?.(true);
+        await flush();
+        expect(rig.decoded()).toEqual([]);
+        rig.reliable(2, { codec: AVCC, flags: KEY });
+        answers[1]?.(true);
+        await flush();
+        rig.lossy(3, { codec: AVCC });
+        expect(rig.decoded()).toEqual([2, 3]);
+        expect(
+            rig.env.decoders[0]?.configs.map(({ description }) => description)
+        ).toEqual([Uint8Array.from(NEW_DESCRIPTION)]);
     });
 
     test('a decoder that refuses the keyframe is given none of what follows it', async () => {
@@ -868,6 +1048,17 @@ describe('webcodecs-dc: a codec that cannot be played', () => {
             expect(rig.requests).toEqual([]);
         }
     );
+
+    test('takes nothing of what waited behind that frame', async () => {
+        const rig = await startSession();
+
+        rig.reliable(1, { codec: 99, flags: KEY, part: [0, 2] });
+        rig.lossy(2);
+        rig.lossy(3);
+        rig.reliable(1, { codec: 99, flags: KEY, part: [1, 2] });
+        expect(rig.health).toEqual(['unsupported']);
+        expect(rig.requests).toEqual([]);
+    });
 
     test('ends it when the device plays no form of a codec that is known', async () => {
         const rig = await startSession({

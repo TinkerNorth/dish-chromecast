@@ -357,6 +357,7 @@ describe('startWebCodecsDcSession', () => {
         raf.session.stop();
     });
     test('supports raf latest-frame-wins presentation, pending-frame cleanup, decoder errors and config edge cases', async () => {
+        const health: string[] = [];
         let configStep = 0;
         const gpuBundle = createFakeWebGpu();
         const env = createFakeStreamEnv({
@@ -388,7 +389,9 @@ describe('startWebCodecsDcSession', () => {
             frameKeepalive: false,
             hintMs: null,
             mode: 'webcodecs-dc',
-            onHealth: () => undefined,
+            onHealth: (value): void => {
+                health.push(value);
+            },
             onIceCandidate: () => undefined,
             onKeyframeRequest: () => undefined,
             onRendering: () => undefined,
@@ -502,7 +505,7 @@ describe('startWebCodecsDcSession', () => {
 
         const failedMetrics = await started.session.getMetrics();
 
-        expect(failedMetrics.state).toBe('failed');
+        expect(health).toEqual(['decoder-failed']);
         expect(failedMetrics.metrics).toMatchObject({
             codec: null,
             fps: null,

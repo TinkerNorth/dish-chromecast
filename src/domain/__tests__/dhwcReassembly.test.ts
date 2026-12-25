@@ -307,21 +307,30 @@ describe('createFrameReassembler', () => {
         expect(takeAll(reassembler)).toEqual([6]);
     });
 
-    test('a description waits for nothing, and a keyframe outdates what waits', () => {
-        const reassembler = createFrameReassembler(8, 80);
+    test.each([
+        ['', 5],
+        [', across the wrap', 0xfffffffe]
+    ])(
+        'a description waits for nothing, and a keyframe outdates what waits%s',
+        (_name, first) => {
+            const reassembler = createFrameReassembler(8, 80);
+            const id = (offset: number): number => (first + offset) >>> 0;
 
-        reassembler.push(chunk(5, [0, 2]), 100);
-        reassembler.push(chunk(6), 100);
-        expect(
-            reassembler.push(chunk(7, [0, 1], DHWC_FLAG.DESC), 100)?.frameId
-        ).toBe(7);
-        expect(
-            reassembler.push(chunk(7, [0, 1], DHWC_FLAG.KEY), 190)?.frameId
-        ).toBe(7);
-        expect(takeAll(reassembler)).toEqual([]);
-        expect(reassembler.drainDrops()).toEqual([]);
-        expect(reassembler.droppedIncomplete()).toBe(2);
-    });
+            reassembler.push(chunk(id(0), [0, 2]), 100);
+            reassembler.push(chunk(id(1)), 100);
+            expect(
+                reassembler.push(chunk(id(2), [0, 1], DHWC_FLAG.DESC), 100)
+                    ?.frameId
+            ).toBe(id(2));
+            expect(
+                reassembler.push(chunk(id(2), [0, 1], DHWC_FLAG.KEY), 190)
+                    ?.frameId
+            ).toBe(id(2));
+            expect(takeAll(reassembler)).toEqual([]);
+            expect(reassembler.drainDrops()).toEqual([]);
+            expect(reassembler.droppedIncomplete()).toBe(2);
+        }
+    );
 
     test('evicts the oldest id, not the first that arrived, also across the wrap', () => {
         const reassembler = createFrameReassembler(2, 80);
@@ -344,6 +353,14 @@ describe('createFrameReassembler', () => {
         expect(reassembler.push(chunk(11), 100)?.frameId).toBe(11);
         expect(reassembler.pruneExpired(190)).toBe(1);
         expect(reassembler.drainDrops()).toEqual([]);
+
+        // The same for one that had waited.
+        reassembler.push(chunk(12, [0, 2]), 200);
+        reassembler.push(chunk(13), 200);
+        expect(reassembler.push(chunk(12, [1, 2]), 200)?.frameId).toBe(12);
+        expect(takeAll(reassembler)).toEqual([13]);
+        reassembler.push(chunk(13, [0, 2]), 200);
+        expect(reassembler.push(chunk(14), 200)?.frameId).toBe(14);
     });
 });
 
