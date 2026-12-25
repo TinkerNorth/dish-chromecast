@@ -11,12 +11,15 @@ import type { DcContext, DcVideoChunk } from './webcodecsDcContext';
 import { decodeChunk, resetVideoPipeline } from './webcodecsDcDecoder';
 import type { StreamVideoDecoderConfigLike } from './types';
 
-/**
- * Most frames that may wait for the decoder, in its own queue or for its
- * configuration. More would only make it start behind: the frame after them
- * would find its queue full and break the chain all the same.
+/*
+ * Frames come in bursts: what a slow keyframe held back follows it all at once,
+ * and a decoder that keeps up works that off. One that lags does not: so many
+ * frames wait for it, in its own queue or for its configuration, for so long
+ * without a break. More than the reassembler can hold back is no burst.
  */
-const MAX_DECODER_QUEUE_SIZE = 3;
+const LAG_AFTER_MS = 1000;
+const LAG_FRAMES = 3;
+const MAX_WAITING_FRAMES = 32;
 
 const HARDWARE_PREFERENCES = Object.freeze([
     'prefer-hardware',
@@ -74,7 +77,8 @@ async function probeDecoderConfig(
             return 'unsupported';
         }
 
-        ctx.state.decoder.configure(support.config ?? config);
+        ctx.state.decoderConfig = support.config ?? config;
+        ctx.state.decoder.configure(ctx.state.decoderConfig);
         ctx.state.decoderConfiguredCodec = codecId;
 
         return 'configured';
@@ -169,6 +173,9 @@ async function configureAndDrain(
     if (outcome === 'unsupported') {
         failUnsupported(ctx);
     } else if (outcome === 'configured') {
+        // What waited until here did not wait for a decoder that lags.
+        state.waitingSinceMs = null;
+
         const refused = queued.findIndex((chunk) => !decodeChunk(ctx, chunk));
 
         state.framesDropped += refused === -1 ? 0 : queued.length - refused - 1;
@@ -247,18 +254,39 @@ function acceptKeyframe(
 }
 
 /**
+ * Look at what waits before one more frame does, and tell whether that is more
+ * than a burst.
+ * @param ctx - Session context.
+ * @param waiting - Frames that wait for the decoder or its configuration.
+ * @param nowMs - Current client time.
+ * @returns True when the decoder lags.
+ */
+function lags(ctx: DcContext, waiting: number, nowMs: number): boolean {
+    const { state } = ctx;
+
+    state.waitingSinceMs =
+        waiting < LAG_FRAMES ? null : (state.waitingSinceMs ?? nowMs);
+
+    return (
+        waiting >= MAX_WAITING_FRAMES ||
+        nowMs - (state.waitingSinceMs ?? nowMs) >= LAG_AFTER_MS
+    );
+}
+
+/**
  * Take a delta that follows the chain: decode it, or queue it while the
- * decoder is configured. One that finds no room breaks the chain.
+ * decoder is configured. One that is too much for either breaks the chain.
+ * Only a decoder that lags is the sender's business: a slow configuration ends.
  * @param ctx - Session context.
  * @param chunk - Complete delta.
  * @param spec - DHWC codec, or null for the one the decoder is configured for.
- * @param isHeld - Whether it only waited for an older frame.
+ * @param isTooMuch - Whether more waits already than a burst explains.
  */
 function acceptDelta(
     ctx: DcContext,
     chunk: DcVideoChunk,
     spec: DhwcCodecSpec | null,
-    isHeld: boolean
+    isTooMuch: boolean
 ): void {
     const { pendingDuringConfig, state } = ctx;
 
@@ -266,29 +294,12 @@ function acceptDelta(
         return;
     }
 
-    const isOtherCodec = spec !== null && state.configuringCodec !== spec.id;
-    const waiting =
-        spec === null
-            ? state.decoder.decodeQueueSize
-            : pendingDuringConfig.length;
-
-    if (waiting < MAX_DECODER_QUEUE_SIZE) {
-        state.decoderQueueLimit = MAX_DECODER_QUEUE_SIZE;
-    }
-
-    // Frames held back come all at once: the decoder does not lag for that.
-    if (isHeld) {
-        state.decoderQueueLimit = Math.max(
-            state.decoderQueueLimit,
-            waiting + 2
-        );
-    }
-
-    if (isOtherCodec || waiting >= state.decoderQueueLimit) {
+    if (isTooMuch || (spec !== null && state.configuringCodec !== spec.id)) {
+        state.decoderLags = isTooMuch;
         state.framesDropped += 1;
         breakChain(
             ctx,
-            isOtherCodec ? 'missing-keyframe' : 'decoder-backlog',
+            spec === null ? 'decoder-backlog' : 'missing-keyframe',
             chunk.frameId,
             chunk.arrivalMs
         );
@@ -310,13 +321,11 @@ function acceptDelta(
  * @param ctx - Session context.
  * @param frame - Complete DHWC frame.
  * @param arrivalMs - Client time the last chunk arrived.
- * @param isHeld - Whether it only waited for an older frame.
  */
 export function onCompleteFrame(
     ctx: DcContext,
     frame: DhwcFrame,
-    arrivalMs: number,
-    isHeld: boolean
+    arrivalMs: number
 ): void {
     const { state } = ctx;
 
@@ -351,9 +360,17 @@ export function onCompleteFrame(
         payload: frame.payload
     };
 
+    const isTooMuch = lags(
+        ctx,
+        isReady
+            ? state.decoder.decodeQueueSize
+            : ctx.pendingDuringConfig.length,
+        arrivalMs
+    );
+
     if (isKey) {
         acceptKeyframe(ctx, chunk, spec);
     } else {
-        acceptDelta(ctx, chunk, spec, isHeld);
+        acceptDelta(ctx, chunk, spec, isTooMuch);
     }
 }

@@ -340,7 +340,7 @@ describe('startWebCodecsDcSession', () => {
         started.session.stop();
     });
 
-    test('drops delta chunks when decoder queue hits MAX_DECODER_QUEUE_SIZE, requests decoder-backlog keyframe and recovers on next keyframe', async () => {
+    test('drops deltas once three frames have waited for a whole second, requests a decoder-backlog keyframe and recovers on the next keyframe', async () => {
         const glBundle = createFakeWebGl2();
         const stage = createFakeStage({
             canvasContext: (id) => (id === 'webgl2' ? glBundle.gl : null)
@@ -386,7 +386,7 @@ describe('startWebCodecsDcSession', () => {
         await flush();
         expect(decoder?.decodedChunks).toHaveLength(1);
 
-        // Queue size 2 (< 3) still decodes delta normally.
+        // Two that wait are no lag.
         decoder?.setDecodeQueueSize(2);
         videoDc?.emitMessage(
             encodeDhwcChunk(
@@ -404,25 +404,30 @@ describe('startWebCodecsDcSession', () => {
         expect(decoder?.decodedChunks).toHaveLength(2);
         expect(keyframeRequests).toHaveLength(0);
 
-        // Queue size 3 (>= MAX_DECODER_QUEUE_SIZE): late stale delta still drops silently first.
+        // Three are one only after a second: until then a delta is decoded, and a late one drops silently.
         decoder?.setDecodeQueueSize(3);
-        videoDc?.emitMessage(
-            encodeDhwcChunk(
-                {
-                    chunkCount: 1,
-                    chunkIdx: 0,
-                    codec: DHWC_CODEC_ID.VP9,
-                    flags: 0,
-                    frameId: 2,
-                    hostDrawMs: 120
-                },
-                new Uint8Array([2])
-            )
-        );
-        expect(decoder?.decodedChunks).toHaveLength(2);
+
+        for (const frameId of [2, 3]) {
+            videoDc?.emitMessage(
+                encodeDhwcChunk(
+                    {
+                        chunkCount: 1,
+                        chunkIdx: 0,
+                        codec: DHWC_CODEC_ID.VP9,
+                        flags: 0,
+                        frameId,
+                        hostDrawMs: 120
+                    },
+                    new Uint8Array([frameId])
+                )
+            );
+        }
+
+        expect(decoder?.decodedChunks).toHaveLength(3);
         expect(keyframeRequests).toHaveLength(0);
 
-        // Fresh delta at queue size 3 drops, breaks the chain and emits decoder-backlog keyframe request.
+        // A second later the next one drops, breaks the chain and emits a decoder-backlog keyframe request.
+        env.advanceTime(1000);
         videoDc?.emitMessage(
             encodeDhwcChunk(
                 {
@@ -430,23 +435,23 @@ describe('startWebCodecsDcSession', () => {
                     chunkIdx: 0,
                     codec: DHWC_CODEC_ID.VP9,
                     flags: 0,
-                    frameId: 3,
+                    frameId: 4,
                     hostDrawMs: 133
                 },
-                new Uint8Array([3])
+                new Uint8Array([4])
             )
         );
-        expect(decoder?.decodedChunks).toHaveLength(2);
+        expect(decoder?.decodedChunks).toHaveLength(3);
         expect(keyframeRequests).toEqual([
             {
-                frameId: 3,
+                frameId: 4,
                 reason: 'decoder-backlog',
                 sessionId: 's-backlog',
                 type: 'STREAM_KEYFRAME'
             }
         ]);
 
-        // Even after queue drains below 3, subsequent delta is still dropped until a keyframe.
+        // Also with fewer that wait, the next delta is dropped until a keyframe comes.
         decoder?.setDecodeQueueSize(1);
         env.advanceTime(300);
         videoDc?.emitMessage(
@@ -456,16 +461,16 @@ describe('startWebCodecsDcSession', () => {
                     chunkIdx: 0,
                     codec: DHWC_CODEC_ID.VP9,
                     flags: 0,
-                    frameId: 4,
+                    frameId: 5,
                     hostDrawMs: 150
                 },
-                new Uint8Array([4])
+                new Uint8Array([5])
             )
         );
-        expect(decoder?.decodedChunks).toHaveLength(2);
+        expect(decoder?.decodedChunks).toHaveLength(3);
         expect(keyframeRequests).toHaveLength(2);
         expect(keyframeRequests[1]).toEqual({
-            frameId: 4,
+            frameId: 5,
             reason: 'decoder-backlog',
             sessionId: 's-backlog',
             type: 'STREAM_KEYFRAME'
@@ -481,10 +486,10 @@ describe('startWebCodecsDcSession', () => {
                     chunkIdx: 0,
                     codec: DHWC_CODEC_ID.VP9,
                     flags: DHWC_FLAG.KEY,
-                    frameId: 5,
+                    frameId: 6,
                     hostDrawMs: 166
                 },
-                new Uint8Array([5])
+                new Uint8Array([6])
             )
         );
         decoder?.setDecodeThrows(false);
@@ -495,15 +500,15 @@ describe('startWebCodecsDcSession', () => {
                     chunkIdx: 0,
                     codec: DHWC_CODEC_ID.VP9,
                     flags: 0,
-                    frameId: 6,
+                    frameId: 7,
                     hostDrawMs: 183
                 },
-                new Uint8Array([6])
+                new Uint8Array([7])
             )
         );
-        expect(decoder?.decodedChunks).toHaveLength(2);
+        expect(decoder?.decodedChunks).toHaveLength(3);
 
-        // Keyframe is still submitted even when queue size >= 3, mending the chain.
+        // A keyframe is decoded however many frames wait, and mends the chain.
         decoder?.setDecodeQueueSize(3);
         videoDc?.emitMessage(
             encodeDhwcChunk(
@@ -512,15 +517,15 @@ describe('startWebCodecsDcSession', () => {
                     chunkIdx: 0,
                     codec: DHWC_CODEC_ID.VP9,
                     flags: DHWC_FLAG.KEY,
-                    frameId: 7,
+                    frameId: 8,
                     hostDrawMs: 200
                 },
-                new Uint8Array([7])
+                new Uint8Array([8])
             )
         );
-        expect(decoder?.decodedChunks).toHaveLength(3);
+        expect(decoder?.decodedChunks).toHaveLength(4);
 
-        // Subsequent delta decodes again once queue drains below 3.
+        // So is the delta after it.
         decoder?.setDecodeQueueSize(1);
         videoDc?.emitMessage(
             encodeDhwcChunk(
@@ -529,18 +534,19 @@ describe('startWebCodecsDcSession', () => {
                     chunkIdx: 0,
                     codec: DHWC_CODEC_ID.VP9,
                     flags: 0,
-                    frameId: 8,
+                    frameId: 9,
                     hostDrawMs: 216
                 },
-                new Uint8Array([8])
+                new Uint8Array([9])
             )
         );
-        expect(decoder?.decodedChunks).toHaveLength(4);
+        expect(decoder?.decodedChunks).toHaveLength(5);
 
         const metrics = await started.session.getMetrics();
 
+        // The late 2, 4, 5, the one that waited when keyframe 6 came, 6 and 7.
         expect(metrics.metrics).toMatchObject({
-            framesDropped: 5,
+            framesDropped: 6,
             keyframeRequests: 3,
             qMax: 3,
             render: 'webgl2'
@@ -636,7 +642,7 @@ describe('startWebCodecsDcSession', () => {
             )
         );
 
-        // Keyframe 4 and deltas 5, 6 fill MAX_DECODER_QUEUE_SIZE (3); 7 and 8 drop (+2).
+        // Deltas 5 to 8 wait behind keyframe 4.
         for (let idx = 5; idx <= 8; idx += 1) {
             videoDc?.emitMessage(
                 encodeDhwcChunk(
@@ -656,11 +662,18 @@ describe('startWebCodecsDcSession', () => {
         supportHolder.resolve?.({ supported: true });
         await flush();
 
-        expect(env.encodedVideoChunks).toHaveLength(3);
-        expect([...(env.encodedVideoChunks[0]?.data ?? [])]).toEqual([4]);
-        expect(env.encodedVideoChunks[0]?.timestamp).toBe(0);
-        expect(env.encodedVideoChunks[1]?.timestamp).toBe(16_667);
-        expect(env.encodedVideoChunks[2]?.timestamp).toBe(33_334);
+        expect(
+            env.encodedVideoChunks.map(({ data, timestamp }) => [
+                data[0],
+                timestamp
+            ])
+        ).toEqual([
+            [4, 0],
+            [5, 16_667],
+            [6, 33_334],
+            [7, 50_001],
+            [8, 66_668]
+        ]);
 
         // 500 ms loading pause preserves real inter-frame interval, and invalid negative hostDrawMs falls back.
         videoDc?.emitMessage(
@@ -689,8 +702,8 @@ describe('startWebCodecsDcSession', () => {
                 new Uint8Array([10])
             )
         );
-        expect(env.encodedVideoChunks[3]?.timestamp).toBe(550_000);
-        expect(env.encodedVideoChunks[4]?.timestamp).toBe(566_667);
+        expect(env.encodedVideoChunks[5]?.timestamp).toBe(550_000);
+        expect(env.encodedVideoChunks[6]?.timestamp).toBe(566_667);
 
         // Slow startup (10 FPS for 500 ms) followed by steady 60 FPS rolls cleanly to 60.0.
         for (let idx = 0; idx < 5; idx += 1) {
@@ -711,7 +724,7 @@ describe('startWebCodecsDcSession', () => {
 
         expect(metrics.metrics).toMatchObject({
             fps: 60,
-            framesDropped: 5
+            framesDropped: 3
         });
 
         started.session.stop();

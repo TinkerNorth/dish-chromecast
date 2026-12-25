@@ -13,10 +13,16 @@ export interface DhwcDroppedFrame {
 export interface DhwcFrameReassembler {
     readonly drainDrops: () => readonly DhwcDroppedFrame[];
     readonly droppedIncomplete: () => number;
+    /** Tell whether a keyframe newer than a frame, or any for null, is arriving. */
+    readonly isKeyframeArriving: (
+        afterId: number | null,
+        nowMs: number
+    ) => boolean;
     readonly pruneExpired: (nowMs: number) => number;
     readonly push: (
         message: DhwcChunkMessage,
-        nowMs?: number
+        nowMs?: number,
+        isReliable?: boolean
     ) => DhwcFrame | null;
     readonly reset: () => void;
     /** Take the next frame that only waited for an older one. */
@@ -33,14 +39,17 @@ interface PendingFrameEntry {
     readonly chunkCount: number;
     readonly chunks: (Uint8Array | undefined)[];
     readonly codec: number;
-    readonly firstSeenMs: number;
     readonly flags: number;
     /** The whole frame, once it is complete and waits for an older one. */
     frame: DhwcFrame | null;
     readonly frameId: number;
     readonly hostDrawMs: number;
+    /** Whether its channel loses nothing: then it is late, but never lost. */
+    readonly isReliable: boolean;
     /** Its key in the pending map. */
     readonly key: number;
+    /** When its last chunk came. */
+    lastSeenMs: number;
     receivedChunks: number;
     totalBytes: number;
 }
@@ -59,6 +68,9 @@ interface ReassemblerState {
 }
 
 const EMPTY_DROPS: readonly DhwcDroppedFrame[] = Object.freeze([]);
+
+/** A keyframe of which no chunk came for longer than this stands still. */
+const ARRIVING_WITHIN_MS = 250;
 
 /**
  * Tell whether a frame comes after the last one handed on, so that deltas
@@ -146,9 +158,10 @@ function dropPending(
 }
 
 /**
- * Drop pending frames older than the age limit, reporting each as a
- * reassembly timeout. Frames pushed without a timestamp never expire, nor
- * do complete ones that wait for an older one.
+ * Drop pending frames whose last chunk came longer ago than the age limit,
+ * reporting each as a reassembly timeout: one that is still arriving is not
+ * lost. Frames of a reliable channel never expire, nor do complete ones that
+ * wait for an older one.
  * @param state - Reassembler state.
  * @param nowMs - Current monotonic time in milliseconds.
  * @returns Number of frames that expired.
@@ -168,8 +181,8 @@ function pruneExpiredFrames(state: ReassemblerState, nowMs: number): number {
     for (const entry of state.pending.values()) {
         if (
             entry.frame === null &&
-            entry.firstSeenMs > 0 &&
-            nowMs - entry.firstSeenMs >= state.ageLimitMs
+            !entry.isReliable &&
+            nowMs - entry.lastSeenMs >= state.ageLimitMs
         ) {
             dropPending(state, entry, 'reassembly-timeout');
             expired += 1;
@@ -223,14 +236,14 @@ function evictOldest(state: ReassemblerState): void {
  * @param state - Reassembler state.
  * @param key - Pending map key of the frame.
  * @param message - Decoded chunk message.
- * @param nowMs - Arrival time in milliseconds.
+ * @param isReliable - Whether its channel loses nothing.
  * @returns The pending entry.
  */
 function findOrCreateEntry(
     state: ReassemblerState,
     key: number,
     message: DhwcChunkMessage,
-    nowMs: number
+    isReliable: boolean
 ): PendingFrameEntry {
     const existing = state.pending.get(key);
 
@@ -242,12 +255,13 @@ function findOrCreateEntry(
         chunkCount: message.chunkCount,
         chunks: new Array<Uint8Array | undefined>(message.chunkCount),
         codec: message.codec,
-        firstSeenMs: nowMs,
         flags: message.flags,
         frame: null,
         frameId: message.frameId,
         hostDrawMs: message.hostDrawMs,
+        isReliable,
         key,
+        lastSeenMs: 0,
         receivedChunks: 0,
         totalBytes: 0
     };
@@ -338,13 +352,15 @@ function releases(state: ReassemblerState, frame: DhwcFrame): boolean {
  * disagrees with the frame's first chunk are ignored.
  * @param state - Reassembler state.
  * @param message - Decoded chunk message.
- * @param nowMs - Arrival time in milliseconds, or 0 when it never expires.
+ * @param nowMs - Arrival time in milliseconds.
+ * @param isReliable - Whether its channel loses nothing.
  * @returns Frozen frame, or null when it is incomplete or has to wait.
  */
 function pushChunk(
     state: ReassemblerState,
     message: DhwcChunkMessage,
-    nowMs: number
+    nowMs: number,
+    isReliable: boolean
 ): DhwcFrame | null {
     // A keyframe outdates what is older: that is no loss to report.
     if ((message.flags & DHWC_FLAG.KEY) === 0) {
@@ -364,12 +380,13 @@ function pushChunk(
             payload: copyBytes(message.payload)
         });
     } else {
-        entry = findOrCreateEntry(state, key, message, nowMs);
+        entry = findOrCreateEntry(state, key, message, isReliable);
 
         if (entry.frame !== null || entry.chunkCount !== message.chunkCount) {
             return null;
         }
 
+        entry.lastSeenMs = nowMs;
         storeChunk(entry, message);
 
         if (entry.receivedChunks < entry.chunkCount) {
@@ -385,7 +402,7 @@ function pushChunk(
         return frame;
     }
 
-    entry ??= findOrCreateEntry(state, key, message, nowMs);
+    entry ??= findOrCreateEntry(state, key, message, isReliable);
     entry.frame = frame;
 
     return null;
@@ -414,12 +431,38 @@ function takeNextFrame(state: ReassemblerState): DhwcFrame | null {
 }
 
 /**
+ * Tell whether a keyframe newer than a frame is arriving: a chunk of it came
+ * only just now.
+ * @param state - Reassembler state.
+ * @param afterId - The frame, or null for any keyframe.
+ * @param nowMs - Current monotonic time in milliseconds.
+ * @returns True when one is.
+ */
+function hasArrivingKeyframe(
+    state: ReassemblerState,
+    afterId: number | null,
+    nowMs: number
+): boolean {
+    for (const { flags, frameId, lastSeenMs } of state.pending.values()) {
+        if (
+            (flags & DHWC_FLAG.KEY) !== 0 &&
+            nowMs - lastSeenMs <= ARRIVING_WITHIN_MS &&
+            (afterId === null || serialDistance(afterId, frameId) > 0)
+        ) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+/**
  * Create a bounded timed reassembler for single-chunk and multi-chunk DHWC
  * frames, which hands deltas on in the order of their ids.
  * Uses numeric frame keys and fixed chunk arrays to avoid per-chunk string and
  * Map allocations on the 60 fps hot path.
  * @param maxPending - Maximum incomplete frames retained simultaneously.
- * @param maxAgeMs - Maximum milliseconds an incomplete frame stays pending before timeout.
+ * @param maxAgeMs - Milliseconds after its last chunk at which an incomplete frame is given up.
  * @returns Frozen DhwcFrameReassembler.
  */
 export function createFrameReassembler(
@@ -441,10 +484,15 @@ export function createFrameReassembler(
                 ? EMPTY_DROPS
                 : Object.freeze(state.drops.splice(0)),
         droppedIncomplete: (): number => state.incompleteDropped,
+        isKeyframeArriving: (afterId: number | null, nowMs: number): boolean =>
+            hasArrivingKeyframe(state, afterId, nowMs),
         pruneExpired: (nowMs: number): number =>
             pruneExpiredFrames(state, nowMs),
-        push: (message: DhwcChunkMessage, nowMs = 0): DhwcFrame | null =>
-            pushChunk(state, message, nowMs),
+        push: (
+            message: DhwcChunkMessage,
+            nowMs = 0,
+            isReliable = false
+        ): DhwcFrame | null => pushChunk(state, message, nowMs, isReliable),
         reset: (): void => {
             state.pending.clear();
             state.drops.length = 0;

@@ -11,16 +11,18 @@ import type { DcContext } from './webcodecsDcContext';
 
 /**
  * Send the request for a keyframe that is owed, if there is one and the limit
- * allows it. It stays owed: only a keyframe settles it.
+ * allows it. It stays owed: only a keyframe settles it. While one that will is
+ * arriving, another would only queue behind it and break the chain again.
  * @param ctx - Session context.
  * @param nowMs - Current client time.
  */
 export function sendOwedKeyframeRequest(ctx: DcContext, nowMs: number): void {
-    const { owedFrameId, owedReason, videoFailed } = ctx.state;
+    const { lostFrameId, owedFrameId, owedReason, videoFailed } = ctx.state;
 
     if (
         owedReason === null ||
         videoFailed ||
+        ctx.reassembler.isKeyframeArriving(lostFrameId, nowMs) ||
         !ctx.keyframeGate.tryAcquire(nowMs)
     ) {
         return;

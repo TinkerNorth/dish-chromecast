@@ -15,6 +15,7 @@ import type {
     StreamFrameRenderer,
     StreamScope,
     StreamStartRequest,
+    StreamVideoDecoderConfigLike,
     StreamVideoDecoderLike,
     StreamVideoDecoderStatic,
     StreamVideoFrameLike
@@ -60,12 +61,14 @@ export interface DcState {
     /** The codec a configuration is under way for. */
     configuringCodec: number | null;
     decoder: StreamVideoDecoderLike;
+    /** What the decoder was configured with last. */
+    decoderConfig: StreamVideoDecoderConfigLike | undefined;
     decoderConfiguredCodec: number;
     decoderDescription: Uint8Array | null;
     /** Since when the decoder has worked without an error, after one. */
     decoderHealthySinceMs: number | null;
-    /** Most frames the decoder may be behind; more while it catches up. */
-    decoderQueueLimit: number;
+    /** Whether what waits for the decoder goes when the next keyframe comes. */
+    decoderLags: boolean;
     decoderRecoveries: number;
     frameHeight: number | null;
     framesDecoded: number;
@@ -90,6 +93,8 @@ export interface DcState {
     /** Whether the video can never play on: only a new session can. */
     videoFailed: boolean;
     videoSyncDelayMs: number;
+    /** Since when more frames wait than a decoder that keeps up leaves. */
+    waitingSinceMs: number | null;
 }
 
 export interface DcDeps {
@@ -147,10 +152,11 @@ export function createDcState(
         configGeneration: 0,
         configuringCodec: null,
         decoder,
+        decoderConfig: undefined,
         decoderConfiguredCodec: 0,
         decoderDescription: null,
         decoderHealthySinceMs: null,
-        decoderQueueLimit: 0,
+        decoderLags: false,
         decoderRecoveries: 0,
         frameHeight: null,
         framesDecoded: 0,
@@ -169,7 +175,8 @@ export function createDcState(
         rendered: false,
         stopped: false,
         videoFailed: false,
-        videoSyncDelayMs
+        videoSyncDelayMs,
+        waitingSinceMs: null
     };
 }
 

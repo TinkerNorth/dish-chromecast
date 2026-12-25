@@ -450,8 +450,8 @@ describe('startWebCodecsDcSession', () => {
 
         await flush();
 
-        // MAX_DECODER_QUEUE_SIZE = 3 -> only keyframe 3 + deltas 4, 5 decoded.
-        expect(decoder?.decodedChunks).toHaveLength(3);
+        // Keyframe 3 and the 19 deltas that waited behind it are all decoded.
+        expect(decoder?.decodedChunks).toHaveLength(20);
 
         const fSuperseded = createFakeVideoFrame(0);
         const fPresented = createFakeVideoFrame(4000);

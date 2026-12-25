@@ -279,6 +279,26 @@ function trackInFlight(
 }
 
 /**
+ * Throw away what waits for a decoder that lags: the keyframe that ends the lag
+ * is newer than all of it and does not go behind it.
+ * @param ctx - Session context.
+ */
+function emptyDecoder(ctx: DcContext): void {
+    const { state } = ctx;
+    const { decodeQueueSize } = state.decoder;
+
+    state.decoderLags = false;
+
+    if (decodeQueueSize > 0) {
+        state.framesDropped += decodeQueueSize;
+        state.decoder.reset();
+        state.decoder.configure(
+            expectDefined(state.decoderConfig, 'decoder config')
+        );
+    }
+}
+
+/**
  * Give a frame to the configured decoder. One it refuses breaks the chain.
  * @param ctx - Session context.
  * @param chunk - Complete frame to decode.
@@ -291,9 +311,13 @@ export function decodeChunk(ctx: DcContext, chunk: DcVideoChunk): boolean {
         FRAME_TIMESTAMP_STEP_US
     );
 
-    trackInFlight(ctx, timestampUs, chunk);
-
     try {
+        // The chain is broken since: this is the keyframe that mends it.
+        if (state.decoderLags) {
+            emptyDecoder(ctx);
+        }
+
+        trackInFlight(ctx, timestampUs, chunk);
         state.decoder.decode(
             new ctx.EncodedVideoChunkCtor({
                 data: chunk.payload,

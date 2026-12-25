@@ -47,7 +47,7 @@ function settleReassembly(
         frame !== null;
         frame = ctx.reassembler.takeNext()
     ) {
-        onCompleteFrame(ctx, frame, nowMs, frame !== complete);
+        onCompleteFrame(ctx, frame, nowMs);
     }
 }
 
@@ -203,8 +203,7 @@ function handleVideoMessage(
         return;
     }
 
-    // What cannot be lost is only late: without a time it never expires.
-    const complete = ctx.reassembler.push(chunk, isReliable ? 0 : arrivalMs);
+    const complete = ctx.reassembler.push(chunk, arrivalMs, isReliable);
 
     settleReassembly(ctx, complete, arrivalMs);
 }
