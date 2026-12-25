@@ -69,7 +69,7 @@ The frame path runs per video frame, per audio packet or per DataChannel message
 
 ## Touching the Wire Protocol
 
-The Dish Cast namespace is a contract with the senders (`satellite-cast`). Its one description is the [Custom Cast protocol](README.md#custom-cast-protocol) table.
+The Dish Cast namespace is a contract with the senders (`satellite-cast`). Its one description is the [Custom Cast protocol](README.md#custom-cast-protocol) table. What goes over the data channels of `webcodecs-dc` is in [Writing a `webcodecs-dc` sender](docs/WEBCODECS_DC.md), and a test holds that page against the code.
 
 - Changes are additive: a new optional field or a new message type an older sender ignores. Never rename or remove a field a shipped sender reads.
 - `protocol` in `STATUS` (`PROTOCOL_VERSION` in `src/domain/protocol.ts`) is the version of this protocol. It rises by one in every release that adds something a sender could need to detect, and never otherwise. A sender reads a missing `protocol` as `0`: `version` is only real on released builds, so it cannot serve for this.
