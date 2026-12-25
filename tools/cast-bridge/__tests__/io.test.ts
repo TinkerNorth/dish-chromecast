@@ -54,7 +54,6 @@ async function serve(
         certificate,
         count: createTally(log).count,
         heartbeat: NEVER,
-        log,
         onLost: lost,
         onMessage,
         port: 0,
@@ -224,6 +223,25 @@ describe('CASTV2 server', () => {
         await vi.waitFor(() => {
             expect(server.connections()).toEqual(['connection-1']);
         });
+    });
+
+    test('logs one line a second for handshakes that fail', async () => {
+        const { log, server } = await serve();
+
+        for (let index = 0; index < 20; index += 1) {
+            const plain = connectTcp(server.port, LOOPBACK);
+
+            plain.on('error', () => plain.destroy());
+            plain.write('hello, this is not a TLS client hello\n');
+            await once(plain, 'close');
+        }
+
+        const lines = log.mock.calls.filter(([line]) =>
+            line.includes('A TLS handshake failed')
+        );
+
+        expect(lines.length).toBeGreaterThan(0);
+        expect(lines.length).toBeLessThan(20);
     });
 
     test('logs a reset connection and a peer that does not speak TLS', async () => {

@@ -601,21 +601,45 @@ describe('device: the app', () => {
         expect(pageCommands(closed.effects)).toEqual([
             {
                 reason: 'requested_by_sender',
-                senderId: 'c1:sender-0',
                 senders: ['c2:sender-0'],
-                type: 'senderDisconnected'
+                type: 'sendersLeft'
             }
         ]);
         expect(closed.state.platformPeers).toHaveLength(1);
         expect(pageCommands(lost.effects)).toEqual([
             {
                 reason: 'unknown',
-                senderId: 'c1:sender-0',
                 senders: ['c2:sender-0'],
-                type: 'senderDisconnected'
+                type: 'sendersLeft'
             }
         ]);
         expect(lost.state.platformPeers).toEqual([]);
+    });
+
+    test('says once that a connection with several senders is lost', () => {
+        const state = run(runningState(), [
+            ...['a', 'b', 'c'].map((from) =>
+                message(
+                    NAMESPACE.CONNECTION,
+                    { type: 'CONNECT' },
+                    { connectionId: 'c2', from, to: SESSION }
+                )
+            )
+        ]).state;
+
+        expect(
+            run(state, [{ connectionId: 'c2', type: 'ConnectionLost' }]).effects
+        ).toEqual([
+            {
+                command: {
+                    reason: 'unknown',
+                    senders: ['c1:sender-0'],
+                    type: 'sendersLeft'
+                },
+                connectionId: 'c2',
+                type: 'ToPage'
+            }
+        ]);
     });
 
     test('a CLOSE of the platform connection leaves the app connection, and an unknown one changes nothing', () => {

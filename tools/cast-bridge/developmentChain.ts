@@ -152,15 +152,39 @@ async function removeIssuerKeys(folder: string): Promise<void> {
 }
 
 /**
+ * Move a finished chain to its place, unless another bridge that started at the
+ * same time was faster: then its chain is the one.
+ * @param folder - Folder of the finished chain.
+ * @param chainFolder - Where the chain goes.
+ * @param move - Renames the finished folder.
+ */
+async function putInPlace(
+    folder: string,
+    chainFolder: string,
+    move: typeof rename
+): Promise<void> {
+    try {
+        await move(folder, chainFolder);
+    } catch (error) {
+        // A folder never replaces one that holds something, on any system.
+        if (!(await exists(chainFolder))) {
+            throw error;
+        }
+    }
+}
+
+/**
  * Make the whole chain, and put it in place only once it is complete.
  * @param stateFolder - State folder of the bridge.
  * @param chainFolder - Where the chain goes.
  * @param openssl - The openssl program.
+ * @param move - Renames the finished folder.
  */
 async function makeChain(
     stateFolder: string,
     chainFolder: string,
-    openssl: string
+    openssl: string,
+    move: typeof rename
 ): Promise<void> {
     await mkdir(stateFolder, { mode: OWNER_ONLY_FOLDER, recursive: true });
 
@@ -174,10 +198,7 @@ async function makeChain(
         await makeLink(folder, DEVICE, INTERMEDIATE, openssl);
         await removeIssuerKeys(folder);
 
-        // Another bridge may have been faster: then its chain is the one.
-        if (!(await exists(chainFolder))) {
-            await rename(folder, chainFolder);
-        }
+        await putInPlace(folder, chainFolder, move);
     } finally {
         await rm(folder, { force: true, recursive: true });
     }
@@ -237,16 +258,18 @@ async function readChain(folder: string): Promise<DevelopmentChain | string> {
  * time. Nobody trusts its root unless a sender under development is told to.
  * @param stateFolder - State folder of the bridge.
  * @param openssl - The openssl program.
+ * @param move - Renames a finished chain to its place.
  * @returns The credentials and where the root certificate is.
  */
 export async function loadDevelopmentChain(
     stateFolder: string,
-    openssl = 'openssl'
+    openssl = 'openssl',
+    move = rename
 ): Promise<DevelopmentChain> {
     const folder = join(stateFolder, CHAIN_FOLDER);
 
     if (!(await exists(folder))) {
-        await makeChain(stateFolder, folder, openssl);
+        await makeChain(stateFolder, folder, openssl, move);
     }
 
     const chain = await readChain(folder);

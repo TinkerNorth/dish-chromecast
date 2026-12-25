@@ -98,9 +98,9 @@ export type PageCommand =
       }
     | {
           readonly reason: 'requested_by_sender' | 'unknown';
-          readonly senderId: string;
+          /** Those that are left: the page knows who was there. */
           readonly senders: readonly string[];
-          readonly type: 'senderDisconnected';
+          readonly type: 'sendersLeft';
       }
     | {
           readonly senderId: string;
@@ -120,8 +120,8 @@ export type DeviceEffect =
     | {
           readonly command: PageCommand;
           /**
-           * The connection that pays when the page does not keep up, or null
-           * for what the page must hear.
+           * The connection it counts for when the page does not keep up, or
+           * null for what the page must hear.
            */
           readonly connectionId: string | null;
           readonly type: 'ToPage';
@@ -173,23 +173,44 @@ export function samePeer(a: Peer, b: Peer): boolean {
 }
 
 /**
- * Tell whether one more entry of a TLS connection fits in a list.
- * @param entries - Everything in the list.
+ * Count the entries that are not the first of their connection.
+ * @param entries - Entries of one kind.
+ * @returns How many.
+ */
+function countExtras(entries: readonly Peer[]): number {
+    return (
+        entries.length -
+        new Set(entries.map(({ connectionId }) => connectionId)).size
+    );
+}
+
+/**
+ * Tell whether one more entry of a TLS connection fits in a list. Its first
+ * always does, so that no other connection can keep it out.
+ * @param entries - The list it goes in.
+ * @param others - Entries of other kinds that share the limits.
  * @param connectionId - The TLS connection.
- * @param total - Most entries in all.
- * @param each - Most entries of one connection.
+ * @param limits - Most entries that are not the first of their connection.
+ * @param limits.each - For one connection.
+ * @param limits.total - In all.
  * @returns True when it fits.
  */
 export function hasRoom(
     entries: readonly Peer[],
+    others: readonly Peer[],
     connectionId: string,
-    total: number,
-    each: number
+    limits: { readonly each: number; readonly total: number }
 ): boolean {
+    const isOwn = (entry: Peer): boolean => entry.connectionId === connectionId;
+
+    if (!entries.some(isOwn)) {
+        return true;
+    }
+
     return (
-        entries.length < total &&
-        entries.filter((entry) => entry.connectionId === connectionId).length <
-            each
+        countExtras(entries) + countExtras(others) < limits.total &&
+        countExtras(entries.filter(isOwn)) + countExtras(others.filter(isOwn)) <
+            limits.each
     );
 }
 

@@ -16,11 +16,11 @@ export function escapeControls(text: string): string {
 /**
  * Cut text that may be long.
  * @param text - Text.
- * @param length - Longest piece to keep.
+ * @param length - Longest result, with the ellipsis of a cut one.
  * @returns The text, or its start and an ellipsis.
  */
 export function clip(text: string, length: number): string {
-    return text.length <= length ? text : `${text.slice(0, length)}…`;
+    return text.length <= length ? text : `${text.slice(0, length - 1)}…`;
 }
 
 /**

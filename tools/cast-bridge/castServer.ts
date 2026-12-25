@@ -23,7 +23,6 @@ export interface CastServerOptions {
     readonly certificate: Certificate;
     readonly count: CountEvent;
     readonly heartbeat: HeartbeatTiming;
-    readonly log: (text: string) => void;
     readonly onLost: (connectionId: string) => void;
     readonly onMessage: (connectionId: string, message: CastMessage) => void;
     readonly port: number;
@@ -54,7 +53,7 @@ const PING: CastMessage = {
 export async function startCastServer(
     options: CastServerOptions
 ): Promise<CastServer> {
-    const { count, heartbeat, log, onLost, onMessage } = options;
+    const { count, heartbeat, onLost, onMessage } = options;
     const open = new Set<Socket>();
     const sockets = new Map<string, TLSSocket>();
     let accepted = 0;
@@ -73,7 +72,10 @@ export async function startCastServer(
             socket?.write(frame);
 
             if (Number(socket?.writableLength) > MAX_SENDER_WAITING_BYTES) {
-                log(`${connectionId}: does not read what it is sent`);
+                count(
+                    'connectionError',
+                    `${connectionId}: does not read what it is sent`
+                );
                 socket?.destroy();
             }
         }
@@ -100,7 +102,10 @@ export async function startCastServer(
         }
 
         if (broken) {
-            log(`${connectionId}: sent something that is not CASTV2`);
+            count(
+                'connectionError',
+                `${connectionId}: sent something that is not CASTV2`
+            );
             socket.destroy();
         }
     };
@@ -114,22 +119,25 @@ export async function startCastServer(
         }, heartbeat.pingMs);
 
         sockets.set(connectionId, socket);
-        log(`${connectionId}: connected from ${String(socket.remoteAddress)}`);
+        count(
+            'connected',
+            `${connectionId}: connected from ${String(socket.remoteAddress)}`
+        );
         socket.setNoDelay(true);
         socket.on('data', (chunk: Buffer) => {
             read(connectionId, socket, reader.push(chunk));
         });
         socket.on('error', (error) => {
-            log(`${connectionId}: ${error.message}`);
+            count('connectionError', `${connectionId}: ${error.message}`);
         });
         socket.on('close', () => {
             clearInterval(ping);
             sockets.delete(connectionId);
-            log(`${connectionId}: disconnected`);
+            count('disconnected', `${connectionId}: disconnected`);
             onLost(connectionId);
         });
         watchSilence(socket, heartbeat.idleMs, () => {
-            log(`${connectionId}: silent for too long`);
+            count('connectionError', `${connectionId}: silent for too long`);
             socket.destroy();
         });
     };

@@ -25,13 +25,14 @@ import {
 import {
     MAX_ASKED_APPS,
     MAX_ID_LENGTH,
-    MAX_LAUNCHES,
-    MAX_LAUNCHES_PER_CONNECTION,
-    MAX_PEERS,
-    MAX_PEERS_PER_CONNECTION
+    MAX_EXTRA_LAUNCHES,
+    MAX_EXTRA_LAUNCHES_PER_CONNECTION,
+    MAX_EXTRA_PEERS,
+    MAX_EXTRA_PEERS_PER_CONNECTION
 } from './limits.ts';
 
 const APP_NAME = 'Dish';
+const PRINTABLE_ASCII = /^[\x21-\x7e]*$/u;
 const AUTH_PROBLEM = Object.freeze({
     malformed: 'a malformed challenge',
     unsupported: 'an unsupported algorithm'
@@ -138,10 +139,10 @@ function reduceConnect(
     if (
         !isKnown &&
         !hasRoom(
-            [...state.platformPeers, ...state.appPeers],
+            peers,
+            toPlatform ? state.appPeers : state.platformPeers,
             peer.connectionId,
-            MAX_PEERS,
-            MAX_PEERS_PER_CONNECTION
+            { each: MAX_EXTRA_PEERS_PER_CONNECTION, total: MAX_EXTRA_PEERS }
         )
     ) {
         return {
@@ -193,14 +194,16 @@ function reduceConnect(
 }
 
 /**
- * Take senders off the app and tell the page about each.
+ * Take senders of a connection off the app and tell the page who is left.
  * @param state - Device state.
+ * @param connectionId - The connection.
  * @param leaves - Tells which senders leave.
  * @param reason - Why, in CAF's words.
  * @returns Reduction.
  */
 function removeAppPeers(
     state: DeviceState,
+    connectionId: string,
     leaves: (peer: Peer) => boolean,
     reason: 'requested_by_sender' | 'unknown'
 ): DeviceReduction {
@@ -210,16 +213,19 @@ function removeAppPeers(
     };
 
     return {
-        effects: state.appPeers.filter(leaves).map((peer) => ({
-            command: {
-                reason,
-                senderId: senderIdOf(peer),
-                senders: senderIds(next),
-                type: 'senderDisconnected'
-            },
-            connectionId: null,
-            type: 'ToPage'
-        })),
+        effects: state.appPeers.some(leaves)
+            ? [
+                  {
+                      command: {
+                          reason,
+                          senders: senderIds(next),
+                          type: 'sendersLeft'
+                      },
+                      connectionId,
+                      type: 'ToPage'
+                  }
+              ]
+            : [],
         state: next
     };
 }
@@ -260,7 +266,12 @@ function reduceConnection(
         };
     }
 
-    return removeAppPeers(state, leaves, 'requested_by_sender');
+    return removeAppPeers(
+        state,
+        event.connectionId,
+        leaves,
+        'requested_by_sender'
+    );
 }
 
 /**
@@ -356,12 +367,10 @@ function reduceLaunch(
     const waiting = state.launch?.requests ?? [];
 
     if (
-        !hasRoom(
-            waiting,
-            request.connectionId,
-            MAX_LAUNCHES,
-            MAX_LAUNCHES_PER_CONNECTION
-        )
+        !hasRoom(waiting, [], request.connectionId, {
+            each: MAX_EXTRA_LAUNCHES_PER_CONNECTION,
+            total: MAX_EXTRA_LAUNCHES
+        })
     ) {
         return {
             effects: [
@@ -654,14 +663,14 @@ function reduceMessage(
 
     if (
         [sourceId, destinationId, namespace].some(
-            (id) => id.length > MAX_ID_LENGTH
+            (id) => id.length > MAX_ID_LENGTH || !PRINTABLE_ASCII.test(id)
         )
     ) {
         return drop(
             state,
             event,
-            'longId',
-            `an id is longer than ${MAX_ID_LENGTH} characters`
+            'badId',
+            `an id is longer than ${MAX_ID_LENGTH} characters or not printable ASCII`
         );
     }
 
@@ -807,6 +816,7 @@ export function reduceDevice(
                           },
                 platformPeers: state.platformPeers.filter(stays)
             },
+            event.connectionId,
             (peer) => !stays(peer),
             'unknown'
         );

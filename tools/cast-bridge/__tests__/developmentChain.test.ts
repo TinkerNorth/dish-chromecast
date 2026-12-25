@@ -8,6 +8,7 @@ import {
     statSync,
     writeFileSync
 } from 'node:fs';
+import { rename } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
@@ -112,6 +113,30 @@ describe('development chain', { timeout: 30_000 }, () => {
             first.credentials.certificate
         );
         expect(readdirSync(state)).toEqual(['development-chain']);
+    });
+
+    test('takes the chain of a bridge that was faster, whose folder is in the way', async () => {
+        let winner = '';
+        const late = await loadDevelopmentChain(
+            state,
+            'openssl',
+            async (from, to) => {
+                winner = (await loadDevelopmentChain(state)).rootFingerprint;
+                await rename(from, to);
+            }
+        );
+
+        expect(late.rootFingerprint).toBe(winner);
+        expect(readdirSync(state)).toEqual(['development-chain']);
+    });
+
+    test('says why when the chain cannot be put in place', async () => {
+        await expect(
+            loadDevelopmentChain(state, 'openssl', async () =>
+                Promise.reject(new Error('no space left'))
+            )
+        ).rejects.toThrow('no space left');
+        expect(readdirSync(state)).toEqual([]);
     });
 
     test('leaves nothing behind when it cannot be made', async () => {

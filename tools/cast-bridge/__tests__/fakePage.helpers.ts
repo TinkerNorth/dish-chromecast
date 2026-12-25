@@ -1,7 +1,6 @@
 import { request } from 'node:http';
 import { Socket } from 'node:net';
 import type { Duplex } from 'node:stream';
-import { vi } from 'vitest';
 import type { AppPage } from '../appHost.ts';
 import { clientFrame } from './webSocket.helpers.ts';
 
@@ -79,16 +78,6 @@ export class FakePage {
         this.socket?.resume();
     }
 
-    /**
-     * The page's own port, by which the bridge's end of the link is found.
-     * @returns Local port, or undefined when it is not connected.
-     */
-    public port(): number | undefined {
-        return this.socket instanceof Socket
-            ? this.socket.localPort
-            : undefined;
-    }
-
     /** Drop the connection without a word. */
     public vanish(): void {
         this.socket?.destroy();
@@ -108,23 +97,4 @@ export class FakePage {
     public heard(): string {
         return this.received.toString('latin1');
     }
-}
-
-/**
- * Watch how much waits to be written to a page. While it does not read, that
- * only grows, so the last reading is the most there ever was.
- * @param page - Connected page.
- * @returns Reads the bytes that wait now, once something was sent.
- */
-export function watchWaiting(page: FakePage): () => number {
-    const write = vi.spyOn(Socket.prototype, 'write');
-
-    return () => {
-        const link = write.mock.contexts.find(
-            (socket) =>
-                socket instanceof Socket && socket.remotePort === page.port()
-        );
-
-        return link instanceof Socket ? link.writableLength : 0;
-    };
 }

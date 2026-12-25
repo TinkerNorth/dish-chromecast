@@ -3,19 +3,15 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import type { AppPage } from '../appHost.ts';
-import {
-    MAX_PAGE_WAITING_BYTES,
-    MAX_PAGE_WAITING_BYTES_IN_ALL
-} from '../limits.ts';
 import { startPageServer, type PageServer } from '../pageServer.ts';
-import { FakePage, watchWaiting } from './fakePage.helpers.ts';
+import { FakePage } from './fakePage.helpers.ts';
 
 const SESSION = 'session-1';
-const COMMAND = { data: 'x'.repeat(60_000), type: 'message' };
 
 let distDir = '';
 let page: FakePage;
 let server: PageServer;
+const log = vi.fn<(text: string) => void>();
 const gone = vi.fn<(sessionId: string) => void>();
 
 beforeEach(async () => {
@@ -23,7 +19,7 @@ beforeEach(async () => {
     server = await startPageServer({
         count: () => undefined,
         distDir,
-        log: () => undefined,
+        log,
         onGone: gone,
         onMessage: () => undefined
     });
@@ -42,56 +38,141 @@ beforeEach(async () => {
 afterEach(async () => {
     vi.restoreAllMocks();
     gone.mockReset();
+    log.mockReset();
     await server.close();
     rmSync(distDir, { force: true, recursive: true });
 });
 
-describe('the link to a page that does not read', () => {
-    test('refuses what a sender adds past the limit, and still takes what the page must hear', async () => {
-        const waiting = watchWaiting(page);
-        let taken = 0;
+/**
+ * Send the page something from a connection, or that it must hear.
+ * @param payer - Connection, or null.
+ * @param size - Bytes of text in it (default 60,000).
+ * @param mark - Text that tells it apart.
+ * @returns Connections whose messages were thrown away for it.
+ */
+function send(
+    payer: string | null,
+    size = 60_000,
+    mark = ''
+): readonly string[] {
+    return server.send(
+        SESSION,
+        { data: 'x'.repeat(size), mark, type: 'message' },
+        payer
+    );
+}
 
+/** Stop the page and fill what the system and the socket take by themselves. */
+function jam(): void {
+    page.pause();
+    expect(send(null, 900_000)).toEqual([]);
+}
+
+describe('the link to a page that does not read', () => {
+    test('throws away what the connection with the most waiting sent, and keeps the rest', async () => {
         page.pause();
 
-        while (server.send(SESSION, COMMAND, MAX_PAGE_WAITING_BYTES)) {
-            taken += 1;
-            waiting();
-            await new Promise(setImmediate);
+        // One small message of its own, before and after the flood.
+        expect(send('honest', 10, 'first')).toEqual([]);
+
+        let removed: readonly string[] = [];
+
+        while (removed.length === 0) {
+            removed = send('flooder', 60_000, 'flood');
         }
 
-        expect(taken).toBeGreaterThan(10);
-        expect(waiting()).toBeLessThanOrEqual(MAX_PAGE_WAITING_BYTES);
-        expect(waiting()).toBeGreaterThan(MAX_PAGE_WAITING_BYTES / 2);
-        expect(server.send(SESSION, { type: 'left' })).toBe(true);
-        expect(gone).not.toHaveBeenCalled();
+        expect(removed).toEqual(['flooder']);
+        send('flooder', 1_000_000, 'again');
+        // This one crosses the limit, but is not the one that filled it.
+        expect(send('honest', 50_000, 'second')).toEqual(['flooder']);
 
         page.resume();
         await vi.waitFor(() => {
-            expect(page.heard()).toContain('"type":"left"');
+            expect(page.heard()).toContain('"mark":"second"');
         });
-        expect(page.heard().match(/"type":"message"/gu)).toHaveLength(taken);
-        expect(server.send(SESSION, COMMAND, MAX_PAGE_WAITING_BYTES)).toBe(
-            true
-        );
+        expect(page.heard()).toContain('"mark":"first"');
+        expect(page.heard()).not.toContain('"mark":"again"');
+        expect(gone).not.toHaveBeenCalled();
     });
 
-    test('is closed once it does not even take what the page must hear', async () => {
-        const waiting = watchWaiting(page);
+    test('throws away what a connection that is gone left behind first', () => {
+        jam();
+        send('gone', 300_000);
+        send('there', 700_000);
+        server.markGone(SESSION, 'gone');
+        server.markGone(SESSION, 'never seen');
+        expect(send('there', 100_000)).toEqual(['gone']);
+    });
 
-        page.pause();
+    test('still takes what the page must hear when senders have filled their share', async () => {
+        jam();
 
-        while (server.send(SESSION, COMMAND)) {
-            waiting();
-            await new Promise(setImmediate);
+        for (let index = 0; index < 10; index += 1) {
+            send(`c${index}`, 104_000);
         }
 
-        expect(waiting()).toBeLessThanOrEqual(MAX_PAGE_WAITING_BYTES_IN_ALL);
+        expect(send(null, 20_000, 'must hear')).toEqual([]);
+        page.resume();
+        await vi.waitFor(() => {
+            expect(page.heard()).toContain('"mark":"must hear"');
+        });
+        expect(gone).not.toHaveBeenCalled();
+    });
+
+    test('holds one list of the senders that are left, the last one', async () => {
+        jam();
+        send('filler', 10);
+
+        for (let index = 0; index < 10_000; index += 1) {
+            server.sendSenderList(SESSION, {
+                senders: ['x'.repeat(1000), index]
+            });
+        }
+
+        page.resume();
+        await vi.waitFor(() => {
+            expect(page.heard()).toContain('9999]');
+        });
+        expect(page.heard().match(/"senders"/gu)).toHaveLength(1);
+        expect(gone).not.toHaveBeenCalled();
+    });
+
+    test('is closed once it does not even take what the page must hear, and says so once', async () => {
+        page.pause();
+
+        for (let index = 0; index < 60; index += 1) {
+            send(null);
+        }
+
+        expect(log.mock.calls).toEqual([
+            ['The page does not read what it is sent']
+        ]);
         await vi.waitFor(() => {
             expect(gone).toHaveBeenCalledWith(SESSION);
         });
     });
 
-    test('nothing is refused for a page that is not there', () => {
-        expect(server.send('other', COMMAND, 1)).toBe(true);
+    test('is asked nothing while something waits for it', () => {
+        jam();
+        server.ask(SESSION, { mark: 'question' });
+        page.resume();
+        expect(page.heard()).not.toContain('question');
+    });
+
+    test('hears what waits before it is told to go', async () => {
+        jam();
+        send('filler', 10, 'last');
+        server.forget(SESSION);
+        page.resume();
+        await vi.waitFor(() => {
+            expect(page.heard()).toContain('"mark":"last"');
+        });
+    });
+
+    test('nothing is thrown away for a page that is not there', () => {
+        expect(server.send('other', {}, 'c1')).toEqual([]);
+        server.ask('other', {});
+        server.markGone('other', 'c1');
+        server.sendSenderList('other', {});
     });
 });

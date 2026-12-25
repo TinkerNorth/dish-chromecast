@@ -49,9 +49,14 @@ function countTimers(env: FakeStreamEnv): {
  * @returns The channels.
  */
 function flood(env: FakeStreamEnv, label: string): readonly FakeDataChannel[] {
-    const channels = Array.from({ length: FLOOD }, () =>
-        createFakeDataChannel(label, 'open')
-    );
+    const channels = Array.from({ length: FLOOD }, () => {
+        const channel = createFakeDataChannel(label, 'open');
+
+        channel.onmessage = (): void => undefined;
+        channel.onopen = (): void => undefined;
+
+        return channel;
+    });
 
     for (const channel of channels) {
         env.pcs[0]?.emitDataChannel(channel);
@@ -135,8 +140,11 @@ describe('one remote channel of each kind', () => {
         for (const label of ['audio', 'constructor', 'other']) {
             const [channel] = flood(env, label);
 
+            const before = channel?.onmessage;
+
+            env.pcs[0]?.emitDataChannel(channel ?? expect.fail('no channel'));
             expect(channel?.closed(), label).toBe(false);
-            expect(channel?.onmessage, label).toBeNull();
+            expect(channel?.onmessage, label).toBe(before);
         }
 
         const announce = env.pcs[0]?.ondatachannel;

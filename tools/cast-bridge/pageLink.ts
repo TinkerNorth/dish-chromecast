@@ -89,6 +89,7 @@ export const LINK_SCRIPT = `
     const cast = window.__testCast;
     const outbox = [];
     const peers = new Set();
+    const joined = new Set();
     const link = new WebSocket(window.__bridgeSocketUrl);
     const tell = (message) => {
         const text = JSON.stringify(message);
@@ -169,11 +170,17 @@ export const LINK_SCRIPT = `
         },
         senderConnected: ({ senderId, senders }) => {
             cast.setSenders(senders);
+            joined.add(senderId);
             cast.emit('senderconnected', { senderId });
         },
-        senderDisconnected: ({ reason, senderId, senders }) => {
+        sendersLeft: ({ reason, senders }) => {
             cast.setSenders(senders);
-            cast.emit('senderdisconnected', { reason, senderId });
+            for (const senderId of [...joined]) {
+                if (!senders.includes(senderId)) {
+                    joined.delete(senderId);
+                    cast.emit('senderdisconnected', { reason, senderId });
+                }
+            }
         },
         shutdown: () => {
             cast.emit('shutdown', {});

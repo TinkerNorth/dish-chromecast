@@ -33,12 +33,14 @@ export interface AppHost {
     readonly close: (sessionId: string) => void;
     /** Close every page and the server they came from. */
     readonly closeAll: () => Promise<void>;
+    readonly markGone: PageServer['markGone'];
     /** Ask the page what it plays; null when it does not say. */
     readonly measure: (sessionId: string) => Promise<unknown>;
     readonly open: (sessionId: string) => void;
     /** The last STATUS the receiver sent, or null. */
     readonly receiverStatus: () => unknown;
     readonly send: PageServer['send'];
+    readonly sendSenderList: PageServer['sendSenderList'];
 }
 
 /**
@@ -141,18 +143,48 @@ function createMeter(limitMs: number): Meter {
 }
 
 /**
+ * Close a page and the browser it is in.
+ * @param pageServer - Server of the page.
+ * @param sessionId - Its session.
+ * @param opening - Resolves with what closes the browser.
+ * @param say - Writes a line.
+ */
+async function closePage(
+    pageServer: PageServer,
+    sessionId: string,
+    opening: Promise<() => Promise<void>> | undefined,
+    say: (text: string) => void
+): Promise<void> {
+    pageServer.send(sessionId, { type: 'shutdown' }, null);
+    pageServer.forget(sessionId);
+
+    try {
+        const closeBrowser = await opening;
+
+        await closeBrowser?.();
+    } catch (error) {
+        const [why] = errorLines(error);
+
+        say(`The receiver page is gone already: ${String(why)}`);
+    }
+}
+
+/**
  * Run the receiver pages: serve the built files, open a page per session,
  * turn what it says into device events and close it again.
  * @param options - Built files, browser, limits and callbacks.
  * @returns The running host.
  */
 export async function startAppHost(options: AppHostOptions): Promise<AppHost> {
-    const { launchMs, log, mediaMs, onEvent, openAppPage } = options;
+    const { count, launchMs, log, mediaMs, onEvent, openAppPage } = options;
     const closing = new Set<Promise<void>>();
     const meter = createMeter(mediaMs);
     const pages = new Map<string, Promise<() => Promise<void>>>();
     let launchTimer: NodeJS.Timeout | undefined;
     let receiverStatus: unknown = null;
+    const say = (text: string): void => {
+        count('app', text);
+    };
 
     const onMessage = (sessionId: string, message: PageMessage): void => {
         if (message.type === 'media') {
@@ -166,13 +198,13 @@ export async function startAppHost(options: AppHostOptions): Promise<AppHost> {
         } else if (message.type === 'send') {
             receiverStatus = readStatusMessage(message.text) ?? receiverStatus;
         } else if (message.type === 'stop') {
-            log('The receiver closed itself');
+            say('The receiver closed itself');
         }
 
         onEvent(toAppEvent(sessionId, message));
     };
     const pageServer = await startPageServer({
-        count: options.count,
+        count,
         distDir: options.distDir,
         log,
         onGone: (sessionId) => {
@@ -187,32 +219,22 @@ export async function startAppHost(options: AppHostOptions): Promise<AppHost> {
         try {
             await opening;
         } catch (error) {
-            log('Could not open the receiver');
-            errorLines(error).forEach(log);
+            say('Could not open the receiver');
+            errorLines(error).forEach(say);
             onEvent({ sessionId, type: 'AppEnded' });
         }
     };
-    const closePage = async (sessionId: string): Promise<void> => {
-        const opening = pages.get(sessionId);
+    const close = (sessionId: string): void => {
+        const closed = closePage(
+            pageServer,
+            sessionId,
+            pages.get(sessionId),
+            say
+        );
 
         pages.delete(sessionId);
-        pageServer.send(sessionId, { type: 'shutdown' });
-        pageServer.forget(sessionId);
 
-        try {
-            const closeBrowser = await opening;
-
-            await closeBrowser?.();
-        } catch (error) {
-            const [why] = errorLines(error);
-
-            log(`The receiver page is gone already: ${String(why)}`);
-        }
-    };
-    const close = (sessionId: string): void => {
-        const closed = closePage(sessionId);
-
-        log('Closing the receiver');
+        say('Closing the receiver');
         clearTimeout(launchTimer);
         receiverStatus = null;
         closing.add(closed);
@@ -232,29 +254,33 @@ export async function startAppHost(options: AppHostOptions): Promise<AppHost> {
             await Promise.all(closing);
             await pageServer.close();
         },
+        markGone: pageServer.markGone,
         measure: async (sessionId): Promise<unknown> =>
             meter.measure(sessionId, (id) => {
-                pageServer.send(sessionId, { id, type: 'media' });
+                pageServer.ask(sessionId, { id, type: 'media' });
             }),
         open: (sessionId): void => {
             const opening = openAppPage({
                 linkUrl: pageServer.allow(sessionId),
-                log,
+                log: (text) => {
+                    count('page', text);
+                },
                 onClosed: () => {
                     onEvent({ sessionId, type: 'AppEnded' });
                 },
                 url: pageServer.pageUrl
             });
 
-            log('Opening the receiver');
+            say('Opening the receiver');
             pages.set(sessionId, opening);
             launchTimer = setTimeout(() => {
-                log('The receiver did not start in time');
+                say('The receiver did not start in time');
                 onEvent({ sessionId, type: 'AppEnded' });
             }, launchMs);
             void watchOpening(sessionId, opening);
         },
         receiverStatus: () => receiverStatus,
-        send: pageServer.send
+        send: pageServer.send,
+        sendSenderList: pageServer.sendSenderList
     };
 }

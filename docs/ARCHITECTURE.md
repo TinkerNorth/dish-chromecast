@@ -350,7 +350,7 @@ tools/
     ├── device.ts            # The device as a pure reducer: connections, launch, status, stop, relay
     ├── deviceModel.ts       # Its state, events and effects, and what all of its parts use
     ├── limits.ts            # Every bound on what a peer can make the bridge keep, send or print
-    ├── tally.ts             # Counts dropped messages, one log line per kind each second
+    ├── tally.ts             # Counts what peers cause, with a few log lines per kind each second
     ├── castServer.ts        # CASTV2 over TLS, heartbeats, limits on connections and unread bytes
     ├── castMessage.ts       # CastMessage protobuf codec
     ├── deviceAuth.ts        # Reads a device authentication challenge and signs the answer
@@ -365,11 +365,12 @@ tools/
     ├── network.ts           # This computer's addresses
     ├── appHost.ts           # Receiver pages: open, talk, measure, close
     ├── chromeBrowser.ts     # Opens the page in a sandboxed desktop Chrome through Playwright
-    ├── pageServer.ts        # Serves dist/ and the page's WebSocket on 127.0.0.1, with a limit on what waits for the page
+    ├── pageServer.ts        # Serves dist/ and the page's WebSocket on 127.0.0.1
+    ├── pageQueue.ts         # What waits for the page and whose it is; drops the connection with the most of it
     ├── pageLink.ts          # Script that ties the CAF stand-in to the bridge, and its messages
     ├── webSocketFrames.ts   # WebSocket frame codec
     ├── statusServer.ts      # JSON status page on 127.0.0.1
-    ├── logText.ts           # Cuts text and writes its control characters out before it is logged
+    ├── logText.ts           # Writes control characters out and cuts text before it is logged
     └── listen.ts            # Start and stop a TCP server
 ```
 

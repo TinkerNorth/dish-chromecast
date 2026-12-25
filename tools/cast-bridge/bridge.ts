@@ -18,13 +18,10 @@ import {
     senderIds,
     type DeviceEffect,
     type DeviceEvent,
-    type DeviceState
+    type DeviceState,
+    type PageCommand
 } from './deviceModel.ts';
-import {
-    MAX_LOG_LINE_LENGTH,
-    MAX_PAGE_WAITING_BYTES,
-    MAX_PAGE_WAITING_BYTES_IN_ALL
-} from './limits.ts';
+import { MAX_LOG_LINE_LENGTH } from './limits.ts';
 import { clip, escapeControls } from './logText.ts';
 import { startMdnsResponder, type MdnsResponder } from './mdnsResponder.ts';
 import type { OpenMulticastSocket } from './multicastSocket.ts';
@@ -70,7 +67,6 @@ interface BridgeParts {
     readonly authenticate: (challenge: AuthChallenge) => Uint8Array;
     readonly castServer: CastServer;
     readonly count: CountEvent;
-    readonly log: (text: string) => void;
 }
 
 /**
@@ -138,6 +134,51 @@ async function describeBridge(
 }
 
 /**
+ * Send a command to the page. When too much waits for it, the connection with
+ * the most of that is dropped, and the page told which senders are left: what
+ * it was still to hear about that connection is gone.
+ * @param effect - The command and the connection it is from.
+ * @param state - Device state.
+ * @param parts - What the effects act on.
+ */
+function sendToPage(
+    effect: Extract<DeviceEffect, { readonly type: 'ToPage' }>,
+    state: DeviceState,
+    parts: BridgeParts
+): void {
+    const { appHost, castServer, count } = parts;
+    const sessionId = String(state.app?.sessionId);
+    const removed = appHost.send(
+        sessionId,
+        effect.command,
+        effect.connectionId
+    );
+
+    if (removed.length === 0) {
+        return;
+    }
+
+    for (const connectionId of removed) {
+        if (castServer.connections().includes(connectionId)) {
+            count(
+                'floodedPage',
+                `${connectionId}: dropped, as it has the most waiting for a page that does not keep up`
+            );
+            castServer.drop(connectionId);
+        }
+    }
+
+    appHost.sendSenderList(sessionId, {
+        reason: 'unknown',
+        senders: senderIds(state).filter(
+            (senderId) =>
+                !removed.some((gone) => senderId.startsWith(`${gone}:`))
+        ),
+        type: 'sendersLeft'
+    } satisfies PageCommand);
+}
+
+/**
  * Run one effect of the device state machine.
  * @param effect - Effect to run.
  * @param state - State after the event that caused it.
@@ -148,7 +189,7 @@ function runEffect(
     state: DeviceState,
     parts: BridgeParts
 ): void {
-    const { appHost, authenticate, castServer, count, log } = parts;
+    const { appHost, authenticate, castServer, count } = parts;
 
     switch (effect.type) {
         case 'Authenticate':
@@ -179,20 +220,7 @@ function runEffect(
             castServer.send(effect.connectionId, effect.message);
             break;
         case 'ToPage':
-            if (
-                !appHost.send(
-                    String(state.app?.sessionId),
-                    effect.command,
-                    effect.connectionId === null
-                        ? MAX_PAGE_WAITING_BYTES_IN_ALL
-                        : MAX_PAGE_WAITING_BYTES
-                ) &&
-                effect.connectionId !== null
-            ) {
-                log(`${effect.connectionId}: sends more than the page reads`);
-                castServer.drop(effect.connectionId);
-            }
-
+            sendToPage(effect, state, parts);
             break;
     }
 }
@@ -224,7 +252,7 @@ export async function startBridge(
 ): Promise<Bridge> {
     const { appId, timing } = dependencies;
     const log = (text: string): void => {
-        dependencies.log(escapeControls(clip(text, MAX_LOG_LINE_LENGTH)));
+        dependencies.log(clip(escapeControls(text), MAX_LOG_LINE_LENGTH));
     };
     const { identity } = options;
     const addresses = dependencies.interfaces.map(({ address }) => address);
@@ -235,8 +263,7 @@ export async function startBridge(
     const { count, counts } = createTally(log);
     const own = {
         authenticate: createAuthenticator(dependencies),
-        count,
-        log
+        count
     };
     const close = async (): Promise<void> => {
         for (const cleanup of cleanups.splice(0).reverse()) {
@@ -253,6 +280,9 @@ export async function startBridge(
         }
 
         responder?.update(state.app?.statusText ?? null);
+    };
+    const markGone = (connectionId: string): void => {
+        appHost.markGone(String(state.app?.sessionId), connectionId);
     };
     const appHost = await startAppHost({
         count,
@@ -273,9 +303,11 @@ export async function startBridge(
             certificate: dependencies.certificate,
             count,
             heartbeat: timing.heartbeat,
-            log,
             onLost: (connectionId) => {
+                markGone(connectionId);
                 dispatch({ connectionId, type: 'ConnectionLost' });
+                // Once more: the message about it waits now, too.
+                markGone(connectionId);
             },
             onMessage: (connectionId, message) => {
                 dispatch({
@@ -312,7 +344,9 @@ export async function startBridge(
                 castPort: castServer.port,
                 identity,
                 interfaces: dependencies.interfaces,
-                log,
+                log: (text) => {
+                    count('mdns', text);
+                },
                 openSocket: dependencies.openSocket,
                 repeatMs: timing.announceRepeatMs
             })

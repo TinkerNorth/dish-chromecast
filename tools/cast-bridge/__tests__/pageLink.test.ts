@@ -1,4 +1,4 @@
-import { Script } from 'node:vm';
+import { runInNewContext, Script } from 'node:vm';
 import { describe, expect, test } from 'vitest';
 import { createPrng, objectPrototypeKeys } from '../../../src/test/prng.ts';
 import { LINK_SCRIPT, parsePageMessage } from '../pageLink.ts';
@@ -81,5 +81,52 @@ describe('page link', () => {
         );
         expect(LINK_SCRIPT).not.toContain('ws:');
         expect(() => new Script(LINK_SCRIPT)).not.toThrow();
+    });
+
+    test('the script tells the receiver who left, from the list of those that stay', () => {
+        const events: unknown[] = [];
+        const link: { onmessage?: (event: { readonly data: string }) => void } =
+            {};
+        const cast = {
+            emit: (name: string, details: unknown): void => {
+                events.push([name, details]);
+            },
+            observe: (): void => undefined,
+            setSenders: (senders: readonly string[]): void => {
+                events.push(senders);
+            }
+        };
+
+        runInNewContext(LINK_SCRIPT, {
+            WebSocket: function WebSocket(): unknown {
+                return link;
+            },
+            window: { __testCast: cast, RTCPeerConnection: Object }
+        });
+
+        const tell = (command: unknown): void => {
+            link.onmessage?.({ data: JSON.stringify(command) });
+        };
+
+        events.length = 0;
+
+        for (const senderId of ['a', 'b', 'c']) {
+            tell({
+                senderId,
+                senders: ['a', 'b', 'c'],
+                type: 'senderConnected'
+            });
+        }
+
+        events.length = 0;
+        // Nobody heard of d: what it sent was thrown away.
+        tell({ reason: 'unknown', senders: ['b', 'd'], type: 'sendersLeft' });
+        tell({ reason: 'unknown', senders: ['b'], type: 'sendersLeft' });
+        expect(JSON.parse(JSON.stringify(events))).toEqual([
+            ['b', 'd'],
+            ['senderdisconnected', { reason: 'unknown', senderId: 'a' }],
+            ['senderdisconnected', { reason: 'unknown', senderId: 'c' }],
+            ['b']
+        ]);
     });
 });

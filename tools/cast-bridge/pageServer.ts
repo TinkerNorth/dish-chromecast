@@ -8,6 +8,7 @@ import { readDistFile } from '../../e2e/support/distFiles.ts';
 import { closeServer, listen } from './listen.ts';
 import { MAX_PAGE_WAITING_BYTES_IN_ALL } from './limits.ts';
 import { parsePageMessage, type PageMessage } from './pageLink.ts';
+import { createPageQueue, type PageQueue, type Payer } from './pageQueue.ts';
 import type { CountEvent } from './tally.ts';
 import {
     acceptKey,
@@ -19,6 +20,11 @@ import {
 
 const LINK_PATH = '/link/';
 const LOOPBACK = '127.0.0.1';
+
+interface Link {
+    readonly queue: PageQueue;
+    readonly socket: Duplex;
+}
 
 export interface PageServerOptions {
     readonly count: CountEvent;
@@ -36,16 +42,23 @@ export interface PageServer {
     /** Forget a session: its page may neither connect nor be heard. */
     readonly forget: (sessionId: string) => void;
     readonly pageUrl: string;
+    /** Ask the page something, unless it is still busy with what it was sent. */
+    readonly ask: (sessionId: string, command: unknown) => void;
+    /** Remember that a connection is gone: it goes first when too much waits. */
+    readonly markGone: (sessionId: string, connectionId: string) => void;
     /**
-     * Send a command to the page of a session, if it is connected. False when
-     * more than so many bytes would then wait for it (default: all that may).
-     * A page that lets that last limit fill up is closed.
+     * Send a command to the page of a session, if it is connected. Names the
+     * connections whose messages were thrown away because too much waited: the
+     * page has to be told which senders are left. A page that lets even what it
+     * must hear fill up is closed.
      */
     readonly send: (
         sessionId: string,
         command: unknown,
-        maxWaitingBytes?: number
-    ) => boolean;
+        payer: Payer
+    ) => readonly string[];
+    /** Tell the page which senders are left. */
+    readonly sendSenderList: (sessionId: string, command: unknown) => void;
 }
 
 /**
@@ -59,7 +72,7 @@ export async function startPageServer(
     options: PageServerOptions
 ): Promise<PageServer> {
     const { count, distDir, log, onGone, onMessage } = options;
-    const links = new Map<string, Duplex | null>();
+    const links = new Map<string, Link | null>();
     // One per launch: http.Server forgets a socket once it is upgraded.
     const upgraded = new Set<Duplex>();
     const server = createServer((request, response) => {
@@ -83,7 +96,7 @@ export async function startPageServer(
                     'unknownPageMessage',
                     'The page sent something the bridge does not know'
                 );
-            } else if (links.get(sessionId) === socket) {
+            } else if (links.get(sessionId)?.socket === socket) {
                 onMessage(sessionId, message);
             }
         } else {
@@ -112,7 +125,10 @@ export async function startPageServer(
             key === undefined ||
             links.get(sessionId) !== null
         ) {
-            log('Refused a WebSocket that is not the page of this launch');
+            count(
+                'refusedPage',
+                'Refused a WebSocket that is not the page of this launch'
+            );
             socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
 
             return;
@@ -120,15 +136,15 @@ export async function startPageServer(
 
         const reader = createSocketReader();
 
-        links.set(sessionId, socket);
         socket.write(upgradeResponse(key));
+        links.set(sessionId, { queue: createPageQueue(socket), socket });
         socket.on('data', (chunk: Buffer) => {
             for (const event of reader.push(chunk)) {
                 handle(sessionId, socket, event);
             }
         });
         socket.on('close', () => {
-            if (links.get(sessionId) === socket) {
+            if (links.get(sessionId)?.socket === socket) {
                 links.delete(sessionId);
                 onGone(sessionId);
             }
@@ -151,24 +167,67 @@ export async function startPageServer(
             await closeServer(server);
         },
         forget: (sessionId): void => {
-            const socket = links.get(sessionId);
+            const link = links.get(sessionId);
 
             links.delete(sessionId);
-            socket?.end();
+            link?.queue.flush();
+            link?.socket.end();
         },
         pageUrl: `${origin}/index.html`,
-        send: (
-            sessionId,
-            command,
-            maxWaitingBytes = MAX_PAGE_WAITING_BYTES_IN_ALL
-        ): boolean => {
-            const socket = links.get(sessionId) ?? null;
+        ...createSender(links, log)
+    };
+}
 
-            return socket === null
-                ? true
-                : sendToPage(socket, command, maxWaitingBytes, log);
+/**
+ * Make what sends to the pages, through a queue for each.
+ * @param links - The page of each session, or null until it connects.
+ * @param log - Writes a line.
+ * @returns The part of the page server that talks to pages.
+ */
+function createSender(
+    links: ReadonlyMap<string, Link | null>,
+    log: (text: string) => void
+): Pick<PageServer, 'ask' | 'markGone' | 'send' | 'sendSenderList'> {
+    return {
+        ask: (sessionId, command): void => {
+            const link = links.get(sessionId);
+
+            if (link?.queue.bytes() === 0) {
+                link.queue.add(encode(command), null);
+            }
+        },
+        markGone: (sessionId, connectionId): void => {
+            links.get(sessionId)?.queue.markGone(connectionId);
+        },
+        send: (sessionId, command, payer): readonly string[] => {
+            const link = links.get(sessionId) ?? null;
+
+            if (link === null || link.socket.destroyed) {
+                return [];
+            }
+
+            const removed = link.queue.add(encode(command), payer);
+
+            if (link.queue.bytes() > MAX_PAGE_WAITING_BYTES_IN_ALL) {
+                log('The page does not read what it is sent');
+                link.socket.destroy();
+            }
+
+            return removed;
+        },
+        sendSenderList: (sessionId, command): void => {
+            links.get(sessionId)?.queue.addSenderList(encode(command));
         }
     };
+}
+
+/**
+ * Write a command as the page reads it.
+ * @param command - Command.
+ * @returns WebSocket frame.
+ */
+function encode(command: unknown): Uint8Array {
+    return encodeTextFrame(JSON.stringify(command));
 }
 
 /**
@@ -184,37 +243,6 @@ function upgradeResponse(key: string): string {
         `Sec-WebSocket-Accept: ${acceptKey(key)}`,
         '\r\n'
     ].join('\r\n');
-}
-
-/**
- * Send a command to a page unless too much waits for it already.
- * @param socket - The page's link.
- * @param command - Command.
- * @param maxWaitingBytes - Most bytes that may wait with this one added.
- * @param log - Writes a line.
- * @returns False when it was not sent.
- */
-function sendToPage(
-    socket: Duplex,
-    command: unknown,
-    maxWaitingBytes: number,
-    log: (text: string) => void
-): boolean {
-    const frame = encodeTextFrame(JSON.stringify(command));
-    const waiting = socket.writableLength + frame.byteLength;
-
-    if (waiting <= maxWaitingBytes) {
-        socket.write(frame);
-
-        return true;
-    }
-
-    if (waiting > MAX_PAGE_WAITING_BYTES_IN_ALL) {
-        log('The page does not read what it is sent');
-        socket.destroy();
-    }
-
-    return false;
 }
 
 /**
