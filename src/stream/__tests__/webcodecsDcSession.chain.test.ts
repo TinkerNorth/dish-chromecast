@@ -1,10 +1,12 @@
 import { describe, expect, test } from 'vitest';
+import { DHPP_KIND_PONG, encodeClockPacket } from '../../domain/dhpp';
 import { DHWC_CODEC_ID, DHWC_FLAG, encodeDhwcChunk } from '../../domain/dhwc';
 import type { KeyframeReason } from '../../domain/protocol';
 import {
     createFakeDataChannel,
     createFakeStage,
     createFakeStreamEnv,
+    createFakeVideoFrame,
     type FakeStreamEnv,
     type FakeStreamEnvOptions
 } from '../../test/fakeStreamScope';
@@ -998,6 +1000,205 @@ describe('webcodecs-dc: a keyframe is owed while the chain is broken', () => {
         await flush();
         expect(rig.decoded()).toEqual([1, 2]);
         expect(rig.requests).toEqual([]);
+    });
+});
+
+describe('webcodecs-dc: a picture that stands still', () => {
+    type Sender = 'answers' | 'answers no ping' | 'closed its clock channel';
+
+    /**
+     * Start a stream that shows a picture.
+     * @param sender - What becomes of the pings.
+     * @returns The rig, what shows a picture and what lets time pass.
+     */
+    async function startShowing(sender: Sender): Promise<{
+        readonly pass: (ms: number, each?: () => void) => void;
+        readonly rig: Rig;
+        readonly show: () => void;
+    }> {
+        const rig = await startDecoding();
+        const clock = rig.env.pcs[0]?.channels.find(
+            ({ label }) => label === 'clock'
+        );
+        const answer = (): void => {
+            clock?.emitMessage(
+                encodeClockPacket({
+                    clientT0Ms: 998,
+                    hostNowMs: 5000,
+                    kind: DHPP_KIND_PONG,
+                    seq: 1
+                })
+            );
+        };
+        const show = (): void => {
+            rig.env.decoders[0]?.emitOutput(createFakeVideoFrame(0));
+        };
+
+        for (const channel of rig.env.pcs[0]?.channels ?? []) {
+            channel.emitOpen();
+        }
+
+        show();
+
+        if (sender === 'closed its clock channel') {
+            answer();
+            clock?.close();
+        }
+
+        return {
+            pass: (ms, each = (): void => undefined): void => {
+                for (let passed = 0; passed < ms; passed += 10) {
+                    if (sender === 'answers') {
+                        answer();
+                    }
+
+                    each();
+                    rig.wait(10);
+                }
+            },
+            rig,
+            show
+        };
+    }
+
+    test.each([
+        ['whose pings are answered', 'answers'],
+        ['that never had an answer to a ping', 'answers no ping'],
+        ['whose clock channel is closed', 'closed its clock channel']
+    ] as const)(
+        'because no keyframe comes is a stall after five seconds, until one does, on a link %s',
+        async (_name, sender) => {
+            const { pass, rig, show } = await startShowing(sender);
+            let frameId = 2;
+
+            pass(60_000);
+            expect(rig.health).toEqual([]);
+            pass(4990, () => {
+                frameId += 1;
+                rig.lossy(frameId);
+            });
+            expect(rig.health).toEqual([]);
+            pass(10);
+            expect(rig.health).toEqual(['stalled']);
+            pass(5000);
+            expect(rig.health).toEqual(['stalled']);
+            rig.reliable(frameId + 1, { flags: KEY });
+            show();
+            pass(60_000);
+            expect(rig.health).toEqual(['stalled', 'live']);
+        }
+    );
+
+    test('because the decoder gives nothing back is a stall after five seconds, too', async () => {
+        const { pass, rig, show } = await startShowing('answers');
+        let frameId = 1;
+        const next = (): void => {
+            frameId += 1;
+            rig.reliable(frameId);
+        };
+
+        pass(5010, next);
+        expect(rig.health).toEqual(['stalled']);
+        show();
+        pass(10, next);
+        expect(rig.health).toEqual(['stalled', 'live']);
+    });
+});
+
+describe('webcodecs-dc: a decoder that cannot be configured', () => {
+    /**
+     * Start a session of which the test says how each configuration ends.
+     * @returns The rig and what the next questions about support are answered.
+     */
+    async function startRefusing(): Promise<{
+        readonly answers: { works: boolean };
+        readonly rig: Rig;
+    }> {
+        const answers = { works: false };
+        const rig = await startSession({
+            isConfigSupported: async () =>
+                answers.works
+                    ? Promise.resolve({ supported: true })
+                    : Promise.reject(new Error('codec process gone'))
+        });
+
+        return { answers, rig };
+    }
+
+    /**
+     * Send one keyframe after the other, each to a decoder that has to be
+     * configured for it.
+     * @param rig - The rig.
+     * @param frameIds - Their ids.
+     */
+    async function sendKeyframes(
+        rig: Rig,
+        frameIds: readonly number[]
+    ): Promise<void> {
+        for (const frameId of frameIds) {
+            rig.reliable(frameId, {
+                codec: DHWC_CODEC_ID.HEVC_ANNEXB,
+                flags: KEY
+            });
+            await flush();
+        }
+    }
+
+    test('three times in a row ends the stream, and nothing more is asked for', async () => {
+        const { rig } = await startRefusing();
+
+        await sendKeyframes(rig, [1, 2]);
+        expect(rig.health).toEqual([]);
+
+        const { length } = rig.requests;
+
+        await sendKeyframes(rig, [3, 4]);
+        rig.wait(1000);
+        expect(rig.health).toEqual(['decoder-failed']);
+        expect(rig.requests).toHaveLength(length);
+    });
+
+    test('is counted anew after a configuration that works', async () => {
+        const { answers, rig } = await startRefusing();
+
+        await sendKeyframes(rig, [1, 2]);
+        answers.works = true;
+        rig.reliable(3, { flags: KEY });
+        await flush();
+        answers.works = false;
+        await sendKeyframes(rig, [4, 5]);
+        expect(rig.health).toEqual([]);
+        await sendKeyframes(rig, [6]);
+        expect(rig.health).toEqual(['decoder-failed']);
+    });
+
+    test('is counted anew after a picture', async () => {
+        const { answers, rig } = await startRefusing();
+
+        answers.works = true;
+        rig.reliable(1, { flags: KEY });
+        await flush();
+        answers.works = false;
+        await sendKeyframes(rig, [2, 3]);
+        rig.env.decoders[0]?.emitOutput(createFakeVideoFrame(0));
+        await sendKeyframes(rig, [4, 5]);
+        expect(rig.health).toEqual([]);
+        await sendKeyframes(rig, [6]);
+        expect(rig.health).toEqual(['decoder-failed']);
+    });
+
+    test('is not what a keyframe without its description means', async () => {
+        const rig = await startSession();
+
+        for (let frameId = 1; frameId < 9; frameId += 1) {
+            rig.reliable(frameId, {
+                codec: DHWC_CODEC_ID.H264_AVCC,
+                flags: KEY
+            });
+            await flush();
+        }
+
+        expect(rig.health).toEqual([]);
     });
 });
 

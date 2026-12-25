@@ -54,7 +54,8 @@ function observeLink(core: WebRtcSessionCore, uncounted: number): void {
     core.health.observeLiveness(
         frames === 0 ? uncounted : frames,
         core.clockSync.totalSamples(),
-        core.scope.performance.now()
+        core.scope.performance.now(),
+        core.request.frameKeepalive
     );
 }
 

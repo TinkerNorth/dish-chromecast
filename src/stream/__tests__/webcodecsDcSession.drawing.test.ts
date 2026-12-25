@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import { DHPP_KIND_PONG, encodeClockPacket } from '../../domain/dhpp';
+import { DHWC_CODEC_ID, DHWC_FLAG, encodeDhwcChunk } from '../../domain/dhwc';
 import {
     createFakeStage,
     createFakeStreamEnv,
@@ -17,12 +18,14 @@ import { dcRequest, flush } from './webcodecsDcSession.helpers';
 interface Rig {
     readonly env: FakeStreamEnv;
     readonly events: string[];
+    /** Send a frame that the decoder gives back at once. */
     readonly frame: () => void;
     readonly seconds: (count: number, eachSecond?: () => void) => void;
 }
 
 /**
- * Start a webcodecs-dc session that records what it reports.
+ * Start a webcodecs-dc session that has taken a keyframe and records what it
+ * reports.
  * @param stage - Stage to draw on.
  * @param overrides - Fields of the request to replace.
  * @param options - Browser environment options.
@@ -52,14 +55,36 @@ async function startSession(
     );
     env.pcs[0]?.channels.find((ch) => ch.label === 'clock')?.emitOpen();
 
+    const send = (flags: number): void => {
+        env.pcs[0]?.channels
+            .find((ch) => ch.label === 'video')
+            ?.emitMessage(
+                encodeDhwcChunk(
+                    {
+                        chunkCount: 1,
+                        chunkIdx: 0,
+                        codec: DHWC_CODEC_ID.VP9,
+                        flags,
+                        frameId: frames,
+                        hostDrawMs: frames
+                    },
+                    new Uint8Array(1)
+                )
+            );
+    };
+
+    send(DHWC_FLAG.KEY);
+    await flush();
+
     return {
         env,
         events,
         frame: (): void => {
+            frames += 1;
+            send(0);
             env.decoders[env.decoders.length - 1]?.emitOutput(
                 createFakeVideoFrame(frames, 1920, 1080)
             );
-            frames += 1;
         },
         seconds: (count, eachSecond = (): void => undefined): void => {
             for (let second = 0; second < count; second += 1) {

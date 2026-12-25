@@ -27,7 +27,7 @@ import {
 } from './webcodecsDcContext';
 import {
     openDcChannels,
-    startFrameCheck,
+    startLinkCheck,
     sweepVideo
 } from './webcodecsDcChannels';
 import { createDcContext } from './webcodecsDcDecoder';
@@ -210,11 +210,7 @@ function wireDcSession(
             sweepVideo(ctx);
         }, REASSEMBLER_SWEEP_INTERVAL_MS)
     );
-
-    if (ctx.request.frameKeepalive) {
-        startFrameCheck(ctx);
-    }
-
+    startLinkCheck(ctx);
     ctx.rafTracker.start(() => {
         presentOnAnimationFrame(ctx);
     });

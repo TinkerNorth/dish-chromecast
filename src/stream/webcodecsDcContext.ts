@@ -57,6 +57,8 @@ export interface DcState {
     chainBroken: boolean;
     channelsRefused: number;
     clockPingFailures: number;
+    /** Configurations that failed since one worked or a picture came. */
+    configFailures: number;
     configGeneration: number;
     /** The codec a configuration is under way for. */
     configuringCodec: number | null;
@@ -78,10 +80,8 @@ export interface DcState {
     lastFrameId: number;
     /** The latest frame lost since the last keyframe. */
     lostFrameId: number | null;
-    /** What the last liveness check saw. */
-    observedDecoded: number;
-    observedDrawn: number;
-    observedPongs: number;
+    /** The frame that was the last one at the last liveness check. */
+    observedFrameId: number;
     owedFrameId: number | null;
     /** Why a keyframe is owed, or null when none is. */
     owedReason: KeyframeReason | null;
@@ -147,6 +147,7 @@ export function createDcState(
         chainBroken: true,
         channelsRefused: 0,
         clockPingFailures: 0,
+        configFailures: 0,
         configGeneration: 0,
         configuringCodec: null,
         decoder,
@@ -162,9 +163,7 @@ export function createDcState(
         frameWidth: null,
         lastFrameId: 0,
         lostFrameId: null,
-        observedDecoded: 0,
-        observedDrawn: 0,
-        observedPongs: 0,
+        observedFrameId: 0,
         owedFrameId: null,
         owedReason: null,
         pendingRafEntry: null,

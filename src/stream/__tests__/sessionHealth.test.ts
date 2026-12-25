@@ -23,8 +23,7 @@ function createRig(): Rig {
             (health) => {
                 reports.push(health);
             },
-            () => stopped,
-            false
+            () => stopped
         ),
         reports,
         stop: (): void => {
@@ -73,16 +72,16 @@ describe('createSessionHealth', () => {
 
         expect(Object.isFrozen(health)).toBe(true);
 
-        health.observeLiveness(10, 1, 0);
-        health.observeLiveness(20, 2, 1_000);
+        health.observeLiveness(10, 1, 0, false);
+        health.observeLiveness(20, 2, 1_000, false);
         expect(reports).toEqual([]);
 
-        health.observeLiveness(20, 2, 6_000);
-        health.observeLiveness(20, 2, 7_000);
+        health.observeLiveness(20, 2, 6_000, false);
+        health.observeLiveness(20, 2, 7_000, false);
         expect(reports).toEqual(['stalled']);
 
-        health.observeLiveness(20, 3, 8_000);
-        health.observeLiveness(21, 3, 9_000);
+        health.observeLiveness(20, 3, 8_000, false);
+        health.observeLiveness(21, 3, 9_000, false);
         expect(reports).toEqual(['stalled', 'live']);
     });
 
@@ -110,13 +109,13 @@ describe('createSessionHealth', () => {
         const pc = createFakePeerConnection();
 
         health.watchPeer(pc);
-        health.observeLiveness(0, 1, 0);
-        health.observeLiveness(0, 1, 5_000);
+        health.observeLiveness(0, 1, 0, false);
+        health.observeLiveness(0, 1, 5_000, false);
         pc.setConnectionState('disconnected');
         pc.onconnectionstatechange?.();
         expect(reports).toEqual(['stalled']);
 
-        health.observeLiveness(0, 2, 6_000);
+        health.observeLiveness(0, 2, 6_000, false);
         expect(reports).toEqual(['stalled']);
 
         pc.setConnectionState('connected');
@@ -135,8 +134,8 @@ describe('createSessionHealth', () => {
         pc.setConnectionState('connected');
         pc.onconnectionstatechange?.();
         connection.health.reportFailed('decoder-failed');
-        connection.health.observeLiveness(0, 1, 0);
-        connection.health.observeLiveness(0, 1, 60_000);
+        connection.health.observeLiveness(0, 1, 0, false);
+        connection.health.observeLiveness(0, 1, 60_000, false);
         expect(connection.reports).toEqual(['connection-failed']);
 
         for (const failure of ['decoder-failed', 'unsupported'] as const) {
@@ -144,8 +143,8 @@ describe('createSessionHealth', () => {
 
             health.reportFailed(failure);
             health.reportFailed('decoder-failed');
-            health.observeLiveness(0, 1, 0);
-            health.observeLiveness(0, 1, 60_000);
+            health.observeLiveness(0, 1, 0, false);
+            health.observeLiveness(0, 1, 60_000, false);
             expect(reports).toEqual([failure]);
         }
     });
@@ -181,8 +180,8 @@ describe('createSessionHealth', () => {
         pc.setConnectionState('failed');
         pc.onconnectionstatechange?.();
         health.reportFailed('decoder-failed');
-        health.observeLiveness(0, 1, 0);
-        health.observeLiveness(0, 1, 60_000);
+        health.observeLiveness(0, 1, 0, false);
+        health.observeLiveness(0, 1, 60_000, false);
 
         expect(reports).toEqual([]);
     });

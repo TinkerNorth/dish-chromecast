@@ -76,6 +76,22 @@ describe('webcodecs-dc: one frame lost on a busy link', () => {
     });
 });
 
+describe('webcodecs-dc: a decoder that takes frames and gives none back', () => {
+    test('is a stall, though pings are answered and keyframes come', async () => {
+        const world = await startWorld({ ...WIDE, isDutiful: true });
+
+        await world.run(5000);
+        world.hangDecoder();
+        await world.run(4000);
+        expect(world.health()).toEqual([]);
+        await world.run(2000);
+        expect(world.health()).toEqual(['stalled']);
+        await world.run(60_000);
+        expect(world.health()).toEqual(['stalled']);
+        expect(world.keyframes()).toBeGreaterThan(10);
+    });
+});
+
 describe('webcodecs-dc: a decoder no faster than the stream', () => {
     test('is behind a slow keyframe for little more than a second at a time', async () => {
         const world = await startWorld(TIGHT);

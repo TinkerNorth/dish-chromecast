@@ -8,19 +8,19 @@ import {
 /**
  * Feed a monitor a series of [frames, pongs, nowMs] samples.
  * @param samples - Samples in observation order.
- * @param framesPromised - Whether the sender promised frames.
+ * @param isFrameDue - Whether a frame is due at every one of them.
  * @param stallAfterMs - Optional stall threshold override.
  * @returns The verdict of every observation.
  */
 function observeAll(
     samples: readonly (readonly [number, number, number])[],
-    framesPromised?: boolean,
+    isFrameDue = false,
     stallAfterMs?: number
 ): readonly LivenessVerdict[] {
-    const monitor = createLivenessMonitor(framesPromised, stallAfterMs);
+    const monitor = createLivenessMonitor(stallAfterMs);
 
     return samples.map(([frames, pongs, nowMs]) =>
-        monitor.observe(frames, pongs, nowMs)
+        monitor.observe(frames, pongs, nowMs, isFrameDue)
     );
 }
 
@@ -137,7 +137,7 @@ describe('stream liveness monitor', () => {
         ).toEqual(['unchanged', 'unchanged', 'stalled']);
     });
 
-    test('with promised frames, five seconds without one are a stall even if no ping was ever answered', () => {
+    test('while a frame is due, five seconds without one are a stall even if no ping was ever answered', () => {
         expect(
             observeAll(
                 [
@@ -158,7 +158,7 @@ describe('stream liveness monitor', () => {
         ]);
     });
 
-    test('with promised frames, pongs neither excuse a missing frame nor end a stall', () => {
+    test('while a frame is due, pongs neither excuse a missing one nor end a stall', () => {
         expect(
             observeAll(
                 [
@@ -172,7 +172,7 @@ describe('stream liveness monitor', () => {
         ).toEqual(['unchanged', 'unchanged', 'stalled', 'unchanged']);
     });
 
-    test('with promised frames, one frame a second is never a stall and an uncounted one never raises it', () => {
+    test('while a frame is always due, one a second is never a stall and an uncounted one never raises it', () => {
         const seconds = Array.from({ length: 30 }, (_, second) => second);
 
         expect(
@@ -188,4 +188,34 @@ describe('stream liveness monitor', () => {
             )
         ).not.toContain('stalled');
     });
+
+    test.each([
+        ['whose pings are answered', 1],
+        ['that never answered a ping', 0]
+    ])(
+        'for a sender %s, silence counts from when a frame is due, and pongs count again after it',
+        (_name, answered) => {
+            const monitor = createLivenessMonitor();
+            const observe = (
+                frames: number,
+                nowMs: number,
+                isFrameDue: boolean
+            ): LivenessVerdict =>
+                monitor.observe(
+                    frames,
+                    (answered * nowMs) / 1_000,
+                    nowMs,
+                    isFrameDue
+                );
+
+            expect(observe(10, 1_000, false)).toBe('unchanged');
+            expect(observe(10, 60_000, false)).toBe('unchanged');
+            expect(observe(10, 60_500, true)).toBe('unchanged');
+            expect(observe(10, 64_999, true)).toBe('unchanged');
+            expect(observe(10, 65_000, true)).toBe('stalled');
+            expect(observe(10, 65_500, true)).toBe('unchanged');
+            expect(observe(11, 66_000, false)).toBe('resumed');
+            expect(observe(11, 90_000, false)).toBe('unchanged');
+        }
+    );
 });

@@ -1,3 +1,4 @@
+import { DHPP_KIND_PONG, encodeClockPacket } from '../../domain/dhpp';
 import { DHWC_CODEC_ID, DHWC_FLAG, encodeDhwcChunk } from '../../domain/dhwc';
 import { serialDistance } from '../../domain/serialNumber';
 import {
@@ -31,6 +32,10 @@ export interface WorldOptions {
 }
 
 export interface World {
+    /** Let the decoder take frames and give none back from now on. */
+    readonly hangDecoder: () => void;
+    /** What the session said of its health so far. */
+    readonly health: () => readonly string[];
     /** How many keyframes were encoded so far. */
     readonly keyframes: () => number;
     /** Lose the next delta. */
@@ -54,7 +59,7 @@ interface DecoderInit {
  * A decoder that takes one frame after the other, each for as long.
  */
 class SlowDecoder implements StreamVideoDecoderLike {
-    private readonly decodeMs: number;
+    private decodeMs: number;
     private freeAtMs = 0;
     private readonly init: DecoderInit;
     private needsKeyframe = true;
@@ -105,6 +110,13 @@ class SlowDecoder implements StreamVideoDecoderLike {
             sinceMs: this.nowMs(),
             timestamp: Number(Reflect.get(Object(chunk), 'timestamp'))
         });
+    }
+
+    /**
+     * Give nothing back from now on.
+     */
+    public hang(): void {
+        this.decodeMs = Infinity;
     }
 
     public reset(): void {
@@ -236,6 +248,7 @@ function createLink(
  */
 export async function startWorld(options: WorldOptions): Promise<World> {
     const env = createFakeStreamEnv();
+    const health: string[] = [];
     const nowMs = (): number => env.scope.performance.now();
     const requests: {
         readonly atMs: number;
@@ -306,6 +319,9 @@ export async function startWorld(options: WorldOptions): Promise<World> {
         },
         createFakeStage().port,
         dcRequest({
+            onHealth: (value): void => {
+                health.push(value);
+            },
             onKeyframeRequest: (request): void => {
                 requests.push({
                     atMs: nowMs() + REQUEST_TAKES_MS,
@@ -315,6 +331,23 @@ export async function startWorld(options: WorldOptions): Promise<World> {
             unorderedVideo: true
         })
     );
+
+    const clock = env.pcs[0]?.channels.find(({ label }) => label === 'clock');
+
+    clock?.emitOpen();
+
+    const answerPings = (): void => {
+        while (clock?.sent.shift() !== undefined) {
+            clock.emitMessage(
+                encodeClockPacket({
+                    clientT0Ms: nowMs(),
+                    hostNowMs: nowMs(),
+                    kind: DHPP_KIND_PONG,
+                    seq: 0
+                })
+            );
+        }
+    };
 
     const hear = (): void => {
         while ((requests[0]?.atMs ?? Infinity) <= nowMs()) {
@@ -351,6 +384,10 @@ export async function startWorld(options: WorldOptions): Promise<World> {
     };
 
     return {
+        hangDecoder: (): void => {
+            decoder?.hang();
+        },
+        health: () => health,
         keyframes: () => keyframes,
         loseDelta: (): void => {
             isDeltaLost = true;
@@ -359,6 +396,7 @@ export async function startWorld(options: WorldOptions): Promise<World> {
             const waiting: number[] = [];
 
             for (let passed = 0; passed < ms; passed += 1) {
+                answerPings();
                 hear();
 
                 if (nowMs() >= startMs + (ticks * 1000) / options.fps) {

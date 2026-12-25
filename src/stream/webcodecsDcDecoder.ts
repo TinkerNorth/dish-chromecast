@@ -130,6 +130,7 @@ function handleDecoderOutput(
 
     ctx.decodeFpsWindow.push(decodeDoneMs);
     ctx.state.framesDecoded += 1;
+    ctx.state.configFailures = 0;
     forgiveDecoder(ctx.state, decodeDoneMs);
 
     if (meta !== undefined) {
@@ -225,8 +226,7 @@ export function createDcContext(deps: DcDeps): DcContext {
         drawWindow: createSampleWindow(METRIC_WINDOW_SIZE),
         health: createSessionHealth(
             deps.request.onHealth,
-            () => ctx.state.stopped,
-            deps.request.frameKeepalive
+            () => ctx.state.stopped
         ),
         inFlightDecode: new Map<number, InFlightDecodeMeta>(),
         intervals: [],

@@ -28,7 +28,11 @@ const HARDWARE_PREFERENCES = Object.freeze([
     'prefer-software'
 ] as const);
 
-type ConfigOutcome = 'configured' | 'failed' | 'stale' | 'unsupported';
+/** After so many in a row the decoder is taken for one that does not work. */
+const MAX_CONFIG_FAILURES = 3;
+
+type ConfigOutcome =
+    'configured' | 'failed' | 'stale' | 'undescribed' | 'unsupported';
 
 /**
  * Expand codec string candidates into the ordered decoder config probe list
@@ -105,7 +109,7 @@ async function ensureDecoderConfigured(
     const description = ctx.state.decoderDescription;
 
     if (needsDescription && description === null) {
-        return 'failed';
+        return 'undescribed';
     }
 
     const configs = buildDecoderConfigs(
@@ -161,16 +165,20 @@ async function configureAndDrain(
     const queued = pendingDuringConfig.splice(0);
 
     state.configuringCodec = null;
+    state.configFailures += outcome === 'failed' ? 1 : 0;
 
     if (outcome === 'unsupported') {
         ctx.health.reportFailed('unsupported');
     } else if (outcome === 'configured') {
+        state.configFailures = 0;
         // What waited until here did not wait for a decoder that lags.
         state.waitingSinceMs = null;
 
         const refused = queued.findIndex((chunk) => !decodeChunk(ctx, chunk));
 
         state.framesDropped += refused === -1 ? 0 : queued.length - refused - 1;
+    } else if (state.configFailures === MAX_CONFIG_FAILURES) {
+        ctx.health.reportFailed('decoder-failed');
     } else {
         state.framesDropped += queued.length;
         breakChain(

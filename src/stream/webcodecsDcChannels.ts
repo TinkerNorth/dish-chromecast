@@ -95,51 +95,51 @@ function sendClockPing(ctx: DcContext, channel: StreamDataChannelLike): void {
 
 /**
  * Feed the liveness check: the frames drawn so far and the pings the sender
- * has answered. A pong excuses a missing picture only while there is nothing
- * to draw: frames that are decoded and never reach the screen are a stall. It
- * reads counters that already exist, away from the frame path.
+ * has answered, of which only an open clock channel can tell. A pong excuses a
+ * missing picture only while none is due. One is due when the sender promised
+ * frames, when a keyframe is owed, and when frames came since the last check:
+ * a decoder or a renderer that makes no picture of them is a stall. It reads
+ * what already exists, away from the frame path.
  * @param ctx - Session context.
  */
 function observeLink(ctx: DcContext): void {
     const { state } = ctx;
-    const drawn = ctx.renderer.drawnCount();
-
-    if (
-        drawn !== state.observedDrawn ||
-        state.framesDecoded === state.observedDecoded
-    ) {
-        state.observedPongs = ctx.clockSync.totalSamples();
-    }
-
-    state.observedDecoded = state.framesDecoded;
-    state.observedDrawn = drawn;
-    ctx.health.observeLiveness(
-        drawn,
-        state.observedPongs,
-        ctx.scope.performance.now()
+    const isFrameDue =
+        ctx.request.frameKeepalive ||
+        state.owedReason !== null ||
+        state.lastFrameId !== state.observedFrameId;
+    const hearsPongs = [...ctx.channels].some(
+        ({ label, readyState }) => label === 'clock' && readyState === 'open'
     );
+
+    state.observedFrameId = state.lastFrameId;
+
+    // The first picture has a bound of its own.
+    if (state.rendered || !isFrameDue) {
+        ctx.health.observeLiveness(
+            ctx.renderer.drawnCount(),
+            hearsPongs ? ctx.clockSync.totalSamples() : Number.NaN,
+            ctx.scope.performance.now(),
+            isFrameDue
+        );
+    }
 }
 
 /**
- * Check twice a second, from the first picture on, that the frames the sender
- * promised keep arriving, whether or not a clock channel is open.
+ * Check twice a second that the link is alive, whether or not pings are
+ * answered: a chain that nobody mends shows without them.
  * @param ctx - Session context.
  */
-export function startFrameCheck(ctx: DcContext): void {
+export function startLinkCheck(ctx: DcContext): void {
     ctx.intervals.push(
         ctx.scope.setInterval(() => {
-            if (ctx.state.rendered) {
-                observeLink(ctx);
-            }
+            observeLink(ctx);
         }, FRAME_CHECK_INTERVAL_MS)
     );
 }
 
 /**
- * Start the initial fast ping burst plus the steady refresh ping interval,
- * which also runs the liveness check, unless the sender promised frames: then
- * the frame check does. Only an open clock channel can tell from pings that
- * the sender went quiet.
+ * Start the initial fast ping burst plus the steady refresh ping interval.
  * @param ctx - Session context.
  * @param channel - Open clock DataChannel.
  */
@@ -162,10 +162,6 @@ function startClockPings(ctx: DcContext, channel: StreamDataChannelLike): void {
     ctx.intervals.push(
         ctx.scope.setInterval(() => {
             sendClockPing(ctx, channel);
-
-            if (!ctx.request.frameKeepalive && channel.readyState === 'open') {
-                observeLink(ctx);
-            }
         }, CLOCK_REFRESH_INTERVAL_MS)
     );
 }

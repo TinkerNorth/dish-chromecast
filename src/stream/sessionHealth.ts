@@ -7,7 +7,8 @@ export interface SessionHealth {
     readonly observeLiveness: (
         frames: number,
         pongs: number,
-        nowMs: number
+        nowMs: number,
+        isFrameDue: boolean
     ) => void;
     /** Report a stall again: nobody hears one before the first picture. */
     readonly repeatStall: () => void;
@@ -15,7 +16,7 @@ export interface SessionHealth {
     readonly watchPeer: (pc: StreamPeerConnectionLike) => void;
 }
 
-/** How often a session checks that the frames its sender promised arrive. */
+/** How often a session checks that the frames that are due arrive. */
 export const FRAME_CHECK_INTERVAL_MS = 500;
 
 interface HealthState {
@@ -35,15 +36,13 @@ interface HealthState {
  * played are final.
  * @param report - Receives each change of health.
  * @param isStopped - Whether the session has been torn down.
- * @param framesPromised - Whether the sender promised frames even for a still picture.
  * @returns Frozen SessionHealth.
  */
 export function createSessionHealth(
     report: (health: StreamHealth) => void,
-    isStopped: () => boolean,
-    framesPromised: boolean
+    isStopped: () => boolean
 ): SessionHealth {
-    const liveness = createLivenessMonitor(framesPromised);
+    const liveness = createLivenessMonitor();
     const state: HealthState = {
         interrupted: false,
         reported: 'live',
@@ -70,9 +69,10 @@ export function createSessionHealth(
         observeLiveness: (
             frames: number,
             pongs: number,
-            nowMs: number
+            nowMs: number,
+            isFrameDue: boolean
         ): void => {
-            const verdict = liveness.observe(frames, pongs, nowMs);
+            const verdict = liveness.observe(frames, pongs, nowMs, isFrameDue);
 
             if (verdict !== 'unchanged') {
                 state.silent = verdict === 'stalled';

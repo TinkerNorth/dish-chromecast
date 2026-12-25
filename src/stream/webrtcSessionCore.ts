@@ -149,11 +149,7 @@ export function createWebRtcSessionCore(
         channels: new Set<StreamDataChannelLike>(),
         clockSync,
         e2eWindow: createSampleWindow(METRIC_WINDOW_SIZE),
-        health: createSessionHealth(
-            request.onHealth,
-            () => state.stopped,
-            request.frameKeepalive
-        ),
+        health: createSessionHealth(request.onHealth, () => state.stopped),
         intervals: [],
         mediaStream,
         metaTable: createMetaFrameTable(METRIC_WINDOW_SIZE),
