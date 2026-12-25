@@ -91,9 +91,13 @@ export type DeviceEvent =
 /** What the bridge tells the page through the CAF stand-in. */
 export type PageCommand =
     | {
-          readonly data: unknown;
           readonly namespace: string;
           readonly senderId: string;
+          /**
+           * The JSON as the sender wrote it, for the page to read. Written once
+           * more it could be longer, or too deep to be written at all.
+           */
+          readonly text: string;
           readonly type: 'message';
       }
     | {

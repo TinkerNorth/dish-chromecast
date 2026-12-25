@@ -37,6 +37,7 @@ export interface CastClient {
         namespace: string,
         bytes: Uint8Array
     ) => void;
+    readonly sendText: (to: string, namespace: string, text: string) => void;
     /**
      * Resolves once the bridge has handled all that was sent before, or has
      * hung up: it answers a heartbeat in its turn.
@@ -106,11 +107,11 @@ export async function connectCastClient(
             socket.write(frame);
         }
     };
+    const sendText = (to: string, namespace: string, text: string): void => {
+        sendPayload(to, namespace, { kind: 'string', text });
+    };
     const send = (to: string, namespace: string, body: unknown): void => {
-        sendPayload(to, namespace, {
-            kind: 'string',
-            text: JSON.stringify(body)
-        });
+        sendText(to, namespace, JSON.stringify(body));
     };
 
     socket.on('error', () => {
@@ -183,6 +184,7 @@ export async function connectCastClient(
         sendBytes: (to, namespace, bytes): void => {
             sendPayload(to, namespace, { bytes, kind: 'binary' });
         },
+        sendText,
         settled: async (): Promise<void> => {
             const isAnswer = ({ body }: ReceivedJson): boolean =>
                 body['type'] === 'PONG';

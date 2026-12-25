@@ -21,6 +21,7 @@ import {
     type Bridge,
     type BridgeDependencies
 } from '../bridge.ts';
+import { encodeCastMessage } from '../castMessage.ts';
 import { createCertificate, type Certificate } from '../certificate.ts';
 import { NAMESPACE } from '../deviceModel.ts';
 import {
@@ -231,7 +232,9 @@ describe('bridge', () => {
         sender.send(sessionId, NAMESPACE.CONNECTION, { type: 'CONNECT' });
         sender.send(sessionId, APP_NAMESPACE, { type: 'PING' });
         await eventually(() => {
-            expect(page.heard()).toContain('"data":{"type":"PING"}');
+            expect(page.heard()).toContain(
+                String.raw`"text":"{\"type\":\"PING\"}"`
+            );
         });
         page.tell({ text: 'Ready', type: 'applicationState' });
         page.tell({
@@ -288,6 +291,90 @@ describe('bridge', () => {
             receiver: null
         });
     });
+
+    test.each([8000, 30_000])(
+        'relays a message whose lists go %i deep, and goes on',
+        async (levels) => {
+            const setup = await setUp();
+            const { bridge, sender } = setup;
+            const { page, sessionId } = await launch(setup);
+            const text = `${'['.repeat(levels)}${']'.repeat(levels)}`;
+
+            sender.send(sessionId, NAMESPACE.CONNECTION, { type: 'CONNECT' });
+            sender.sendText(sessionId, APP_NAMESPACE, text);
+            sender.send(sessionId, APP_NAMESPACE, { text: 'after it' });
+            await eventually(() => {
+                expect(page.heard().includes('after it')).toBe(true);
+            });
+            expect(page.heard().includes(`"text":"${text}"`)).toBe(true);
+            expect(sender.socket.destroyed).toBe(false);
+            expect(await status(bridge)).toMatchObject({
+                app: { state: 'running' }
+            });
+        }
+    );
+
+    /** What a sender can fill the largest message with, in bytes it has room for. */
+    const FILLINGS: readonly (readonly [
+        string,
+        (room: number) => string,
+        number
+    ])[] = [
+        [
+            'backslashes in a text',
+            (room): string => `"${'\\'.repeat(room - 2 - (room % 2))}"`,
+            131_022
+        ],
+        ['line breaks', (room): string => `${'\n'.repeat(room - 1)}0`, 131_023],
+        [
+            'numbers that are longer when they are written out',
+            (room): string =>
+                `[${'1e20,'.repeat(Math.floor((room - 5) / 5))}1e20]`,
+            65_693
+        ]
+    ];
+
+    test.each(FILLINGS)(
+        'the largest message a sender can send, full of %s, is no larger for the page than limits.ts says',
+        async (_filling, fill, expected) => {
+            const setup = await setUp();
+            // Every character of its id is written as two for the page.
+            const sourceId = '"'.repeat(128);
+            const sender = await connectCastClient(
+                setup.bridge.castPort,
+                certificate.cert,
+                { sourceId: () => sourceId }
+            );
+            const { page, sessionId } = await launch(setup);
+            const empty = encodeCastMessage({
+                destinationId: sessionId,
+                namespace: APP_NAMESPACE,
+                payload: { kind: 'string', text: '' },
+                sourceId
+            });
+            // The length of a long text takes two bytes more.
+            const text = fill(65_536 - empty.byteLength - 2);
+
+            sender.send(sessionId, NAMESPACE.CONNECTION, { type: 'CONNECT' });
+            await sender.settled();
+            await eventually(() => {
+                expect(page.heard()).toContain('senderConnected');
+            });
+
+            const before = page.heard().length;
+
+            sender.sendText(sessionId, APP_NAMESPACE, text);
+            await sender.settled();
+            await eventually(() => {
+                expect(page.heard().slice(-20)).toContain('"message"}');
+            });
+
+            const size = page.heard().length - before;
+
+            expect(size).toBe(expected);
+            expect(size).toBeLessThan(129 * 1024);
+        }
+    );
 
     test('gives media as null when the page does not answer in time', async () => {
         const setup = await setUp();

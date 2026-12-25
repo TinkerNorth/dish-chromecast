@@ -37,33 +37,51 @@ export function run(state: DeviceState, events: readonly DeviceEvent[]): Run {
     return { effects, state: current };
 }
 
+/** Where a message comes from and goes to. */
+interface Route {
+    /** TLS connection (default c1). */
+    readonly connectionId?: string;
+    /** Source id (default sender-0). */
+    readonly from?: string;
+    /** Destination id (default receiver-0). */
+    readonly to?: string;
+}
+
 /**
  * Build the event a JSON message from a sender becomes.
  * @param namespace - Message namespace.
  * @param body - JSON body.
- * @param options - Where it comes from and goes to.
- * @param options.connectionId - TLS connection (default c1).
- * @param options.from - Source id (default sender-0).
- * @param options.to - Destination id (default receiver-0).
+ * @param route - Where it comes from and goes to.
  * @returns MessageReceived event.
  */
 export function message(
     namespace: string,
     body: unknown,
-    options: {
-        readonly connectionId?: string;
-        readonly from?: string;
-        readonly to?: string;
-    } = {}
+    route: Route = {}
+): DeviceEvent {
+    return textMessage(namespace, JSON.stringify(body), route);
+}
+
+/**
+ * Build the event a text from a sender becomes.
+ * @param namespace - Message namespace.
+ * @param text - Text, which may be JSON.
+ * @param route - Where it comes from and goes to.
+ * @returns MessageReceived event.
+ */
+export function textMessage(
+    namespace: string,
+    text: string,
+    route: Route = {}
 ): DeviceEvent {
     return {
-        connectionId: options.connectionId ?? 'c1',
+        connectionId: route.connectionId ?? 'c1',
         freshId: SESSION,
         message: {
-            destinationId: options.to ?? 'receiver-0',
+            destinationId: route.to ?? 'receiver-0',
             namespace,
-            payload: { kind: 'string', text: JSON.stringify(body) },
-            sourceId: options.from ?? 'sender-0'
+            payload: { kind: 'string', text },
+            sourceId: route.from ?? 'sender-0'
         },
         type: 'MessageReceived'
     };

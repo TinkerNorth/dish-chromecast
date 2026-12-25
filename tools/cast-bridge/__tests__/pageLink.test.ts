@@ -83,11 +83,21 @@ describe('page link', () => {
         expect(() => new Script(LINK_SCRIPT)).not.toThrow();
     });
 
-    test('the script tells the receiver who left, from the list of those that stay', () => {
+    /**
+     * Run the script in a page of its own.
+     * @returns What the receiver was told, and how to tell the page something.
+     */
+    function runScript(): {
+        readonly events: unknown[];
+        readonly tell: (command: unknown) => void;
+    } {
         const events: unknown[] = [];
         const link: { onmessage?: (event: { readonly data: string }) => void } =
             {};
         const cast = {
+            deliver: (...message: readonly unknown[]): void => {
+                events.push(message);
+            },
             emit: (name: string, details: unknown): void => {
                 events.push([name, details]);
             },
@@ -103,12 +113,36 @@ describe('page link', () => {
             },
             window: { __testCast: cast, RTCPeerConnection: Object }
         });
-
-        const tell = (command: unknown): void => {
-            link.onmessage?.({ data: JSON.stringify(command) });
-        };
-
         events.length = 0;
+
+        return {
+            events,
+            tell: (command): void => {
+                link.onmessage?.({ data: JSON.stringify(command) });
+            }
+        };
+    }
+
+    test('the script reads the JSON a sender sent, as CAF does', () => {
+        const { events, tell } = runScript();
+
+        tell({
+            namespace: 'urn:x-cast:a',
+            senderId: 'connection-1:sender-0',
+            text: '{ "at": 1e3, "type" : "PING" }',
+            type: 'message'
+        });
+        expect(JSON.parse(JSON.stringify(events))).toEqual([
+            [
+                'urn:x-cast:a',
+                'connection-1:sender-0',
+                { at: 1000, type: 'PING' }
+            ]
+        ]);
+    });
+
+    test('the script tells the receiver who left, from the list of those that stay', () => {
+        const { events, tell } = runScript();
 
         for (const senderId of ['a', 'b', 'c']) {
             tell({

@@ -581,26 +581,25 @@ function reduceAppMessage(
         );
     }
 
-    const data =
-        payload.kind === 'string' ? parseJson(payload.text) : undefined;
+    if (payload.kind !== 'string' || parseJson(payload.text) === undefined) {
+        return drop(state, event, 'badRequest', 'not JSON');
+    }
 
-    return data === undefined
-        ? drop(state, event, 'badRequest', 'not JSON')
-        : {
-              effects: [
-                  {
-                      command: {
-                          data,
-                          namespace,
-                          senderId: senderIdOf(peer),
-                          type: 'message'
-                      },
-                      connectionId: peer.connectionId,
-                      type: 'ToPage'
-                  }
-              ],
-              state
-          };
+    return {
+        effects: [
+            {
+                command: {
+                    namespace,
+                    senderId: senderIdOf(peer),
+                    text: payload.text,
+                    type: 'message'
+                },
+                connectionId: peer.connectionId,
+                type: 'ToPage'
+            }
+        ],
+        state
+    };
 }
 
 /**

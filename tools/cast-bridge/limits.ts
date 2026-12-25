@@ -48,13 +48,22 @@ export const MAX_PAGE_WAITING_BYTES = 1_048_576;
  * one list of the senders that are left, never two (see pageQueue.ts), ready
  * and shutdown once each, one message half written and the socket's own buffer.
  *
+ * A string written into JSON is at most twice as long as before, if it is an id
+ * (printable ASCII) or is JSON itself. Two bytes for one is what a quote, a
+ * backslash, a line break and a tab take. The control characters that take six
+ * have no place in JSON, and a text that is not UTF-8 is dropped before.
+ *
  * The list names at most 32 + 64 = 96 senders. An entry is
  * connection-<number>:<id> with two quotes and a comma, 27 + 1 + 2 * 128 + 3 =
- * 287 bytes, since JSON writes at most two bytes for a printable ASCII
- * character. That is 27,552 bytes, below 28 KiB with the message around them.
- * A message is below 65 KiB, and the socket takes none once 64 KiB wait in it.
+ * 287 bytes. That is 27,552 bytes, below 28 KiB with the message around them.
  *
- * Together that is below 1,048,576 + 160 KiB, out of 2 MiB.
+ * A message holds a sender's text as it came, its id and its namespace, which
+ * arrived in one frame of at most 65,536 bytes (frames.ts). Twice that, 28 for
+ * the connection and a colon before the id, 57 for the JSON around them and 10
+ * for the head of the WebSocket frame are 131,167 bytes, below 129 KiB. The
+ * socket takes none once 64 KiB wait in it.
+ *
+ * Together that is below 1,048,576 + 222 KiB, out of 2 MiB.
  */
 export const MAX_PAGE_WAITING_BYTES_IN_ALL = 2_097_152;
 

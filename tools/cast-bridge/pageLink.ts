@@ -161,8 +161,8 @@ export const LINK_SCRIPT = `
         media: ({ id }) => {
             void measure(id);
         },
-        message: ({ data, namespace, senderId }) => {
-            cast.deliver(namespace, senderId, data);
+        message: ({ namespace, senderId, text }) => {
+            cast.deliver(namespace, senderId, JSON.parse(text));
         },
         ready: ({ senders }) => {
             cast.setSenders(senders);

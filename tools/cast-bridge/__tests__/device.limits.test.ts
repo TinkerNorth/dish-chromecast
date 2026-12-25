@@ -3,14 +3,13 @@ import { reduceDevice } from '../device.ts';
 import {
     INITIAL_DEVICE_STATE,
     NAMESPACE,
+    parseJson,
     senderIds,
     type DeviceEvent
 } from '../deviceModel.ts';
 import {
     MAX_ASKED_APPS,
     MAX_ID_LENGTH,
-    MAX_PAGE_WAITING_BYTES,
-    MAX_PAGE_WAITING_BYTES_IN_ALL,
     MAX_CONNECTIONS,
     MAX_EXTRA_LAUNCHES,
     MAX_EXTRA_LAUNCHES_PER_CONNECTION,
@@ -155,7 +154,7 @@ describe('device: limits', () => {
         expect(counted(again, 'refusedConnect')).toBe(0);
     });
 
-    test('what the page must hear at worst is the size limits.ts says, far from its limit', () => {
+    test('the longest list of senders that are left is the size limits.ts says', () => {
         const events = Array.from({ length: MAX_CONNECTIONS }, (_value, id) =>
             Array.from({ length: 200 }, (_peer, index) =>
                 message(
@@ -184,12 +183,38 @@ describe('device: limits', () => {
             })
         ).byteLength;
 
-        expect(names).toHaveLength(MAX_CONNECTIONS + MAX_EXTRA_PEERS);
+        expect(names).toHaveLength(96);
         expect(list).toBeGreaterThan(27_000);
         expect(list).toBeLessThan(28 * 1024);
-        expect(MAX_PAGE_WAITING_BYTES + 160 * 1024).toBeLessThan(
-            MAX_PAGE_WAITING_BYTES_IN_ALL
-        );
+    });
+
+    test('no text that is JSON is more than twice as long when it is written as a string', () => {
+        const growth = (text: string): number =>
+            (Buffer.byteLength(JSON.stringify(text)) - 2) /
+            Buffer.byteLength(text);
+        let most = 0;
+
+        for (let code = 0; code <= 0xffff; code += 1) {
+            // No half of a pair arrives: a text that is not UTF-8 is dropped.
+            const character =
+                code >= 0xd800 && code < 0xe000
+                    ? '\u{1f4fa}'
+                    : String.fromCharCode(code);
+
+            for (const text of [
+                `"${character}"`,
+                `"\\${character}"`,
+                `${character}0`
+            ]) {
+                if (parseJson(text) !== undefined) {
+                    most = Math.max(most, growth(text));
+                }
+            }
+        }
+
+        expect(most).toBe(2);
+        expect(growth('\u0001')).toBe(6);
+        expect(parseJson('"\u0001"')).toBeUndefined();
     });
 
     test.each(['a b', 'caf\u00e9', '\u0001', '\u200b', '\u007f'])(

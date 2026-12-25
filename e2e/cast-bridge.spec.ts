@@ -136,6 +136,16 @@ test('a CASTV2 sender launches the real receiver through the bridge, streams to 
             receiver: { phase: 'ready', type: 'STATUS' }
         });
 
+        // Valid JSON, and deeper than Node can write.
+        owner.sendText(
+            transportId,
+            DISH_NAMESPACE,
+            `${'['.repeat(30_000)}${']'.repeat(30_000)}`
+        );
+        expect(
+            await ask(owner, transportId, { requestId: 'after', type: 'PING' })
+        ).toMatchObject({ phase: 'ready', type: 'STATUS' });
+
         const offer = await ask(owner, transportId, {
             audio: true,
             hintMs: 0,

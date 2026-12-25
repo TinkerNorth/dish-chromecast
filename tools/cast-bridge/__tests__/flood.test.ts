@@ -59,7 +59,7 @@ function send(
 ): readonly string[] {
     return server.send(
         SESSION,
-        { data: 'x'.repeat(size), mark, type: 'message' },
+        { mark, text: 'x'.repeat(size), type: 'message' },
         payer
     );
 }
@@ -93,20 +93,37 @@ describe('the link to a page that does not read', () => {
         expect(gone).not.toHaveBeenCalled();
     });
 
+    test('stays when all waits for it that senders can cause', async () => {
+        // The socket takes one more for as long as less than 64 KiB wait in it.
+        send('sender', 65_000);
+        send('sender', 131_100);
+
+        const removed = Array.from({ length: 16 }, (_value, index) =>
+            send(`sender-${index}`, 65_400)
+        );
+
+        server.sendSenderList(SESSION, { senders: ['y'.repeat(28 * 1024)] });
+        send(null, 10, 'the end');
+        expect(removed.flat()).toEqual([]);
+        expect(log).not.toHaveBeenCalled();
+        page.release();
+        await marksUntil('the end');
+        expect(gone).not.toHaveBeenCalled();
+    });
+
     test('is closed once 2 MiB wait that the page must hear, and says so once', async () => {
         for (let count = 0; count < 34; count += 1) {
             send(null);
         }
 
         expect(log).not.toHaveBeenCalled();
+        send(null);
 
-        for (let count = 0; count < 30; count += 1) {
-            send(null);
-        }
+        const said = [['The page does not read what it is sent']];
 
-        expect(log.mock.calls).toEqual([
-            ['The page does not read what it is sent']
-        ]);
+        expect(log.mock.calls).toEqual(said);
+        send(null);
+        expect(log.mock.calls).toEqual(said);
         await eventually(() => {
             expect(gone).toHaveBeenCalledWith(SESSION);
         });

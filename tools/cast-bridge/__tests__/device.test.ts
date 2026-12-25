@@ -21,7 +21,8 @@ import {
     runningState,
     sentJson,
     SESSION,
-    STARTED
+    STARTED,
+    textMessage
 } from './device.helpers.ts';
 
 const VOLUME = {
@@ -237,20 +238,6 @@ describe('device: transport', () => {
             [
                 'a connection message nobody knows',
                 message(NAMESPACE.CONNECTION, { type: 'HELLO' })
-            ],
-            [
-                'text that is not JSON',
-                {
-                    connectionId: 'c1',
-                    freshId: 'x',
-                    message: {
-                        destinationId: SESSION,
-                        namespace: APP_NAMESPACE,
-                        payload: { kind: 'string', text: '{' },
-                        sourceId: 'sender-0'
-                    },
-                    type: 'MessageReceived'
-                }
             ],
             [
                 'bytes for the app',
@@ -522,24 +509,51 @@ describe('device: the app', () => {
         expect(senderIds(second.state)).toEqual(['c1:sender-0', 'c2:sender-0']);
     });
 
-    test('relays a sender message to the page as parsed JSON', () => {
-        expect(
-            run(runningState(), [
-                message(APP_NAMESPACE, { type: 'PING' }, { to: SESSION })
-            ]).effects
-        ).toEqual([
-            {
-                command: {
-                    data: { type: 'PING' },
-                    namespace: APP_NAMESPACE,
-                    senderId: 'c1:sender-0',
-                    type: 'message'
-                },
-                connectionId: 'c1',
-                type: 'ToPage'
-            }
-        ]);
-    });
+    test.each([
+        '{ "type" : "PING", "at": 1e20 }\n',
+        '[[[]]]',
+        '"\\u0041"',
+        '0'
+    ])(
+        'relays the JSON of a sender to the page as the text it came as: %j',
+        (text) => {
+            expect(
+                run(runningState(), [
+                    textMessage(APP_NAMESPACE, text, { to: SESSION })
+                ]).effects
+            ).toEqual([
+                {
+                    command: {
+                        namespace: APP_NAMESPACE,
+                        senderId: 'c1:sender-0',
+                        text,
+                        type: 'message'
+                    },
+                    connectionId: 'c1',
+                    type: 'ToPage'
+                }
+            ]);
+        }
+    );
+
+    test.each(['', '{', '[1,]', "{'a':1}", 'PING', '\u0000', '\ufeff{}'])(
+        'counts a text for the app that is not JSON as a bad request: %j',
+        (text) => {
+            const state = runningState();
+            const result = run(state, [
+                textMessage(APP_NAMESPACE, text, { to: SESSION })
+            ]);
+
+            expect(result.state).toBe(state);
+            expect(result.effects).toEqual([
+                {
+                    kind: 'badRequest',
+                    text: `c1: dropped a message from sender-0 to ${SESSION} on ${APP_NAMESPACE}: not JSON`,
+                    type: 'Count'
+                }
+            ]);
+        }
+    );
 
     test('relays a reply to its sender and a broadcast once per connection', () => {
         const state = run(runningState(), [
