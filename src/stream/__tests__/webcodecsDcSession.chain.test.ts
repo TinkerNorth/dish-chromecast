@@ -946,6 +946,26 @@ describe('webcodecs-dc: while the decoder is configured', () => {
         expect(rig.decoded()).toEqual([3]);
     });
 
+    test('a keyframe of the codec the decoder has ends the configuration for another one', async () => {
+        const { answers, rig } = await startConfiguring();
+
+        answers[0]?.(true);
+        await flush();
+        rig.reliable(2, { codec: DHWC_CODEC_ID.HEVC_ANNEXB, flags: KEY });
+        rig.reliable(3, { flags: KEY });
+        answers[1]?.(true);
+        await flush();
+        rig.lossy(4);
+        rig.reliable(5, { codec: DHWC_CODEC_ID.HEVC_ANNEXB, flags: KEY });
+        answers[2]?.(true);
+        await flush();
+        expect(
+            rig.env.decoders[0]?.configs.map(({ codec }) => codec.slice(0, 4))
+        ).toEqual(['vp09', 'hvc1']);
+        expect(rig.decoded()).toEqual([1, 3, 4, 5]);
+        expect(rig.requests).toEqual([]);
+    });
+
     test('the description it is configured with, sent again, does not cost the keyframe', async () => {
         const { answers, rig } = await startConfiguring(OLD_DESCRIPTION);
 

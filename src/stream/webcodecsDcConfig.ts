@@ -243,12 +243,19 @@ function acceptKeyframe(
     state.framesDropped += pendingDuringConfig.length;
     pendingDuringConfig.length = 0;
 
+    if (state.configuringCodec === spec?.id) {
+        pendingDuringConfig.push(chunk);
+
+        return;
+    }
+
+    // One that is under way is for another codec, which nobody sends any more.
+    state.configGeneration += 1;
+    state.configuringCodec = null;
+
     if (spec === null) {
         decodeChunk(ctx, chunk);
-    } else if (state.configuringCodec === spec.id) {
-        pendingDuringConfig.push(chunk);
     } else {
-        state.configGeneration += 1;
         void configureAndDrain(ctx, spec, chunk);
     }
 }
