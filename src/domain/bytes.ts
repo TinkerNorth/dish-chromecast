@@ -1,5 +1,7 @@
 import { expectDefined } from './report';
 
+export const EMPTY_BYTES = new Uint8Array(0);
+
 const SCRATCH_BYTES = new Uint8Array(8);
 const SCRATCH_VIEW = new DataView(SCRATCH_BYTES.buffer);
 

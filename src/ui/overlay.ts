@@ -25,43 +25,47 @@ interface MountedOverlay {
     titleText: string;
 }
 
-interface OverlayDom {
-    readonly doc: Document;
-    mounted: MountedOverlay | null;
-    readonly root: HTMLElement;
+/**
+ * Create an element with a single CSS class.
+ * @param doc - Active HTML document.
+ * @param tag - Element tag name.
+ * @param className - CSS class name.
+ * @returns Newly created element.
+ */
+function createEl<K extends 'div' | 'span'>(
+    doc: Document,
+    tag: K,
+    className: string
+): HTMLElementTagNameMap[K] {
+    const el = doc.createElement(tag);
+
+    el.className = className;
+
+    return el;
 }
 
 /**
  * Mount the HUD header, title, badge row and line list once, reusing them on
  * later refreshes.
- * @param dom - Overlay DOM state.
+ * @param doc - Active HTML document.
+ * @param root - Overlay container element.
  * @returns The mounted HUD nodes.
  */
-function ensureMounted(dom: OverlayDom): MountedOverlay {
-    if (dom.mounted !== null) {
-        return dom.mounted;
-    }
+function mountOverlay(doc: Document, root: HTMLElement): MountedOverlay {
+    const header = createEl(doc, 'div', 'overlayHeader');
+    const title = createEl(doc, 'span', 'overlayTitle');
+    const badgesEl = createEl(doc, 'div', 'overlayBadges');
+    const linesEl = createEl(doc, 'div', 'overlayLines');
 
-    const { doc } = dom;
-    const header = doc.createElement('div');
-    const title = doc.createElement('span');
-    const badgesEl = doc.createElement('div');
-    const linesEl = doc.createElement('div');
-
-    header.className = 'overlayHeader';
-    title.className = 'overlayTitle';
-    badgesEl.className = 'overlayBadges';
-    linesEl.className = 'overlayLines';
     header.replaceChildren(title, badgesEl);
-    dom.root.replaceChildren(header, linesEl);
-    dom.mounted = {
+    root.replaceChildren(header, linesEl);
+
+    return {
         badges: { container: badgesEl, els: [], texts: [] },
         lines: { container: linesEl, els: [], texts: [] },
         title,
         titleText: ''
     };
-
-    return dom.mounted;
 }
 
 /**
@@ -96,8 +100,7 @@ function syncRow<K extends 'div' | 'span'>(
         let node = els[index];
 
         if (node === undefined) {
-            node = doc.createElement(tag);
-            node.className = className;
+            node = createEl(doc, tag, className);
             els.push(node);
             row.container.append(node);
         }
@@ -108,58 +111,6 @@ function syncRow<K extends 'div' | 'span'>(
         }
 
         index += 1;
-    }
-}
-
-/**
- * Unmount the HUD and hide its container, short-circuiting when already hidden.
- * @param dom - Overlay DOM state.
- */
-function hideOverlay(dom: OverlayDom): void {
-    if (dom.mounted === null && dom.root.hidden === true) {
-        return;
-    }
-
-    dom.mounted = null;
-    dom.root.hidden = true;
-    dom.root.className = 'streamOverlay';
-    dom.root.replaceChildren();
-}
-
-/**
- * Project one HUD view model onto the DOM, touching only what changed.
- * @param dom - Overlay DOM state.
- * @param model - HUD view model.
- */
-function renderOverlay(dom: OverlayDom, model: OverlayDisplayModel): void {
-    if (model.phase === 'hidden') {
-        hideOverlay(dom);
-
-        return;
-    }
-
-    const { doc, root } = dom;
-    const mounted = ensureMounted(dom);
-
-    if (mounted.titleText !== model.title) {
-        mounted.titleText = model.title;
-        mounted.title.textContent = model.title;
-    }
-
-    syncRow(doc, mounted.badges, 'span', 'overlayBadge', model.badges);
-    syncRow(doc, mounted.lines, 'div', 'overlayLine', model.lines);
-
-    const nextClassName =
-        model.phase === 'fading'
-            ? 'streamOverlay overlayFading'
-            : 'streamOverlay';
-
-    if (root.className !== nextClassName) {
-        root.className = nextClassName;
-    }
-
-    if (root.hidden !== false) {
-        root.hidden = false;
     }
 }
 
@@ -181,18 +132,49 @@ export function createOverlayRenderer(doc: Document): OverlayRenderer {
         });
     }
 
-    const dom: OverlayDom = {
-        doc,
-        mounted: null,
-        root
+    let mounted: MountedOverlay | null = null;
+    const hide = (): void => {
+        if (mounted === null && root.hidden === true) {
+            return;
+        }
+
+        mounted = null;
+        root.hidden = true;
+        root.className = 'streamOverlay';
+        root.replaceChildren();
     };
 
     return Object.freeze({
-        hide: (): void => {
-            hideOverlay(dom);
-        },
+        hide,
         render: (model: OverlayDisplayModel): void => {
-            renderOverlay(dom, model);
+            if (model.phase === 'hidden') {
+                hide();
+
+                return;
+            }
+
+            mounted ??= mountOverlay(doc, root);
+
+            if (mounted.titleText !== model.title) {
+                mounted.titleText = model.title;
+                mounted.title.textContent = model.title;
+            }
+
+            syncRow(doc, mounted.badges, 'span', 'overlayBadge', model.badges);
+            syncRow(doc, mounted.lines, 'div', 'overlayLine', model.lines);
+
+            const nextClassName =
+                model.phase === 'fading'
+                    ? 'streamOverlay overlayFading'
+                    : 'streamOverlay';
+
+            if (root.className !== nextClassName) {
+                root.className = nextClassName;
+            }
+
+            if (root.hidden !== false) {
+                root.hidden = false;
+            }
         }
     });
 }

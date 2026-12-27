@@ -36,6 +36,7 @@ function buildWebRtcMediaMetrics(
         e2eMinMs: e2eSummary.min,
         e2eP50Ms: e2eSummary.p50,
         e2eP95Ms: e2eSummary.p95,
+        hdr10: core.request.hdr10 === true,
         playbackDropped: playback?.droppedVideoFrames ?? null,
         playbackTotal: playback?.totalVideoFrames ?? null,
         presE2eP50Ms: core.presE2eWindow.percentiles().p50,

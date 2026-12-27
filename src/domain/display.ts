@@ -1,10 +1,12 @@
 import type { DisplaySize } from './protocol';
 
-const UHD_DISPLAY: DisplaySize = Object.freeze({ height: 2160, width: 3840 });
+const UHD_HEIGHT = 2160;
+const UHD_WIDTH = 3840;
 
 /** The part of the browser's global scope that says how large the screen is. */
 export interface DisplayScope {
     readonly devicePixelRatio: number;
+    readonly matchMedia?: (query: string) => { readonly matches: boolean };
     readonly screen?: { readonly height: number; readonly width: number };
 }
 
@@ -28,36 +30,45 @@ function toPhysicalPixels(
 /**
  * Measure the screen in physical pixels, as best the page can know. On 4K
  * Cast devices whose web UI framebuffer renders below 4K, promotes a smaller
- * measured size to 3840x2160 when the platform reports 4K display support.
+ * measured size to 3840x2160 when the platform reports 4K display support, and
+ * attaches hdr10 when the platform or CSS media queries report PQ/BT.2020.
  * @param scope - Browser scope.
  * @param is4kSupported - Whether the Cast platform reports 4K output support.
+ * @param isHdr10Supported - Whether the Cast platform reports HDR10 output support.
  * @returns Frozen display size, or null when it cannot be known.
  */
 export function measureDisplay(
     scope: DisplayScope,
-    is4kSupported = false
+    is4kSupported = false,
+    isHdr10Supported = false
 ): DisplaySize | null {
     if (scope.screen === undefined) {
         return null;
     }
 
-    const height = toPhysicalPixels(
+    const rawHeight = toPhysicalPixels(
         scope.screen.height,
         scope.devicePixelRatio
     );
-    const width = toPhysicalPixels(scope.screen.width, scope.devicePixelRatio);
+    const rawWidth = toPhysicalPixels(
+        scope.screen.width,
+        scope.devicePixelRatio
+    );
 
-    if (height === null || width === null) {
+    if (rawHeight === null || rawWidth === null) {
         return null;
     }
 
-    if (
-        is4kSupported &&
-        width < UHD_DISPLAY.width &&
-        height < UHD_DISPLAY.height
-    ) {
-        return UHD_DISPLAY;
-    }
+    const promote =
+        is4kSupported && rawWidth < UHD_WIDTH && rawHeight < UHD_HEIGHT;
+    const height = promote ? UHD_HEIGHT : rawHeight;
+    const width = promote ? UHD_WIDTH : rawWidth;
+    const hdr10 =
+        isHdr10Supported ||
+        (scope.matchMedia?.('(video-dynamic-range: high)').matches === true &&
+            scope.matchMedia('(color-gamut: rec2020)').matches);
 
-    return Object.freeze({ height, width });
+    return Object.freeze(
+        hdr10 ? { hdr10: true, height, width } : { height, width }
+    );
 }

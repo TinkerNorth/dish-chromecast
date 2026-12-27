@@ -17,18 +17,14 @@ interface LazyHudState {
  * @param state - Lazy HUD state.
  * @param load - HUD loader.
  * @param token - Start token taken when the request arrived.
- * @param mode - HUD mode.
- * @param isCurrent - Whether the stream the HUD belongs to is still active.
- * @param captureStrategy - Optional capture strategy from Satellite.
+ * @param apply - Callback invoking start on the loaded HUD.
  * @returns A promise that always resolves once the request is handled.
  */
 async function startAfterLoad(
     state: LazyHudState,
     load: StreamHudLoader,
     token: number,
-    mode: HudMode,
-    isCurrent: () => boolean,
-    captureStrategy: CaptureStrategy | null
+    apply: (hud: StreamHudPort) => void
 ): Promise<void> {
     const pending = (state.pending ??= load());
     let hud: StreamHudPort;
@@ -47,7 +43,7 @@ async function startAfterLoad(
     state.pending = null;
 
     if (token === state.startToken) {
-        hud.start(mode, isCurrent, captureStrategy);
+        apply(hud);
     }
 }
 
@@ -67,24 +63,20 @@ export function createLazyStreamHud(load: StreamHudLoader): StreamHudPort {
         start: (
             mode: HudMode,
             isCurrent: () => boolean,
-            captureStrategy: CaptureStrategy | null = null
+            captureStrategy: CaptureStrategy | null = null,
+            hdr10 = false
         ): void => {
             state.startToken += 1;
 
             if (state.loaded !== null) {
-                state.loaded.start(mode, isCurrent, captureStrategy);
+                state.loaded.start(mode, isCurrent, captureStrategy, hdr10);
 
                 return;
             }
 
-            void startAfterLoad(
-                state,
-                load,
-                state.startToken,
-                mode,
-                isCurrent,
-                captureStrategy
-            );
+            void startAfterLoad(state, load, state.startToken, (hud) => {
+                hud.start(mode, isCurrent, captureStrategy, hdr10);
+            });
         },
         stop: (): void => {
             state.startToken += 1;

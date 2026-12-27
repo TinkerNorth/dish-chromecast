@@ -460,3 +460,59 @@ test('distinguishes STOP reason failed from clean endings by showing the failure
     });
     guards.assertClean();
 });
+
+test('surfaces HDR10 badge in Telemetry HUD when hdr10 is enabled while keeping HUD off by default', async ({
+    page
+}) => {
+    const guards = await openReceiver(page);
+
+    await page.evaluate((namespace) => {
+        window.__testCast?.setSenders(['sender-1']);
+        window.__testCast?.emit('ready', {});
+        window.__testCast?.deliver(namespace, 'sender-1', {
+            captureStrategy: 'virtual',
+            hdr10: true,
+            mode: 'webcodecs-dc',
+            present: 'immediate',
+            render: 'auto',
+            requestId: 'hdr-start',
+            type: 'STREAM_START'
+        });
+    }, DISH_NAMESPACE);
+
+    const offer = await replyTo(page, 'hdr-start');
+    const offerSdp =
+        typeof offer.message['sdp'] === 'string' ? offer.message['sdp'] : '';
+    const sessionId =
+        typeof offer.message['sessionId'] === 'string'
+            ? offer.message['sessionId']
+            : '';
+
+    await startLoopbackVp9Sender(page, offerSdp, sessionId);
+    await expect(page.locator('#screen')).toBeHidden({ timeout: 10_000 });
+    await expect(page.locator('#streamOverlay')).toBeHidden();
+    expect((await broadcasts(page)).slice(-1)[0]?.message).toMatchObject({
+        phase: 'streaming',
+        stream: {
+            hdr10: true,
+            overlayMode: 'off',
+            sessionId,
+            stage: 'live'
+        }
+    });
+
+    await deliver(page, 'sender-1', {
+        overlayMode: 'pinned',
+        requestId: 'hdr-hud-on',
+        type: 'STREAM_OVERLAY'
+    });
+    await expect(page.locator('#streamOverlay')).toBeVisible({
+        timeout: 5_000
+    });
+    await expect(page.locator('#streamOverlay')).toContainText('HDR10');
+
+    await stopLoopbackSender(page);
+    await deliver(page, 'sender-1', { reason: 'stopped', type: 'STOP' });
+    await expectClosed(page);
+    guards.assertClean();
+});

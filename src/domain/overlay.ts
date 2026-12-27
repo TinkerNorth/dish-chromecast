@@ -33,24 +33,20 @@ const HIDDEN_OVERLAY_MODEL: OverlayViewModel = Object.freeze({
     title: OVERLAY_TITLE
 });
 
-const PENDING_MODE_BADGES: Readonly<Record<StreamMode, string>> = Object.freeze(
-    {
-        'webcodecs-dc': 'WC-DC',
-        'webrtc-media': 'WEBRTC'
-    }
-);
+const PENDING_MODE_BADGES: Readonly<Record<StreamMode, string>> = {
+    'webcodecs-dc': 'WC-DC',
+    'webrtc-media': 'WEBRTC'
+};
 
-const AUDIO_SINK_BADGES: Readonly<Record<ResolvedAudioRenderMode, string>> =
-    Object.freeze({
-        mstg: 'MSTG',
-        webaudio: 'WA'
-    });
+const AUDIO_SINK_BADGES: Readonly<Record<ResolvedAudioRenderMode, string>> = {
+    mstg: 'MSTG',
+    webaudio: 'WA'
+};
 
-const CAPTURE_STRATEGY_LABELS: Readonly<Record<CaptureStrategy, string>> =
-    Object.freeze({
-        mirror: 'Mirror',
-        virtual: 'Virtual'
-    });
+const CAPTURE_STRATEGY_LABELS: Readonly<Record<CaptureStrategy, string>> = {
+    mirror: 'Mirror',
+    virtual: 'Virtual'
+};
 
 export type OverlayPhase = 'fading' | 'hidden' | 'visible';
 
@@ -118,6 +114,18 @@ function formatVideoCodecBadge(codec: string): string {
 }
 
 /**
+ * Join two optional badge segments with a middle dot when both are present.
+ * @param first - Leading badge segment, or null.
+ * @param second - Trailing badge segment, or null.
+ * @returns Joined badge string, whichever segment is non-null, or null.
+ */
+function joinBadge(first: string | null, second: string | null): string | null {
+    return first !== null && second !== null
+        ? `${first} \u00b7 ${second}`
+        : (first ?? second);
+}
+
+/**
  * Build a concise audio badge summarizing codec, channel layout and sink.
  * @param metrics - Active WebCodecs or hybrid DataChannel audio metrics.
  * @returns Audio summary badge or null when DataChannel audio is inactive.
@@ -127,12 +135,12 @@ function formatAudioBadge(metrics: DcAudioMetricsFields): string | null {
         return null;
     }
 
-    const codec = metrics.audioCodec.toUpperCase();
-    const layout = metrics.audioChannels === 6 ? '5.1' : '2.0';
-
-    return metrics.audioRender === null
-        ? `${codec} ${layout}`
-        : `${codec} ${layout} \u00b7 ${AUDIO_SINK_BADGES[metrics.audioRender]}`;
+    return joinBadge(
+        `${metrics.audioCodec.toUpperCase()} ${metrics.audioChannels === 6 ? '5.1' : '2.0'}`,
+        metrics.audioRender === null
+            ? null
+            : AUDIO_SINK_BADGES[metrics.audioRender]
+    );
 }
 
 /**
@@ -199,12 +207,12 @@ export function computeOverlayPhase(
     return 'hidden';
 }
 
-const RESOLUTION_TIERS: Readonly<Record<string, string>> = Object.freeze({
+const RESOLUTION_TIERS: Readonly<Record<string, string>> = {
     '1280x720': '720p',
     '1920x1080': '1080p',
     '2560x1440': '1440p',
     '3840x2160': '4K'
-});
+};
 
 /**
  * Format frame dimensions into standard broadcast tier labels or WxH.
@@ -251,15 +259,12 @@ function formatCodecStrategyBadge(
     codec: string | null,
     captureStrategy: CaptureStrategy | null
 ): string | null {
-    const codecLabel = codec === null ? null : formatVideoCodecBadge(codec);
-    const strategyLabel =
+    return joinBadge(
+        codec === null ? null : formatVideoCodecBadge(codec),
         captureStrategy === null
             ? null
-            : CAPTURE_STRATEGY_LABELS[captureStrategy];
-
-    return codecLabel !== null && strategyLabel !== null
-        ? `${codecLabel} \u00b7 ${strategyLabel}`
-        : (codecLabel ?? strategyLabel);
+            : CAPTURE_STRATEGY_LABELS[captureStrategy]
+    );
 }
 
 /**
@@ -267,17 +272,20 @@ function formatCodecStrategyBadge(
  * @param snapshot - Latest stream metrics snapshot without metrics.
  * @param phase - Visible or fading HUD phase.
  * @param captureStrategy - Optional capture strategy from Satellite.
+ * @param hdr10 - Whether HDR10 was requested on STREAM_START.
  * @returns Frozen OverlayViewModel with the mode badge and stream state.
  */
 function buildPendingViewModel(
     snapshot: OverlayMetricsSnapshot,
     phase: OverlayPhase,
-    captureStrategy: CaptureStrategy | null
+    captureStrategy: CaptureStrategy | null,
+    hdr10: boolean
 ): OverlayViewModel {
     return Object.freeze({
         badges: compactStrings([
             snapshot.mode === null ? null : PENDING_MODE_BADGES[snapshot.mode],
-            formatCodecStrategyBadge(null, captureStrategy)
+            formatCodecStrategyBadge(null, captureStrategy),
+            hdr10 ? 'HDR10' : null
         ]),
         lines: Object.freeze([`STATE ${snapshot.state.toUpperCase()}`]),
         phase,
@@ -286,21 +294,26 @@ function buildPendingViewModel(
 }
 
 /**
- * Append the codec, resolution and audio badges shared by both stream modes.
+ * Append the codec, resolution, HDR10 and audio badges shared by both stream modes.
  * @param leading - Mode-specific leading badges.
  * @param metrics - Active stream metrics.
  * @param captureStrategy - Optional capture strategy from Satellite.
+ * @param hdr10 - Whether HDR10 was requested on STREAM_START.
  * @returns Frozen badge list.
  */
 function withMediaBadges(
     leading: readonly string[],
     metrics: WebCodecsDcMetrics | WebRtcMediaMetrics,
-    captureStrategy: CaptureStrategy | null
+    captureStrategy: CaptureStrategy | null,
+    hdr10: boolean
 ): readonly string[] {
     return compactStrings([
         ...leading,
         formatCodecStrategyBadge(metrics.codec, captureStrategy),
-        formatOverlayResolution(metrics.frameWidth, metrics.frameHeight),
+        joinBadge(
+            formatOverlayResolution(metrics.frameWidth, metrics.frameHeight),
+            metrics.hdr10 || hdr10 ? 'HDR10' : null
+        ),
         formatAudioBadge(metrics)
     ]);
 }
@@ -332,12 +345,14 @@ function formatWebRtcAudioLine(metrics: WebRtcMediaMetrics): string | null {
  * @param metrics - Active WebCodecs DataChannel metrics.
  * @param phase - Visible or fading HUD phase.
  * @param captureStrategy - Optional capture strategy from Satellite.
+ * @param hdr10 - Whether HDR10 was requested on STREAM_START.
  * @returns Frozen OverlayViewModel.
  */
 function buildDcViewModel(
     metrics: WebCodecsDcMetrics,
     phase: OverlayPhase,
-    captureStrategy: CaptureStrategy | null
+    captureStrategy: CaptureStrategy | null,
+    hdr10: boolean
 ): OverlayViewModel {
     return Object.freeze({
         badges: withMediaBadges(
@@ -346,7 +361,8 @@ function buildDcViewModel(
                 metrics.render.toUpperCase()
             ],
             metrics,
-            captureStrategy
+            captureStrategy,
+            hdr10
         ),
         lines: compactStrings([
             `FPS ${formatFps(metrics.fps)}  E2E ${formatMs(metrics.presentE2eP50Ms ?? metrics.arrivalE2eP50Ms)}  RTT ${formatMs(metrics.rttMs)}`,
@@ -363,15 +379,22 @@ function buildDcViewModel(
  * @param metrics - Active WebRTC media metrics.
  * @param phase - Visible or fading HUD phase.
  * @param captureStrategy - Optional capture strategy from Satellite.
+ * @param hdr10 - Whether HDR10 was requested on STREAM_START.
  * @returns Frozen OverlayViewModel.
  */
 function buildWebRtcViewModel(
     metrics: WebRtcMediaMetrics,
     phase: OverlayPhase,
-    captureStrategy: CaptureStrategy | null
+    captureStrategy: CaptureStrategy | null,
+    hdr10: boolean
 ): OverlayViewModel {
     return Object.freeze({
-        badges: withMediaBadges(['WEBRTC', 'VIDEO'], metrics, captureStrategy),
+        badges: withMediaBadges(
+            ['WEBRTC', 'VIDEO'],
+            metrics,
+            captureStrategy,
+            hdr10
+        ),
         lines: compactStrings([
             `FPS ${formatFps(metrics.fps ?? metrics.rvfcFps)}  E2E ${formatMs(metrics.e2eP50Ms)}  RTT ${formatMs(metrics.rttMs)}`,
             `DEC ${formatMs(metrics.decodeMs)}  JB ${formatMs(metrics.jbDelayMs)}  DROP ${metrics.framesDropped ?? 0}`,
@@ -388,13 +411,15 @@ function buildWebRtcViewModel(
  * @param snapshot - Latest stream metrics snapshot.
  * @param elapsedSinceRenderMs - Milliseconds since first frame rendered, or null.
  * @param captureStrategy - Optional capture strategy from Satellite.
+ * @param hdr10 - Whether 10-bit HDR10 was negotiated on STREAM_START.
  * @returns Deeply frozen OverlayViewModel.
  */
 export function buildOverlayViewModel(
     mode: StreamOverlayMode,
     snapshot: OverlayMetricsSnapshot,
     elapsedSinceRenderMs: number | null,
-    captureStrategy: CaptureStrategy | null = null
+    captureStrategy: CaptureStrategy | null = null,
+    hdr10 = false
 ): OverlayViewModel {
     const phase = computeOverlayPhase(mode, elapsedSinceRenderMs);
     const { metrics } = snapshot;
@@ -404,10 +429,10 @@ export function buildOverlayViewModel(
     }
 
     if (metrics === null) {
-        return buildPendingViewModel(snapshot, phase, captureStrategy);
+        return buildPendingViewModel(snapshot, phase, captureStrategy, hdr10);
     }
 
     return isWebCodecsDcMetrics(metrics)
-        ? buildDcViewModel(metrics, phase, captureStrategy)
-        : buildWebRtcViewModel(metrics, phase, captureStrategy);
+        ? buildDcViewModel(metrics, phase, captureStrategy, hdr10)
+        : buildWebRtcViewModel(metrics, phase, captureStrategy, hdr10);
 }

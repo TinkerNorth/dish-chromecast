@@ -13,22 +13,22 @@ import {
 } from './guards';
 import type { AudioContextLike, ProbeCancelSignal, ProbeScope } from './types';
 
-const USER_AGENT_HINTS = Object.freeze([
+const USER_AGENT_HINTS = [
     'architecture',
     'bitness',
     'fullVersionList',
     'model',
     'platform',
     'platformVersion'
-] as const);
+] as const;
 
 const UNMASKED_VENDOR_WEBGL = 0x9245;
 const UNMASKED_RENDERER_WEBGL = 0x9246;
-const WEBGL_CONTEXT_OPTIONS = Object.freeze({
+const WEBGL_CONTEXT_OPTIONS = {
     antialias: false,
     depth: false,
     stencil: false
-});
+};
 
 interface LoseContextExtension {
     readonly loseContext: () => void;
@@ -133,15 +133,15 @@ export async function collectIdentity(scope: ProbeScope): Promise<JsonValue> {
  * @returns Screen size, page size, pixel ratio, colour depth and display capabilities.
  */
 export function collectScreen(scope: ProbeScope): JsonValue {
+    const { matchMedia } = scope;
     const display: JsonValue =
-        scope.matchMedia === undefined
+        matchMedia === undefined
             ? null
             : {
-                  hdr: scope.matchMedia('(dynamic-range: high)').matches,
-                  p3: scope.matchMedia('(color-gamut: p3)').matches,
-                  rec2020: scope.matchMedia('(color-gamut: rec2020)').matches,
-                  videoHdr: scope.matchMedia('(video-dynamic-range: high)')
-                      .matches
+                  hdr: matchMedia('(dynamic-range: high)').matches,
+                  p3: matchMedia('(color-gamut: p3)').matches,
+                  rec2020: matchMedia('(color-gamut: rec2020)').matches,
+                  videoHdr: matchMedia('(video-dynamic-range: high)').matches
               };
 
     return {
@@ -299,30 +299,23 @@ export function collectWebGl(scope: ProbeScope): JsonValue {
 
         context = candidate;
 
-        const debug =
-            context.getExtension('WEBGL_debug_renderer_info') !== null;
+        const hasExt = (name: string): boolean =>
+            candidate.getExtension(name) !== null;
+        const param = (id: number): JsonValue =>
+            toJsonValue(candidate.getParameter(id));
+        const debug = hasExt('WEBGL_debug_renderer_info');
 
         return {
-            astc:
-                context.getExtension('WEBGL_compressed_texture_astc') !== null,
+            astc: hasExt('WEBGL_compressed_texture_astc'),
             available: true,
-            maxTextureSize: toJsonValue(
-                context.getParameter(context.MAX_TEXTURE_SIZE)
+            maxTextureSize: param(candidate.MAX_TEXTURE_SIZE),
+            renderer: param(
+                debug ? UNMASKED_RENDERER_WEBGL : candidate.RENDERER
             ),
-            renderer: toJsonValue(
-                context.getParameter(
-                    debug ? UNMASKED_RENDERER_WEBGL : context.RENDERER
-                )
-            ),
-            s3tc:
-                context.getExtension('WEBGL_compressed_texture_s3tc') !== null,
-            vendor: toJsonValue(
-                context.getParameter(
-                    debug ? UNMASKED_VENDOR_WEBGL : context.VENDOR
-                )
-            ),
-            version: toJsonValue(context.getParameter(context.VERSION)),
-            webgl2: context === webgl2
+            s3tc: hasExt('WEBGL_compressed_texture_s3tc'),
+            vendor: param(debug ? UNMASKED_VENDOR_WEBGL : candidate.VENDOR),
+            version: param(candidate.VERSION),
+            webgl2: candidate === webgl2
         };
     } finally {
         if (context !== null) {

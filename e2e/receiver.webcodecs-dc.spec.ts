@@ -945,7 +945,7 @@ test('streams WebCodecs DC with render auto, unordered video-u, pinned HUD, STRE
     guards.assertClean();
 });
 
-test('a video-u of the receiver keeps its order and resends for 80 ms, at both ends', async ({
+test('a video-u of the receiver uses ordered: false and maxRetransmits: 0, at both ends', async ({
     page
 }) => {
     await page.addInitScript(() => {
@@ -1060,12 +1060,12 @@ test('a video-u of the receiver keeps its order and resends for 80 ms, at both e
             )
         )
     ).toEqual([
-        { maxPacketLifeTime: 80, maxRetransmits: null, ordered: true },
-        { maxPacketLifeTime: 80, maxRetransmits: null, ordered: true }
+        { maxPacketLifeTime: null, maxRetransmits: 0, ordered: false },
+        { maxPacketLifeTime: null, maxRetransmits: 0, ordered: false }
     ]);
 
     const numbers = await arrived();
 
-    expect(numbers).toEqual([...numbers].sort((a, b) => a - b));
+    expect(new Set(numbers).size).toBe(numbers.length);
     guards.assertClean();
 });

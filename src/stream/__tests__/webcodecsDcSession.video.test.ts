@@ -459,7 +459,7 @@ describe('startWebCodecsDcSession', () => {
             )
         );
 
-        for (let idx = 4; idx <= 22; idx += 1) {
+        for (let idx = 4; idx <= 8; idx += 1) {
             videoDc?.emitMessage(
                 encodeDhwcChunk(
                     {
@@ -477,8 +477,8 @@ describe('startWebCodecsDcSession', () => {
 
         await flush();
 
-        // Keyframe 3 and the 19 deltas that waited behind it are all decoded.
-        expect(decoder?.decodedChunks).toHaveLength(20);
+        // Keyframe 3 and the 5 deltas that waited behind it (within MAX_WAITING_FRAMES=6) are decoded.
+        expect(decoder?.decodedChunks).toHaveLength(6);
 
         const fSuperseded = createFakeVideoFrame(0);
         const fPresented = createFakeVideoFrame(4000);
@@ -640,5 +640,171 @@ describe('startWebCodecsDcSession', () => {
             ['avc1.64002a', 'prefer-software']
         ]);
         fullSession.session.stop();
+    });
+
+    test('configures PQ/BT.2020 colorSpace for hdr10 streams and detects HDR10 dynamically from decoded VideoFrame colorSpace', async () => {
+        const hdrEnv = createFakeStreamEnv();
+        const hdrSession = await startWebCodecsDcSession(
+            hdrEnv.scope,
+            createFakeStage().port,
+            dcRequest({ hdr10: true })
+        );
+
+        hdrEnv.pcs[0]?.channels
+            .find((ch) => ch.label === 'video')
+            ?.emitMessage(
+                encodeDhwcChunk(
+                    {
+                        chunkCount: 1,
+                        chunkIdx: 0,
+                        codec: DHWC_CODEC_ID.HEVC_ANNEXB,
+                        flags: DHWC_FLAG.KEY,
+                        frameId: 1,
+                        hostDrawMs: 100
+                    },
+                    new Uint8Array([0x00, 0x00, 0x00, 0x01, 0x26])
+                )
+            );
+        await flush();
+
+        expect(hdrEnv.decoders[0]?.configs[0]).toMatchObject({
+            codec: 'hvc1.2.4.L153.B0',
+            colorSpace: {
+                fullRange: false,
+                matrix: 'bt2020-ncl',
+                primaries: 'bt2020',
+                transfer: 'pq'
+            },
+            optimizeForLatency: true
+        });
+        expect((await hdrSession.session.getMetrics()).metrics).toMatchObject({
+            hdr10: true
+        });
+        hdrSession.session.stop();
+
+        // Even when hdr10 was not requested on STREAM_START, PQ or BT.2020 VideoFrame colorSpace
+        // promotes metrics.hdr10 to true dynamically.
+        const dynamicEnv = createFakeStreamEnv();
+        const dynamicSession = await startWebCodecsDcSession(
+            dynamicEnv.scope,
+            createFakeStage().port,
+            dcRequest({ hdr10: false })
+        );
+
+        dynamicEnv.pcs[0]?.channels
+            .find((ch) => ch.label === 'video')
+            ?.emitMessage(
+                encodeDhwcChunk(
+                    {
+                        chunkCount: 1,
+                        chunkIdx: 0,
+                        codec: DHWC_CODEC_ID.VP9,
+                        flags: DHWC_FLAG.KEY,
+                        frameId: 1,
+                        hostDrawMs: 100
+                    },
+                    new Uint8Array([1])
+                )
+            );
+        await flush();
+
+        expect(
+            (await dynamicSession.session.getMetrics()).metrics
+        ).toMatchObject({ hdr10: false });
+
+        const bt2020Frame = {
+            ...createFakeVideoFrame(0, 3840, 2160),
+            colorSpace: { primaries: 'bt2020', transfer: 'bt709' }
+        };
+
+        dynamicEnv.decoders[0]?.emitOutput(bt2020Frame);
+        expect(
+            (await dynamicSession.session.getMetrics()).metrics
+        ).toMatchObject({ hdr10: true });
+
+        // Once hdr10 is true, subsequent frames skip the frame.colorSpace WebIDL getter.
+        let colorSpaceReads = 0;
+        const nextFrame = createFakeVideoFrame(16_667, 3840, 2160);
+
+        Object.defineProperty(nextFrame, 'colorSpace', {
+            get: () => {
+                colorSpaceReads += 1;
+
+                return { primaries: 'bt2020', transfer: 'pq' };
+            }
+        });
+        dynamicEnv.decoders[0]?.emitOutput(nextFrame);
+        expect(colorSpaceReads).toBe(0);
+
+        dynamicSession.session.stop();
+
+        // Also cover PQ transfer promotion starting from hdr10 === false.
+        const pqEnv = createFakeStreamEnv();
+        const pqSession = await startWebCodecsDcSession(
+            pqEnv.scope,
+            createFakeStage().port,
+            dcRequest({ hdr10: false })
+        );
+
+        pqEnv.pcs[0]?.channels
+            .find((ch) => ch.label === 'video')
+            ?.emitMessage(
+                encodeDhwcChunk(
+                    {
+                        chunkCount: 1,
+                        chunkIdx: 0,
+                        codec: DHWC_CODEC_ID.VP9,
+                        flags: DHWC_FLAG.KEY,
+                        frameId: 1,
+                        hostDrawMs: 100
+                    },
+                    new Uint8Array([1])
+                )
+            );
+        await flush();
+
+        const pqFrame = {
+            ...createFakeVideoFrame(0, 3840, 2160),
+            colorSpace: { primaries: 'bt709', transfer: 'pq' }
+        };
+
+        pqEnv.decoders[0]?.emitOutput(pqFrame);
+        expect((await pqSession.session.getMetrics()).metrics).toMatchObject({
+            hdr10: true
+        });
+        pqSession.session.stop();
+    });
+
+    test('runs zero rAF wakeups in immediate mode with zero sync delay and starts/stops rAF dynamically on setSyncDelay', async () => {
+        let rafScheduled = 0;
+        const env = createFakeStreamEnv();
+        const scope = {
+            ...env.scope,
+            requestAnimationFrame: (onTick: (time: number) => void): number => {
+                rafScheduled += 1;
+
+                return env.scope.requestAnimationFrame(onTick);
+            }
+        };
+        const started = await startWebCodecsDcSession(
+            scope,
+            createFakeStage().port,
+            dcRequest({
+                present: 'immediate',
+                render: '2d',
+                videoSyncDelayMs: 0
+            })
+        );
+
+        expect(rafScheduled).toBe(0);
+
+        started.session.setSyncDelay(40);
+        expect(rafScheduled).toBe(1);
+
+        started.session.setSyncDelay(0);
+        env.fireRaf();
+        expect(rafScheduled).toBe(1);
+
+        started.session.stop();
     });
 });

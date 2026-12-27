@@ -261,6 +261,32 @@ export function toJsonValue(value: unknown): JsonValue {
 }
 
 /**
+ * Narrow an unknown value to a plain object record.
+ * @param value - Candidate value.
+ * @returns True when value is a non-null, non-array object.
+ */
+export function isRecord(
+    value: unknown
+): value is Readonly<Record<string, unknown>> {
+    return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/**
+ * Read an own property from a record without walking its prototype chain.
+ * @param record - Plain object record.
+ * @param key - Property name to inspect.
+ * @returns The own property value, or undefined when absent.
+ */
+export function readOwn(
+    record: Readonly<Record<string, unknown>>,
+    key: string
+): unknown {
+    return Object.prototype.hasOwnProperty.call(record, key)
+        ? record[key]
+        : undefined;
+}
+
+/**
  * Return a value that the caller knows is present, failing loudly when it is not.
  * @param value - Value that may be undefined by its type only.
  * @param label - Name used in the error message.

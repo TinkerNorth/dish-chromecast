@@ -43,37 +43,31 @@ export function createStreamEngine(
         current?.stop();
     };
 
+    const requireActive = (sessionId?: string): ActiveStreamSession => {
+        if (
+            active === null ||
+            (sessionId !== undefined && active.sessionId !== sessionId)
+        ) {
+            throw new Error('unknown or inactive stream session');
+        }
+
+        return active;
+    };
+
     return Object.freeze({
         addIceCandidate: async (
             sessionId: string,
             candidate: StreamIceInput
         ): Promise<void> => {
-            if (active?.sessionId !== sessionId) {
-                throw new Error('unknown or inactive stream session');
-            }
-
-            await active.addIceCandidate(candidate);
+            await requireActive(sessionId).addIceCandidate(candidate);
         },
         applyAnswer: async (sessionId: string, sdp: string): Promise<void> => {
-            if (active?.sessionId !== sessionId) {
-                throw new Error('unknown or inactive stream session');
-            }
-
-            await active.applyAnswer(sdp);
+            await requireActive(sessionId).applyAnswer(sdp);
         },
-        getMetrics: async (): Promise<StreamMetricsSnapshot> => {
-            if (active === null) {
-                return IDLE_METRICS;
-            }
-
-            return active.getMetrics();
-        },
+        getMetrics: async (): Promise<StreamMetricsSnapshot> =>
+            active === null ? IDLE_METRICS : active.getMetrics(),
         setSyncDelay: (videoSyncDelayMs: number): void => {
-            if (active === null) {
-                throw new Error('unknown or inactive stream session');
-            }
-
-            active.setSyncDelay(videoSyncDelayMs);
+            requireActive().setSyncDelay(videoSyncDelayMs);
         },
         start: async (
             request: StreamStartRequest

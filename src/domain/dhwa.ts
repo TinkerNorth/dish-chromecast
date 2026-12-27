@@ -6,7 +6,6 @@ import {
     readUint32Le,
     readUint8
 } from './bytes';
-import { expectDefined } from './report';
 
 export const DHWA_MAGIC_0 = 0x44;
 
@@ -64,32 +63,10 @@ const DHWA_CODEC_TABLE: ReadonlyMap<number, DhwaCodecSpec> = new Map<
     ]
 ]);
 
-const AAC_SAMPLE_RATE_INDEX: ReadonlyMap<number, number> = new Map<
-    number,
-    number
->([
-    [96_000, 0],
-    [88_200, 1],
-    [64_000, 2],
-    [48_000, 3],
-    [44_100, 4],
-    [32_000, 5],
-    [24_000, 6],
-    [22_050, 7],
-    [16_000, 8],
-    [12_000, 9],
-    [11_025, 10],
-    [8000, 11],
-    [7350, 12]
-]);
-
-// RFC 6716 Section 3.1 Table 2: frame duration in microseconds indexed by TOC config (0..31).
-const OPUS_TOC_FRAME_DURATION_US: readonly number[] = Object.freeze([
-    10_000, 20_000, 40_000, 60_000, 10_000, 20_000, 40_000, 60_000, 10_000,
-    20_000, 40_000, 60_000, 10_000, 20_000, 10_000, 20_000, 2500, 5000, 10_000,
-    20_000, 2500, 5000, 10_000, 20_000, 2500, 5000, 10_000, 20_000, 2500, 5000,
-    10_000, 20_000
-]);
+const AAC_SAMPLE_RATES: readonly number[] = [
+    96_000, 88_200, 64_000, 48_000, 44_100, 32_000, 24_000, 22_050, 16_000,
+    12_000, 11_025, 8000, 7350
+];
 
 export interface DhwaHeader {
     readonly channels: DhwaChannels;
@@ -154,9 +131,10 @@ export function encodeDhwaPacket(
 }
 
 /**
- * Decode one 24-byte DHWA audio packet from binary data.
+ * Decode one 24-byte DHWA audio packet from binary data without freezing on
+ * the audio hot path.
  * @param input - Raw ArrayBuffer or Uint8Array received from transport.
- * @returns Frozen decoded audio packet, or null when malformed or truncated.
+ * @returns Decoded audio packet, or null when malformed or truncated.
  */
 export function decodeDhwaPacket(
     input: ArrayBuffer | Uint8Array
@@ -199,7 +177,7 @@ export function decodeDhwaPacket(
         DHWA_HEADER_BYTES + payloadLen
     );
 
-    return Object.freeze({
+    return {
         channels: channelsByte,
         codec,
         flags,
@@ -208,7 +186,7 @@ export function decodeDhwaPacket(
         payload,
         payloadLen,
         sampleRate
-    });
+    };
 }
 
 /**
@@ -234,9 +212,9 @@ export function buildAacLcAudioSpecificConfig(
     sampleRate: number,
     channels: DhwaChannels
 ): Uint8Array<ArrayBuffer> | null {
-    const freqIdx = AAC_SAMPLE_RATE_INDEX.get(sampleRate);
+    const freqIdx = AAC_SAMPLE_RATES.indexOf(sampleRate);
 
-    if (freqIdx === undefined) {
+    if (freqIdx === -1) {
         return null;
     }
 
@@ -247,8 +225,8 @@ export function buildAacLcAudioSpecificConfig(
 }
 
 /**
- * Parse the RFC 6716 frame duration in microseconds from an Opus packet's
- * leading TOC byte (config = payload[0] >> 3).
+ * Parse the RFC 6716 Section 3.1 Table 2 frame duration in microseconds from
+ * an Opus packet's leading TOC byte (config = payload[0] >> 3).
  * @param payload - Raw encoded Opus frame bytes.
  * @returns Frame duration in microseconds (2500 to 60000), or null when empty.
  */
@@ -261,8 +239,17 @@ export function parseOpusTocFrameDurationUs(
         return null;
     }
 
-    return expectDefined(
-        OPUS_TOC_FRAME_DURATION_US[toc >> 3],
-        'opus toc duration'
-    );
+    const config = toc >> 3;
+
+    if (config >= 16) {
+        return 2500 << (config & 3);
+    }
+
+    if (config >= 12) {
+        return 10_000 << (config & 1);
+    }
+
+    const slot = config & 3;
+
+    return slot === 3 ? 60_000 : 10_000 << slot;
 }

@@ -106,17 +106,9 @@ export function buildAudioDecoderConfig(
     packet: DhwaPacket,
     description: Uint8Array | null
 ): StreamAudioDecoderConfigLike {
-    if (description === null) {
-        return {
-            codec: spec.codec,
-            numberOfChannels: packet.channels,
-            sampleRate: packet.sampleRate
-        };
-    }
-
     return {
         codec: spec.codec,
-        description,
+        ...(description === null ? {} : { description }),
         numberOfChannels: packet.channels,
         sampleRate: packet.sampleRate
     };

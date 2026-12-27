@@ -9,14 +9,14 @@ import type {
     VideoDecoderStatic
 } from './types';
 
-const VIDEO_CODECS = Object.freeze([
+const VIDEO_CODECS = [
     ['h264High', 'avc1.64002a'],
     ['h264Main', 'avc1.4d402a'],
     ['hevcMain', 'hvc1.1.6.L123.B0'],
     ['vp8', 'vp8'],
     ['vp9', 'vp09.00.41.08'],
     ['av1', 'av01.0.09M.08']
-] as const);
+] as const;
 
 interface AudioCase {
     readonly buildDescription?: () => Uint8Array<ArrayBuffer>;
@@ -25,32 +25,20 @@ interface AudioCase {
     readonly numberOfChannels: number;
 }
 
-const AUDIO_CODECS: readonly AudioCase[] = Object.freeze([
-    Object.freeze({
-        codec: 'mp4a.40.2',
-        name: 'aacStereo',
-        numberOfChannels: 2
-    }),
-    Object.freeze({
-        codec: 'mp4a.40.2',
-        name: 'aacSurround',
-        numberOfChannels: 6
-    }),
-    Object.freeze({
-        codec: 'opus',
-        name: 'opusStereo',
-        numberOfChannels: 2
-    }),
-    Object.freeze({
+const AUDIO_CODECS: readonly AudioCase[] = [
+    { codec: 'mp4a.40.2', name: 'aacStereo', numberOfChannels: 2 },
+    { codec: 'mp4a.40.2', name: 'aacSurround', numberOfChannels: 6 },
+    { codec: 'opus', name: 'opusStereo', numberOfChannels: 2 },
+    {
         buildDescription: (): Uint8Array<ArrayBuffer> =>
             buildOpusHead(OPUS_SURROUND_5_1),
         codec: 'opus',
         name: 'opusSurround',
         numberOfChannels: 6
-    })
-]);
+    }
+];
 
-const MSE_TYPES = Object.freeze([
+const MSE_TYPES = [
     ['h264High', 'video/mp4; codecs="avc1.64002a"'],
     ['h264Main', 'video/mp4; codecs="avc1.4d402a"'],
     ['hevcMain', 'video/mp4; codecs="hvc1.1.6.L123.B0"'],
@@ -60,10 +48,10 @@ const MSE_TYPES = Object.freeze([
     ['aacLc', 'audio/mp4; codecs="mp4a.40.2"'],
     ['opusWebm', 'audio/webm; codecs="opus"'],
     ['opusMp4', 'audio/mp4; codecs="opus"']
-] as const);
+] as const;
 
-const HD = Object.freeze({ bitrate: 20_000_000, height: 1080, width: 1920 });
-const UHD = Object.freeze({ bitrate: 40_000_000, height: 2160, width: 3840 });
+const HD = { bitrate: 20_000_000, height: 1080, width: 1920 };
+const UHD = { bitrate: 40_000_000, height: 2160, width: 3840 };
 
 interface DecodingSize {
     readonly bitrate: number;
@@ -80,7 +68,7 @@ type DecodingCase = readonly [
 
 const FIRST_WEBRTC_NAME = 'webrtcH264_1080p60';
 
-const INITIAL_DECODING_CASES: readonly DecodingCase[] = Object.freeze([
+const INITIAL_DECODING_CASES: readonly DecodingCase[] = [
     ['mseH264_1080p60', 'media-source', 'video/mp4; codecs="avc1.64002a"', HD],
     [
         'mseHevc_1080p60',
@@ -114,20 +102,20 @@ const INITIAL_DECODING_CASES: readonly DecodingCase[] = Object.freeze([
         UHD
     ],
     [FIRST_WEBRTC_NAME, 'webrtc', 'video/h264', HD]
-]);
+];
 
-const EXTRA_WEBRTC_DECODING_CASES: readonly DecodingCase[] = Object.freeze([
+const EXTRA_WEBRTC_DECODING_CASES: readonly DecodingCase[] = [
     ['webrtcH265_1080p60', 'webrtc', 'video/h265', HD],
     ['webrtcVp8_1080p60', 'webrtc', 'video/vp8', HD],
     ['webrtcVp9_1080p60', 'webrtc', 'video/vp9', HD],
     ['webrtcAv1_1080p60', 'webrtc', 'video/av1', HD]
-]);
+];
 
-const PLAY_TYPES = Object.freeze([
+const PLAY_TYPES = [
     ['h264Mp4', 'video/mp4; codecs="avc1.64002a"'],
     ['hevcMp4', 'video/mp4; codecs="hvc1.1.6.L123.B0"'],
     ['hls', 'application/vnd.apple.mpegurl']
-] as const);
+] as const;
 
 /**
  * Tell whether an optional probe cancel signal has already fired.
@@ -197,34 +185,16 @@ async function audioSupport(
 }
 
 /**
- * Pair a video codec name with its resolved `'no-preference'` and
- * `'prefer-hardware'` decoder answers.
- * @param name - Report key for this video codec.
- * @param anyPromise - Pending `'no-preference'` check.
- * @param hardwarePromise - Pending `'prefer-hardware'` check.
- * @returns Key-value entry preserving report key order.
+ * Pair a report key with an async probe value while preserving key order.
+ * @param name - Report key.
+ * @param valuePromise - Pending probe answer.
+ * @returns Key-value tuple.
  */
-async function videoCodecEntry(
+async function keyedEntry(
     name: string,
-    anyPromise: Promise<JsonValue>,
-    hardwarePromise: Promise<JsonValue>
+    valuePromise: Promise<JsonValue>
 ): Promise<readonly [string, JsonValue]> {
-    const [any, hardware] = await Promise.all([anyPromise, hardwarePromise]);
-
-    return [name, { any, hardware }];
-}
-
-/**
- * Pair an audio codec name with its resolved decoder answer.
- * @param name - Report key for this audio codec.
- * @param supportPromise - Pending audio support check.
- * @returns Key-value entry preserving report key order.
- */
-async function audioCodecEntry(
-    name: string,
-    supportPromise: Promise<JsonValue>
-): Promise<readonly [string, JsonValue]> {
-    return [name, await supportPromise];
+    return [name, await valuePromise];
 }
 
 /**
@@ -269,7 +239,19 @@ export async function collectWebCodecs(
             'prefer-hardware'
         );
 
-        videoTasks.push(videoCodecEntry(name, anyPromise, hardwarePromise));
+        videoTasks.push(
+            keyedEntry(
+                name,
+                (async (): Promise<JsonValue> => {
+                    const [any, hardware] = await Promise.all([
+                        anyPromise,
+                        hardwarePromise
+                    ]);
+
+                    return { any, hardware };
+                })()
+            )
+        );
     }
 
     const audioTasks: Promise<readonly [string, JsonValue]>[] = [];
@@ -281,7 +263,7 @@ export async function collectWebCodecs(
             }
 
             audioTasks.push(
-                audioCodecEntry(
+                keyedEntry(
                     audioCase.name,
                     audioSupport(AudioDecoder, audioCase)
                 )
@@ -293,7 +275,6 @@ export async function collectWebCodecs(
         Promise.all(videoTasks),
         Promise.all(audioTasks)
     ]);
-    const video: Record<string, JsonValue> = Object.fromEntries(videoEntries);
 
     return {
         audio:
@@ -301,7 +282,7 @@ export async function collectWebCodecs(
                 ? null
                 : Object.fromEntries(audioEntries),
         available: true,
-        video
+        video: Object.fromEntries(videoEntries)
     };
 }
 

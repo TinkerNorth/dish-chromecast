@@ -11,22 +11,30 @@ import type {
     CastSystemCallbacks
 } from './types';
 
-const UHD_CAN_DISPLAY_TYPES: readonly (readonly [string, string])[] =
-    Object.freeze([
-        ['video/mp4', 'avc1.640033'],
-        ['video/mp4', 'hev1.1.6.L150.B0'],
-        ['video/webm', 'vp09.00.51.08']
-    ]);
+const UHD_CAN_DISPLAY_TYPES: readonly (readonly [string, string])[] = [
+    ['video/mp4', 'avc1.640033'],
+    ['video/mp4', 'hev1.1.6.L150.B0'],
+    ['video/webm', 'vp09.00.51.08']
+];
+
+const HDR10_MIME = 'video/mp4; eotf=smpte2084';
+
+const HDR10_CAN_DISPLAY_TYPES: readonly (readonly [string, string])[] = [
+    [HDR10_MIME, 'hev1.2.4.L153.B0'],
+    [HDR10_MIME, 'hvc1.2.4.L153.B0']
+];
 
 /**
- * Read an explicit 4K flag from CAF's getDeviceCapabilities(), when exposed.
+ * Read a boolean capability flag from CAF's getDeviceCapabilities(), when exposed.
  * @param caf - Injected Google Cast CAF global namespace.
  * @param context - CAF receiver context.
+ * @param enumKey - Property name on cast.framework.system.DeviceCapabilities.
  * @returns True or false when a boolean capability flag exists, else null.
  */
-function read4kCapabilityFlag(
+function readCapabilityFlag(
     caf: CafGlobal,
-    context: CafContextLike
+    context: CafContextLike,
+    enumKey: string
 ): boolean | null {
     const caps = context.getDeviceCapabilities?.();
 
@@ -36,39 +44,74 @@ function read4kCapabilityFlag(
 
     const devCaps = caf.framework.system.DeviceCapabilities;
     const rawKey: unknown =
-        devCaps === undefined
-            ? undefined
-            : Reflect.get(devCaps, 'IS_4K_SUPPORTED');
-    const key = typeof rawKey === 'string' ? rawKey : 'is_4k_supported';
+        devCaps === undefined ? undefined : Reflect.get(devCaps, enumKey);
+    const key = typeof rawKey === 'string' ? rawKey : enumKey.toLowerCase();
     const value: unknown = Reflect.get(caps, key);
 
     return typeof value === 'boolean' ? value : null;
 }
 
 /**
- * Query Cast's native platform canDisplayType() at 3840x2160. CAF's
- * context.canDisplayType() returns true unconditionally outside Cast hardware
- * (when cast.__platform__.canDisplayType is absent), so this only queries when
- * the native platform hook exists.
+ * Query Cast's native platform canDisplayType() against candidate MIME/codec
+ * pairs. CAF's context.canDisplayType() returns true unconditionally outside
+ * Cast hardware (when cast.__platform__.canDisplayType is absent), so this
+ * only queries when the native platform hook exists.
  * @param caf - Injected Google Cast CAF global namespace.
  * @param context - CAF receiver context.
- * @returns True when the Cast platform reports 3840x2160 display support.
+ * @param types - Candidate [mimeType, codec] pairs.
+ * @param dims - Optional [width, height] pixel dimensions.
+ * @returns True when any candidate type is displayable on Cast hardware.
  */
-function canDisplay4k(caf: CafGlobal, context: CafContextLike): boolean {
+function canDisplayTypes(
+    caf: CafGlobal,
+    context: CafContextLike,
+    types: readonly (readonly [string, string])[],
+    dims?: readonly [number, number]
+): boolean {
     const platform: unknown = Reflect.get(caf, '__platform__');
-    const hasPlatform =
-        typeof platform === 'object' &&
-        platform !== null &&
-        typeof Reflect.get(platform, 'canDisplayType') === 'function';
     const check = context.canDisplayType;
 
-    if (!hasPlatform || check === undefined) {
+    if (
+        typeof platform !== 'object' ||
+        platform === null ||
+        typeof Reflect.get(platform, 'canDisplayType') !== 'function' ||
+        check === undefined
+    ) {
         return false;
     }
 
-    return UHD_CAN_DISPLAY_TYPES.some(([mime, codec]) =>
-        Reflect.apply(check, context, [mime, codec, 3840, 2160])
+    return types.some(([mime, codec]) =>
+        dims === undefined
+            ? check.call(context, mime, codec)
+            : check.call(context, mime, codec, dims[0], dims[1])
     );
+}
+
+/**
+ * Query one boolean Cast display capability, checking getDeviceCapabilities()
+ * first and falling back to Cast's native canDisplayType().
+ * @param caf - Injected Google Cast CAF global namespace.
+ * @param enumKey - DeviceCapabilities enum key.
+ * @param types - Native canDisplayType fallback candidates.
+ * @param dims - Optional [width, height] dimensions for canDisplayType.
+ * @returns True when supported, else false.
+ */
+function readCafDisplayCapability(
+    caf: CafGlobal,
+    enumKey: string,
+    types: readonly (readonly [string, string])[],
+    dims?: readonly [number, number]
+): boolean {
+    try {
+        const context = caf.framework.CastReceiverContext.getInstance();
+
+        return (
+            readCapabilityFlag(caf, context, enumKey) ??
+            canDisplayTypes(caf, context, types, dims)
+        );
+    } catch {
+        return false;
+    }
 }
 
 /**
@@ -79,13 +122,28 @@ function canDisplay4k(caf: CafGlobal, context: CafContextLike): boolean {
  * @returns True when 4K display support is reported, else false.
  */
 export function readCaf4kSupport(caf: CafGlobal): boolean {
-    try {
-        const context = caf.framework.CastReceiverContext.getInstance();
+    return readCafDisplayCapability(
+        caf,
+        'IS_4K_SUPPORTED',
+        UHD_CAN_DISPLAY_TYPES,
+        [3840, 2160]
+    );
+}
 
-        return read4kCapabilityFlag(caf, context) ?? canDisplay4k(caf, context);
-    } catch {
-        return false;
-    }
+/**
+ * Ask CAF whether the Cast device and connected display support 10-bit HDR10
+ * (PQ / BT.2020) output. Checks getDeviceCapabilities() for IS_HDR_SUPPORTED
+ * when exposed, then falls back to Cast's native canDisplayType() for HEVC
+ * Main 10 with SMPTE ST 2084 (PQ) transfer.
+ * @param caf - Injected Google Cast CAF global namespace.
+ * @returns True when HDR10 display support is reported, else false.
+ */
+export function readCafHdr10Support(caf: CafGlobal): boolean {
+    return readCafDisplayCapability(
+        caf,
+        'IS_HDR_SUPPORTED',
+        HDR10_CAN_DISPLAY_TYPES
+    );
 }
 
 /**

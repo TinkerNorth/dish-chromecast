@@ -26,6 +26,7 @@ export interface StreamStartRequest {
     readonly audioRender: WebCodecsAudioRenderMode;
     readonly dcAudio: boolean;
     readonly frameKeepalive: boolean;
+    readonly hdr10?: boolean;
     readonly hintMs: number | null;
     readonly mode: StreamMode;
     readonly onHealth: (health: StreamHealth) => void;
@@ -123,11 +124,17 @@ export interface StreamStagePort {
     readonly mountVideo: (muted: boolean) => StreamVideoHandle;
 }
 
+export interface StreamVideoFrameColorSpaceLike {
+    readonly primaries?: string | null;
+    readonly transfer?: string | null;
+}
+
 export interface StreamVideoFrameLike {
     readonly clone: () => StreamVideoFrameLike;
     readonly close: () => void;
     readonly codedHeight?: number | undefined;
     readonly codedWidth?: number | undefined;
+    readonly colorSpace?: StreamVideoFrameColorSpaceLike | undefined;
     readonly displayHeight: number;
     readonly displayWidth: number;
     readonly timestamp: number;
@@ -369,8 +376,16 @@ export type StreamPeerConnectionCtor = new (configuration: {
     readonly iceServers: readonly unknown[];
 }) => StreamPeerConnectionLike;
 
+export interface StreamVideoDecoderColorSpaceLike {
+    readonly fullRange: boolean;
+    readonly matrix: string;
+    readonly primaries: string;
+    readonly transfer: string;
+}
+
 export interface StreamVideoDecoderConfigLike {
     readonly codec: string;
+    readonly colorSpace?: StreamVideoDecoderColorSpaceLike;
     readonly description?: Uint8Array;
     readonly hardwareAcceleration?: string;
     readonly optimizeForLatency?: boolean;
@@ -485,7 +500,8 @@ export interface StreamAudioBufferSourceNodeLike {
     readonly connect: (destination: unknown) => void;
     readonly disconnect: () => void;
     onended: ((this: StreamAudioBufferSourceNodeLike) => void) | null;
-    readonly start: (when?: number) => void;
+    readonly playbackRate: { value: number };
+    readonly start: (when?: number, offset?: number, duration?: number) => void;
     readonly stop: () => void;
 }
 

@@ -36,6 +36,7 @@ export interface ProbeWaiter {
 export interface StreamSessionState {
     readonly captureStrategy: CaptureStrategy | null;
     readonly generation: number;
+    readonly hdr10: boolean;
     readonly mode: StreamMode;
     readonly overlay: StreamOverlayMode;
     readonly ownerId: string;
@@ -121,16 +122,15 @@ export type ReceiverWorkEvent =
 
 export type ReceiverEvent = ReceiverSystemEvent | ReceiverWorkEvent;
 
-const WORK_EVENT_TYPES: Readonly<Record<ReceiverWorkEvent['type'], true>> =
-    Object.freeze({
-        ProbeFailed: true,
-        ProbeSucceeded: true,
-        StreamHealthChanged: true,
-        StreamRendering: true,
-        StreamStallTimedOut: true,
-        StreamStartFailed: true,
-        StreamStartTimedOut: true
-    });
+const WORK_EVENT_TYPES: Readonly<Record<ReceiverWorkEvent['type'], true>> = {
+    ProbeFailed: true,
+    ProbeSucceeded: true,
+    StreamHealthChanged: true,
+    StreamRendering: true,
+    StreamStallTimedOut: true,
+    StreamStartFailed: true,
+    StreamStartTimedOut: true
+};
 
 /**
  * Tell a probe or stream event from one about the receiver and its senders.
@@ -206,6 +206,7 @@ export type ReceiverStreamEffect =
     | {
           readonly captureStrategy: CaptureStrategy | null;
           readonly generation: number;
+          readonly hdr10: boolean;
           readonly mode: Exclude<StreamOverlayMode, 'off'>;
           readonly type: 'StartOverlay';
       }
@@ -224,7 +225,7 @@ export type ReceiverEffect = ReceiverCoreEffect | ReceiverStreamEffect;
 
 const STREAM_EFFECT_TYPES: Readonly<
     Record<ReceiverStreamEffect['type'], true>
-> = Object.freeze({
+> = {
     AddIceCandidate: true,
     ApplyAnswer: true,
     ReplyMetrics: true,
@@ -233,7 +234,7 @@ const STREAM_EFFECT_TYPES: Readonly<
     StartStream: true,
     StopOverlay: true,
     StopStream: true
-});
+};
 
 /**
  * Tell a stream engine or HUD effect from the rest.
@@ -251,7 +252,7 @@ export interface Reduction {
     readonly state: ReceiverState;
 }
 
-const NO_WAITERS: readonly ProbeWaiter[] = Object.freeze([]);
+export const NO_WAITERS: readonly ProbeWaiter[] = Object.freeze([]);
 
 export const INITIAL_RECEIVER_STATE: ReceiverState = Object.freeze({
     cachedReport: null,

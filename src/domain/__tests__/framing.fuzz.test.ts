@@ -203,7 +203,7 @@ describe('binary DataChannel framing seeded fuzzing', () => {
     });
 
     test.each(SEEDS)(
-        'DHWC chunks decode to null or a frozen, in-bounds, re-encodable chunk (seed %i)',
+        'DHWC chunks decode to null or an in-bounds, re-encodable chunk (seed %i)',
         (seed) => {
             const prng = createPrng(seed);
 
@@ -216,7 +216,6 @@ describe('binary DataChannel framing seeded fuzzing', () => {
                     continue;
                 }
 
-                expect(Object.isFrozen(chunk), label).toBe(true);
                 expect(chunk.chunkIdx, label).toBeLessThan(chunk.chunkCount);
                 expect(Number.isFinite(chunk.hostDrawMs), label).toBe(true);
                 expect(chunk.payload.byteLength, label).toBe(chunk.payloadLen);
@@ -233,7 +232,7 @@ describe('binary DataChannel framing seeded fuzzing', () => {
     );
 
     test.each(SEEDS)(
-        'DHWA packets decode to null or a frozen packet with a valid layout (seed %i)',
+        'DHWA packets decode to null or a packet with a valid layout (seed %i)',
         (seed) => {
             const prng = createPrng(seed);
 
@@ -246,7 +245,6 @@ describe('binary DataChannel framing seeded fuzzing', () => {
                     continue;
                 }
 
-                expect(Object.isFrozen(packet), label).toBe(true);
                 expect([2, 6], label).toContain(packet.channels);
                 expect(packet.sampleRate, label).toBeGreaterThanOrEqual(8000);
                 expect(packet.sampleRate, label).toBeLessThanOrEqual(48_000);
@@ -264,7 +262,7 @@ describe('binary DataChannel framing seeded fuzzing', () => {
     );
 
     test.each(SEEDS)(
-        'DHPP clock packets decode to null or a frozen finite PING/PONG (seed %i)',
+        'DHPP clock packets decode to null or a finite PING/PONG (seed %i)',
         (seed) => {
             const prng = createPrng(seed);
 
@@ -280,7 +278,6 @@ describe('binary DataChannel framing seeded fuzzing', () => {
                 expect(input.byteLength, label).toBeGreaterThanOrEqual(
                     DHPP_PACKET_BYTES
                 );
-                expect(Object.isFrozen(packet), label).toBe(true);
                 expect([DHPP_KIND_PING, DHPP_KIND_PONG], label).toContain(
                     packet.kind
                 );
@@ -334,7 +331,7 @@ describe('binary DataChannel framing seeded fuzzing', () => {
 
                 const drops = reassembler.drainDrops();
 
-                expect(Object.isFrozen(drops), label).toBe(true);
+                expect(Array.isArray(drops), label).toBe(true);
                 expect(
                     reassembler.droppedIncomplete(),
                     label
@@ -342,7 +339,7 @@ describe('binary DataChannel framing seeded fuzzing', () => {
                 lastDropped = reassembler.droppedIncomplete();
 
                 if (frame !== null) {
-                    expect(Object.isFrozen(frame), label).toBe(true);
+                    expect(frame.payload, label).toBeInstanceOf(Uint8Array);
                 }
             }
         }

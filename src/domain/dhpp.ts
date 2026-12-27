@@ -89,7 +89,7 @@ export function encodeClockPacket(
 /**
  * Decode one 32-byte DHPP clock PING or PONG packet.
  * @param input - Raw ArrayBuffer or Uint8Array.
- * @returns Frozen clock packet, or null when malformed or truncated.
+ * @returns Decoded clock packet, or null when malformed or truncated.
  */
 export function decodeClockPacket(
     input: ArrayBuffer | Uint8Array
@@ -123,12 +123,12 @@ export function decodeClockPacket(
         return null;
     }
 
-    return Object.freeze({
+    return {
         clientT0Ms,
         hostNowMs,
         kind: kindByte,
         seq
-    });
+    };
 }
 
 /**
@@ -197,13 +197,13 @@ export function createClockSync(windowSize = 16): ClockSyncTracker {
 
             const clientMidMs = (clientT0Ms + clientT1Ms) * 0.5;
             const offsetMs = clientMidMs - hostNowMs;
-            const sample: ClockSample = Object.freeze({
+            const sample: ClockSample = {
                 clientT0Ms,
                 clientT1Ms,
                 hostNowMs,
                 offsetMs,
                 rttMs
-            });
+            };
 
             if (samples.length < limit) {
                 samples.push(sample);

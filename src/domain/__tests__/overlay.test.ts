@@ -31,6 +31,7 @@ const BASE_WC_METRICS: WebCodecsDcMetrics = {
     framesDecoded: 120,
     framesDropped: 1,
     frameWidth: 3840,
+    hdr10: false,
     keyframeRequests: 2,
     present: 'immediate',
     presentE2eP50Ms: 14.4,
@@ -73,6 +74,7 @@ const BASE_WEBRTC_METRICS: WebRtcMediaMetrics = {
     framesDropped: 2,
     framesReceived: 302,
     frameWidth: 2560,
+    hdr10: false,
     jbDelayMs: 6.2,
     playbackDropped: 0,
     playbackTotal: 300,
@@ -505,5 +507,84 @@ describe('buildOverlayViewModel', () => {
                 'mirror'
             ).badges
         ).toEqual(['WEBRTC', 'VIDEO', 'H264 \u00b7 Mirror', '1440p']);
+    });
+
+    test('surfaces HDR10 badge across pending, webcodecs-dc and webrtc-media views while remaining hidden when off', () => {
+        expect(
+            buildOverlayViewModel(
+                'off',
+                {
+                    metrics: { ...BASE_WC_METRICS, hdr10: true },
+                    mode: 'webcodecs-dc',
+                    state: 'connected'
+                },
+                0,
+                'virtual',
+                true
+            ).phase
+        ).toBe('hidden');
+
+        expect(
+            buildOverlayViewModel(
+                'pinned',
+                { metrics: null, mode: 'webcodecs-dc', state: 'connecting' },
+                0,
+                null,
+                true
+            ).badges
+        ).toEqual(['WC-DC', 'HDR10']);
+
+        expect(
+            buildOverlayViewModel(
+                'pinned',
+                {
+                    metrics: {
+                        ...BASE_WC_METRICS,
+                        codec: 'hevc_avcc',
+                        hdr10: true
+                    },
+                    mode: 'webcodecs-dc',
+                    state: 'connected'
+                },
+                0,
+                'virtual',
+                false
+            ).badges
+        ).toEqual([
+            'WC-DC U',
+            'WEBGL2',
+            'HEVC \u00b7 Virtual',
+            '4K \u00b7 HDR10'
+        ]);
+
+        expect(
+            buildOverlayViewModel(
+                'pinned',
+                {
+                    metrics: {
+                        ...BASE_WC_METRICS,
+                        frameHeight: null,
+                        frameWidth: null
+                    },
+                    mode: 'webcodecs-dc',
+                    state: 'connected'
+                },
+                0,
+                null,
+                true
+            ).badges
+        ).toEqual(['WC-DC U', 'WEBGL2', 'H264', 'HDR10']);
+
+        expect(
+            buildOverlayViewModel(
+                'pinned',
+                {
+                    metrics: { ...BASE_WEBRTC_METRICS, hdr10: true },
+                    mode: 'webrtc-media',
+                    state: 'connected'
+                },
+                0
+            ).badges
+        ).toEqual(['WEBRTC', 'VIDEO', 'H264', '1440p \u00b7 HDR10']);
     });
 });

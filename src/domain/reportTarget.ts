@@ -55,6 +55,15 @@ export function isPrivateIpv4(host: string): boolean {
 }
 
 /**
+ * Build a frozen refusal result for parseReportTarget.
+ * @param reason - Human-readable refusal reason.
+ * @returns Frozen refused ReportTarget.
+ */
+function refuseTarget(reason: string): ReportTarget {
+    return Object.freeze({ ok: false, reason });
+}
+
+/**
  * Validate the address a probe report is sent to. Only canonical plain HTTP
  * URLs targeting a private IPv4 address with an exact /result path and no
  * credentials, query, fragment or non-canonical encoding are accepted, so the
@@ -72,11 +81,11 @@ export function parseReportTarget(raw: string | null): ReportTarget | null {
     try {
         url = new URL(raw);
     } catch {
-        return Object.freeze({ ok: false, reason: 'it is not a URL' });
+        return refuseTarget('it is not a URL');
     }
 
     if (url.protocol !== 'http:') {
-        return Object.freeze({ ok: false, reason: 'it must use http' });
+        return refuseTarget('it must use http');
     }
 
     if (
@@ -84,38 +93,25 @@ export function parseReportTarget(raw: string | null): ReportTarget | null {
         url.password !== '' ||
         AUTHORITY_CREDENTIALS_PATTERN.test(raw)
     ) {
-        return Object.freeze({
-            ok: false,
-            reason: 'it must not carry credentials'
-        });
+        return refuseTarget('it must not carry credentials');
     }
 
     if (!isPrivateIpv4(url.hostname)) {
-        return Object.freeze({
-            ok: false,
-            reason: 'it must be a private IPv4 address'
-        });
+        return refuseTarget('it must be a private IPv4 address');
     }
 
     if (url.pathname !== REPORT_PATH) {
-        return Object.freeze({
-            ok: false,
-            reason: `its path must be exactly ${REPORT_PATH}`
-        });
+        return refuseTarget(`its path must be exactly ${REPORT_PATH}`);
     }
 
     if (raw.includes('?') || raw.includes('#')) {
-        return Object.freeze({
-            ok: false,
-            reason: 'it must not carry a query or fragment'
-        });
+        return refuseTarget('it must not carry a query or fragment');
     }
 
     if (!CANONICAL_TARGET_PATTERN.test(raw)) {
-        return Object.freeze({
-            ok: false,
-            reason: `it must be a canonical http://<private-ipv4>[:port]${REPORT_PATH} URL`
-        });
+        return refuseTarget(
+            `it must be a canonical http://<private-ipv4>[:port]${REPORT_PATH} URL`
+        );
     }
 
     return Object.freeze({

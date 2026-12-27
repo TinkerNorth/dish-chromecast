@@ -39,6 +39,7 @@ function buildDcMetrics(ctx: DcContext): WebCodecsDcMetrics {
         framesDecoded: state.framesDecoded,
         framesDropped,
         frameWidth: state.frameWidth,
+        hdr10: state.hdr10,
         keyframeRequests: ctx.keyframeGate.count(),
         present: request.present,
         presentE2eP50Ms: presentStats.p50,

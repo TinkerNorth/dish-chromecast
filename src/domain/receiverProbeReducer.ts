@@ -1,6 +1,7 @@
 import type { ErrorCode, OutgoingMessage } from './protocol';
 import {
     MAX_PROBE_WAITERS,
+    NO_WAITERS,
     reduction,
     withState,
     type ProbeWaiter,
@@ -124,7 +125,7 @@ export function reduceProbeSucceeded(
         withState(state, {
             cachedReport: healthy ? report : state.cachedReport,
             probe: 'idle',
-            probeWaiters: Object.freeze([])
+            probeWaiters: NO_WAITERS
         }),
         answerWaiters(state.probeWaiters, (requestId) => ({
             report,
@@ -149,7 +150,7 @@ export function reduceProbeFailed(
     }
 
     return reduction(
-        withState(state, { probe: 'idle', probeWaiters: Object.freeze([]) }),
+        withState(state, { probe: 'idle', probeWaiters: NO_WAITERS }),
         answerWaiters(state.probeWaiters, (requestId) => ({
             code: 'probe-failed',
             message,

@@ -256,7 +256,8 @@ describe('parseCommand', () => {
                 captureStrategy: null,
                 dcAudio: false,
                 frameKeepalive: false,
-                hintMs: null,
+                hdr10: false,
+                hintMs: 0,
                 mode: 'webrtc-media',
                 overlay: 'off',
                 present: 'immediate',
@@ -281,7 +282,8 @@ describe('parseCommand', () => {
                 captureStrategy: 'virtual',
                 dcAudio: true,
                 frameKeepalive: true,
-                hintMs: 0,
+                hdr10: true,
+                hintMs: 40,
                 mode: 'webrtc-media',
                 overlay: 'intro',
                 present: 'raf',
@@ -297,7 +299,8 @@ describe('parseCommand', () => {
                 captureStrategy: 'virtual',
                 dcAudio: true,
                 frameKeepalive: true,
-                hintMs: 0,
+                hdr10: true,
+                hintMs: 40,
                 mode: 'webrtc-media',
                 overlay: 'intro',
                 present: 'raf',
@@ -324,7 +327,8 @@ describe('parseCommand', () => {
                 captureStrategy: 'mirror',
                 dcAudio: false,
                 frameKeepalive: false,
-                hintMs: null,
+                hdr10: false,
+                hintMs: 0,
                 mode: 'webrtc-media',
                 overlay: 'off',
                 present: 'immediate',
@@ -344,6 +348,7 @@ describe('parseCommand', () => {
                 captureStrategy: null,
                 dcAudio: null,
                 frameKeepalive: null,
+                hdr10: null,
                 hintMs: null,
                 mode: 'webcodecs-dc',
                 overlay: null,
@@ -360,7 +365,8 @@ describe('parseCommand', () => {
                 captureStrategy: null,
                 dcAudio: false,
                 frameKeepalive: false,
-                hintMs: null,
+                hdr10: false,
+                hintMs: 0,
                 mode: 'webcodecs-dc',
                 overlay: 'off',
                 present: 'immediate',
@@ -396,7 +402,8 @@ describe('parseCommand', () => {
                     captureStrategy: null,
                     dcAudio: false,
                     frameKeepalive: false,
-                    hintMs: null,
+                    hdr10: false,
+                    hintMs: 0,
                     mode: 'webcodecs-dc',
                     overlay: 'pinned',
                     present: 'immediate',
@@ -578,6 +585,31 @@ describe('parseCommand', () => {
             error: 'captureStrategy must be virtual or mirror',
             ok: false,
             requestId: 'cs1'
+        });
+        expect(
+            parseCommand({
+                hdr10: 'pq',
+                mode: 'webcodecs-dc',
+                requestId: 'hdr1',
+                type: 'STREAM_START'
+            })
+        ).toEqual({
+            error: 'hdr10 must be a boolean',
+            ok: false,
+            requestId: 'hdr1'
+        });
+        expect(
+            parseCommand({
+                audio: 'bad',
+                hdr10: 'bad',
+                mode: 'webcodecs-dc',
+                requestId: 'multi1',
+                type: 'STREAM_START'
+            })
+        ).toEqual({
+            error: 'audio must be a boolean',
+            ok: false,
+            requestId: 'multi1'
         });
     });
 

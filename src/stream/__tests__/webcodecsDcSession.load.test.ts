@@ -35,7 +35,7 @@ const TIGHT: WorldOptions = {
 };
 
 /**
- * Find the longest time without a break in which three or more frames waited.
+ * Find the longest time without a break in which four or more frames waited.
  * @param waiting - How many waited in each millisecond.
  * @returns The time in milliseconds.
  */
@@ -44,7 +44,7 @@ function longestLag(waiting: readonly number[]): number {
     let sofar = 0;
 
     for (const count of waiting) {
-        sofar = count >= 3 ? sofar + 1 : 0;
+        sofar = count >= 4 ? sofar + 1 : 0;
         longest = Math.max(longest, sofar);
     }
 
@@ -93,12 +93,12 @@ describe('webcodecs-dc: a decoder that takes frames and gives none back', () => 
 });
 
 describe('webcodecs-dc: a decoder no faster than the stream', () => {
-    test('is behind a slow keyframe for little more than a second at a time', async () => {
+    test('sheds backlog within the decode-driven low-latency lag cap', async () => {
         const world = await startWorld(TIGHT);
         const waiting = await world.run(12_000);
 
-        expect(Math.max(...waiting)).toBe(30);
-        expect(longestLag(waiting)).toBeLessThan(1500);
+        expect(Math.max(...waiting)).toBeLessThanOrEqual(28);
+        expect(longestLag(waiting)).toBeLessThan(600);
     });
 
     test('is never behind by more than a frame when the sender waits for its link', async () => {

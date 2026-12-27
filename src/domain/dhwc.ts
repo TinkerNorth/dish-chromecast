@@ -1,5 +1,6 @@
 import {
     asByteView,
+    EMPTY_BYTES,
     hasHeaderMagic,
     readFloat64Le,
     readUint32Le,
@@ -100,12 +101,16 @@ const CODEC_TABLE: ReadonlyMap<number, DhwcCodecSpec> = new Map<
     )
 ]);
 
-const CODEC_FALLBACKS: Record<DhwcCodecFamily, readonly string[]> =
-    Object.freeze({
-        avc: Object.freeze(['avc1.640034', 'avc1.64002a']),
-        hevc: Object.freeze(['hvc1.1.6.L153.B0', 'hvc1.1.6.L120.90']),
-        vp9: Object.freeze(['vp09.00.51.08', 'vp09.00.41.08'])
-    });
+const CODEC_FALLBACKS: Record<DhwcCodecFamily, readonly string[]> = {
+    avc: ['avc1.640034', 'avc1.64002a'],
+    hevc: ['hvc1.1.6.L153.B0', 'hvc1.1.6.L120.90'],
+    vp9: ['vp09.00.51.08', 'vp09.00.41.08']
+};
+
+const HEVC_HDR10_FALLBACKS: readonly string[] = [
+    'hvc1.2.4.L153.B0',
+    'hvc1.2.4.L120.90'
+];
 
 export interface DhwcChunkHeader {
     readonly chunkCount: number;
@@ -119,6 +124,17 @@ export interface DhwcChunkHeader {
 export interface DhwcChunkMessage extends DhwcChunkHeader {
     readonly payload: Uint8Array;
     readonly payloadLen: number;
+}
+
+export interface MutableDhwcChunkMessage {
+    chunkCount: number;
+    chunkIdx: number;
+    codec: number;
+    flags: number;
+    frameId: number;
+    hostDrawMs: number;
+    payload: Uint8Array;
+    payloadLen: number;
 }
 
 export interface DhwcFrame {
@@ -234,35 +250,39 @@ function parseExactDhwcCodec(
 
 /**
  * Derive ordered WebCodecs VideoDecoder codec candidates for an DHWC stream:
- * exact profile/level parsed from avcC/hvcC when available, followed by
- * 4K60-capable levels and then 1080p60 fallback levels.
+ * exact profile/level parsed from avcC/hvcC when available, optional 10-bit
+ * HEVC Main 10 candidates when HDR10 is requested, followed by 4K60-capable
+ * levels and then 1080p60 fallback levels.
  * @param spec - DHWC video codec specification.
  * @param description - Optional avcC or hvcC configuration record bytes.
+ * @param hdr10 - Whether 10-bit HDR10 (PQ/BT.2020) was negotiated.
  * @returns Frozen deduplicated array of candidate codec strings.
  */
 export function deriveDhwcCodecCandidates(
     spec: DhwcCodecSpec,
-    description: Uint8Array | null = null
+    description: Uint8Array | null = null,
+    hdr10 = false
 ): readonly string[] {
-    const candidates: string[] = [];
-    const add = (codec: string): void => {
-        if (!candidates.includes(codec)) {
-            candidates.push(codec);
-        }
-    };
+    const candidates = new Set<string>();
     const exact = parseExactDhwcCodec(spec, description);
 
     if (exact !== null) {
-        add(exact);
+        candidates.add(exact);
+    }
+
+    if (hdr10 && spec.family === 'hevc') {
+        for (const fallback of HEVC_HDR10_FALLBACKS) {
+            candidates.add(fallback);
+        }
     }
 
     for (const fallback of CODEC_FALLBACKS[spec.family]) {
-        add(fallback);
+        candidates.add(fallback);
     }
 
-    add(spec.codec);
+    candidates.add(spec.codec);
 
-    return Object.freeze(candidates);
+    return Object.freeze([...candidates]);
 }
 
 /**
@@ -298,13 +318,16 @@ export function encodeDhwcChunk(
 }
 
 /**
- * Decode one 24-byte DHWC chunk message from binary data.
+ * Decode one 24-byte DHWC chunk message directly into a caller-owned record
+ * to avoid per-chunk object allocation on the 60 fps hot path.
  * @param input - Raw ArrayBuffer or Uint8Array received from transport.
- * @returns Frozen decoded chunk, or null when malformed or truncated.
+ * @param out - Mutable destination record populated on success.
+ * @returns True when valid and written to out, false when malformed or truncated.
  */
-export function decodeDhwcChunk(
-    input: ArrayBuffer | Uint8Array
-): DhwcChunkMessage | null {
+export function decodeDhwcChunkInto(
+    input: ArrayBuffer | Uint8Array,
+    out: MutableDhwcChunkMessage
+): boolean {
     const bytes = asByteView(input);
 
     if (
@@ -317,7 +340,7 @@ export function decodeDhwcChunk(
             DHWC_MAGIC_3
         )
     ) {
-        return null;
+        return false;
     }
 
     const codec = readUint8(bytes, 4);
@@ -334,24 +357,45 @@ export function decodeDhwcChunk(
         DHWC_HEADER_BYTES + payloadLen > bytes.byteLength ||
         !Number.isFinite(hostDrawMs)
     ) {
-        return null;
+        return false;
     }
 
-    const payload = bytes.subarray(
+    out.chunkCount = chunkCount;
+    out.chunkIdx = chunkIdx;
+    out.codec = codec;
+    out.flags = flags;
+    out.frameId = frameId;
+    out.hostDrawMs = hostDrawMs;
+    out.payload = bytes.subarray(
         DHWC_HEADER_BYTES,
         DHWC_HEADER_BYTES + payloadLen
     );
+    out.payloadLen = payloadLen;
 
-    return Object.freeze({
-        chunkCount,
-        chunkIdx,
-        codec,
-        flags,
-        frameId,
-        hostDrawMs,
-        payload,
-        payloadLen
-    });
+    return true;
+}
+
+/**
+ * Decode one 24-byte DHWC chunk message from binary data without freezing on
+ * the video hot path.
+ * @param input - Raw ArrayBuffer or Uint8Array received from transport.
+ * @returns Decoded chunk, or null when malformed or truncated.
+ */
+export function decodeDhwcChunk(
+    input: ArrayBuffer | Uint8Array
+): DhwcChunkMessage | null {
+    const out: MutableDhwcChunkMessage = {
+        chunkCount: 0,
+        chunkIdx: 0,
+        codec: 0,
+        flags: 0,
+        frameId: 0,
+        hostDrawMs: 0,
+        payload: EMPTY_BYTES,
+        payloadLen: 0
+    };
+
+    return decodeDhwcChunkInto(input, out) ? out : null;
 }
 
 /**

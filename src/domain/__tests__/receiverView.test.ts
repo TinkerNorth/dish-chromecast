@@ -198,6 +198,31 @@ describe('receiver view: the status senders are told', () => {
         expect(Object.isFrozen(live)).toBe(true);
         expect(Object.isFrozen(live.stream)).toBe(true);
         expect(deriveStatus(stalledState()).stream?.stage).toBe('stalled');
+
+        const hdrState = run(readyState(), [
+            received('s1', {
+                audio: false,
+                audioRender: 'auto',
+                captureStrategy: null,
+                dcAudio: false,
+                frameKeepalive: false,
+                hdr10: true,
+                hintMs: 0,
+                mode: 'webcodecs-dc',
+                overlay: 'off',
+                present: 'immediate',
+                render: 'auto',
+                requestId: 'r-hdr',
+                type: 'STREAM_START',
+                unorderedVideo: false,
+                videoSyncDelayMs: 0
+            })
+        ]).state;
+        const hdrStatus = deriveStatus(hdrState);
+
+        expect(hdrStatus.stream).toMatchObject({ hdr10: true });
+        expect(sameStatus(live, hdrStatus)).toBe(false);
+
         expect(failed).toEqual({
             phase: 'ready',
             stream: null,
@@ -258,7 +283,8 @@ describe('receiver view: the status senders are told', () => {
                             captureStrategy: 'virtual',
                             dcAudio: false,
                             frameKeepalive: false,
-                            hintMs: null,
+                            hdr10: false,
+                            hintMs: 0,
                             mode: 'webcodecs-dc',
                             overlay: 'off',
                             present: 'immediate',

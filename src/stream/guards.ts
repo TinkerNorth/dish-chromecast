@@ -22,11 +22,10 @@ import type {
 
 const GPU_RENDER_ATTACHMENT_FALLBACK = 0x10;
 
-const WEBGL2_METHODS = Object.freeze(
+const WEBGL2_METHODS =
     'activeTexture attachShader bindTexture bindVertexArray compileShader createProgram createShader createTexture createVertexArray deleteProgram deleteShader deleteTexture deleteVertexArray drawArrays getExtension getProgramInfoLog getProgramParameter getShaderInfoLog getShaderParameter getUniformLocation isContextLost linkProgram shaderSource texImage2D texParameteri uniform1i useProgram viewport'.split(
         ' '
-    )
-);
+    );
 
 /**
  * Build the error for something this device cannot do. It carries the
@@ -63,22 +62,14 @@ export function hasMethod(value: unknown, name: string): boolean {
 }
 
 /**
- * Tell whether an unknown value is a callable function.
- * @param value - Candidate value.
- * @returns True when typeof value === 'function'.
- */
-function isFunction(value: unknown): value is (...args: never[]) => unknown {
-    return typeof value === 'function';
-}
-
-/**
  * Tell whether a value is a WebCodecs decoder static constructor.
  * @param value - Candidate value.
  * @returns True when callable and exposes isConfigSupported.
  */
 function isDecoderStatic(value: unknown): boolean {
     return (
-        isFunction(value) && isFunction(Reflect.get(value, 'isConfigSupported'))
+        typeof value === 'function' &&
+        typeof Reflect.get(value, 'isConfigSupported') === 'function'
     );
 }
 
@@ -90,7 +81,7 @@ function isDecoderStatic(value: unknown): boolean {
 export function isPeerConnectionCtor(
     value: unknown
 ): value is StreamPeerConnectionCtor {
-    return isFunction(value);
+    return typeof value === 'function';
 }
 
 /**
@@ -101,7 +92,7 @@ export function isPeerConnectionCtor(
 export function isMediaStreamCtor(
     value: unknown
 ): value is StreamMediaStreamCtor {
-    return isFunction(value);
+    return typeof value === 'function';
 }
 
 /**
@@ -123,7 +114,7 @@ export function isVideoDecoderStatic(
 export function isEncodedVideoChunkCtor(
     value: unknown
 ): value is StreamEncodedVideoChunkCtor {
-    return isFunction(value);
+    return typeof value === 'function';
 }
 
 /**
@@ -132,7 +123,7 @@ export function isEncodedVideoChunkCtor(
  * @returns True when callable.
  */
 export function isMstgCtor(value: unknown): value is StreamMstgCtor {
-    return isFunction(value);
+    return typeof value === 'function';
 }
 
 /**
@@ -154,7 +145,7 @@ export function isAudioDecoderStatic(
 export function isEncodedAudioChunkCtor(
     value: unknown
 ): value is StreamEncodedAudioChunkCtor {
-    return isFunction(value);
+    return typeof value === 'function';
 }
 
 /**
@@ -165,7 +156,7 @@ export function isEncodedAudioChunkCtor(
 export function isAudioContextCtor(
     value: unknown
 ): value is StreamAudioContextCtor {
-    return isFunction(value);
+    return typeof value === 'function';
 }
 
 /**
@@ -174,7 +165,7 @@ export function isAudioContextCtor(
  * @returns True when callable.
  */
 export function isAudioMstgCtor(value: unknown): value is StreamAudioMstgCtor {
-    return isFunction(value);
+    return typeof value === 'function';
 }
 
 /**
@@ -334,6 +325,26 @@ export async function probeWebGpuAdapter(
 }
 
 /**
+ * Best-effort property assignment on an RTCRtpReceiver when the property exists.
+ * @param receiver - Audio or video RTCRtpReceiver.
+ * @param property - Latency hint property name.
+ * @param value - Value to assign.
+ */
+function trySetReceiverHint(
+    receiver: StreamRtpReceiverLike,
+    property: string,
+    value: number
+): void {
+    if (property in receiver) {
+        try {
+            Reflect.set(receiver, property, value);
+        } catch {
+            // Ignore unsupported value ranges on older WebRTC stacks.
+        }
+    }
+}
+
+/**
  * Apply optional playoutDelayHint (seconds) and jitterBufferTarget (ms) to an
  * audio or video RTCRtpReceiver when those properties exist on the runtime.
  * @param receiver - Audio or video RTCRtpReceiver.
@@ -347,21 +358,8 @@ export function applyReceiverLatencyHint(
         return;
     }
 
-    if ('playoutDelayHint' in receiver) {
-        try {
-            Reflect.set(receiver, 'playoutDelayHint', hintMs / 1000);
-        } catch {
-            // Ignore unsupported value ranges on older WebRTC stacks.
-        }
-    }
-
-    if ('jitterBufferTarget' in receiver) {
-        try {
-            Reflect.set(receiver, 'jitterBufferTarget', hintMs);
-        } catch {
-            // Ignore unsupported value ranges on older WebRTC stacks.
-        }
-    }
+    trySetReceiverHint(receiver, 'playoutDelayHint', hintMs / 1000);
+    trySetReceiverHint(receiver, 'jitterBufferTarget', hintMs);
 }
 
 /**
