@@ -151,6 +151,7 @@ describe('collectScreen', () => {
             devicePixelRatio: 2,
             display: {
                 hdr: true,
+                hdr10: false,
                 p3: true,
                 rec2020: false,
                 videoHdr: true

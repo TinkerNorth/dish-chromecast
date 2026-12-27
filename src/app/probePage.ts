@@ -5,9 +5,14 @@ import {
     parseReportTarget,
     type EncodedReport
 } from '../domain/reportTarget';
-import type { ProbeRunner } from '../probe/runProbe';
+import { encodeReport } from '../probe/encodeReport';
+import { createBrowserProbeRunner, type ProbeRunner } from '../probe/runProbe';
 import { summarizeOutcome } from '../probe/summary';
-import type { ProbeScreenRenderer } from '../ui/probeScreen';
+import type { ProbeScope } from '../probe/types';
+import {
+    createProbeScreenRenderer,
+    type ProbeScreenRenderer
+} from '../ui/probeScreen';
 
 export interface PageLocation {
     readonly replace: (url: string) => void;
@@ -71,5 +76,43 @@ export async function runProbePage(deps: ProbePageDependencies): Promise<void> {
         deps.renderer.setStatus(
             `Done, but the report could not be sent: ${describeError(error)}`
         );
+    }
+}
+
+export interface ProbePageScope extends ProbeScope {
+    readonly location: PageLocation;
+}
+
+/**
+ * Boot the standalone probe page against the browser window and document,
+ * reporting any fatal error on screen.
+ * @param scope - Browser window scope.
+ * @param doc - Page document.
+ * @param version - Receiver version string.
+ * @param encodeUtf8 - UTF-8 encoder function.
+ * @returns A promise that settles once probing finishes or fails.
+ */
+export async function bootProbePage(
+    scope: ProbePageScope,
+    doc: Document,
+    version: string,
+    encodeUtf8: (text: string) => Uint8Array<ArrayBuffer>
+): Promise<void> {
+    const renderer = createProbeScreenRenderer(doc);
+
+    try {
+        await runProbePage({
+            encode: async (report) =>
+                encodeReport(report, {
+                    CompressionStream: scope.CompressionStream,
+                    encodeUtf8
+                }),
+            location: scope.location,
+            renderer,
+            runProbe: createBrowserProbeRunner(scope, version),
+            version
+        });
+    } catch (error) {
+        renderer.setStatus(`The probe stopped: ${describeError(error)}`);
     }
 }

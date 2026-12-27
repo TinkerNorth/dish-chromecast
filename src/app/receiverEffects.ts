@@ -1,16 +1,26 @@
-import {
-    isStreamEffect,
-    type ReceiverCoreEffect,
-    type ReceiverEffect,
-    type ReceiverEvent,
-    type TimerName
+import type {
+    ReceiverCoreEffect,
+    ReceiverEffect,
+    ReceiverEvent,
+    TimerName
 } from '../domain/receiverState';
 import { buildStatusMessage, deriveStatus } from '../domain/receiverView';
 import { describeError } from '../domain/report';
 import { createProbeCancelController } from '../probe/cancel';
 import type { ProbeCancelController } from '../probe/runProbe';
-import { attempt, send, type ReceiverRuntime } from './receiverRuntime';
-import { executeStreamEffect } from './receiverStreamEffects';
+import {
+    attempt,
+    isCurrentGeneration,
+    send,
+    type ReceiverRuntime
+} from './receiverRuntime';
+import {
+    addIceCandidate,
+    applyAnswer,
+    replyMetrics,
+    setSyncDelay,
+    startStream
+} from './receiverStreamEffects';
 
 /**
  * Cancel one named timer if it is armed.
@@ -89,34 +99,33 @@ function runCleanups(cleanups: (() => void)[]): void {
 }
 
 /**
- * Run one effect the machine returned. This and the stream effects it passes
- * on are the only places the receiver touches its ports.
+ * Run one dispatched effect after CancelProbe and ReleaseListeners have been
+ * handled. Exhaustive over all remaining 14 effects with no default branch.
  * @param rt - Receiver runtime.
- * @param effect - Effect to run.
+ * @param effect - Remaining receiver or stream effect.
  */
-export function executeEffect(
+function executeDispatchedEffect(
     rt: ReceiverRuntime,
-    effect: ReceiverEffect
+    effect: Exclude<
+        ReceiverEffect,
+        { readonly type: 'CancelProbe' } | { readonly type: 'ReleaseListeners' }
+    >
 ): void {
-    if (isStreamEffect(effect)) {
-        executeStreamEffect(rt, effect);
-
-        return;
-    }
-
     switch (effect.type) {
+        case 'AddIceCandidate':
+            addIceCandidate(rt, effect);
+            break;
+        case 'ApplyAnswer':
+            applyAnswer(rt, effect);
+            break;
         case 'ArmTimer':
             armTimer(rt, effect);
-            break;
-        case 'CancelProbe':
-            rt.probeCancel?.cancel();
-            rt.probeCancel = null;
             break;
         case 'ClearTimer':
             clearNamedTimer(rt, effect.timer);
             break;
-        case 'ReleaseListeners':
-            runCleanups(rt.cleanups);
+        case 'ReplyMetrics':
+            void replyMetrics(rt, effect);
             break;
         case 'ReplyStatus':
             send(
@@ -128,14 +137,62 @@ export function executeEffect(
         case 'Send':
             send(rt, effect.senderId, effect.message);
             break;
+        case 'SetSyncDelay':
+            setSyncDelay(rt, effect);
+            break;
+        case 'StartOverlay':
+            rt.hud.start(
+                effect.mode,
+                () => isCurrentGeneration(rt, effect.generation),
+                effect.captureStrategy,
+                effect.hdr10
+            );
+            break;
         case 'StartProbe':
             rt.probeCancel = createProbeCancelController();
             void runProbeOnce(rt, rt.probeCancel);
+            break;
+        case 'StartStream':
+            void startStream(rt, effect);
             break;
         case 'StopApplication':
             attempt(() => {
                 rt.castRuntime.stopApplication();
             });
             break;
+        case 'StopOverlay':
+            rt.hud.stop();
+            break;
+        case 'StopStream':
+            attempt(() => {
+                rt.streamEngine.stop();
+            });
+            break;
     }
+}
+
+/**
+ * Run one effect the machine returned. This and the stream effects it calls
+ * are the only places the receiver touches its ports.
+ * @param rt - Receiver runtime.
+ * @param effect - Effect to run.
+ */
+export function executeEffect(
+    rt: ReceiverRuntime,
+    effect: ReceiverEffect
+): void {
+    if (effect.type === 'CancelProbe') {
+        rt.probeCancel?.cancel();
+        rt.probeCancel = null;
+
+        return;
+    }
+
+    if (effect.type === 'ReleaseListeners') {
+        runCleanups(rt.cleanups);
+
+        return;
+    }
+
+    executeDispatchedEffect(rt, effect);
 }

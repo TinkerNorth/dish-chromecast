@@ -70,13 +70,10 @@ export function isCanvas(value: unknown): value is CanvasLike {
  * @returns True when it has getParameter, getExtension and numeric GL constants.
  */
 export function isGlContext(value: unknown): value is GlContextLike {
-    if (!isObject(value)) {
-        return false;
-    }
-
     return (
-        typeof Reflect.get(value, 'getParameter') === 'function' &&
-        typeof Reflect.get(value, 'getExtension') === 'function' &&
+        isObject(value) &&
+        hasMethod(value, 'getParameter') &&
+        hasMethod(value, 'getExtension') &&
         GL_CONSTANTS.every(
             (name) => typeof Reflect.get(value, name) === 'number'
         )

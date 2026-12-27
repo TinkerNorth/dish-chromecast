@@ -202,14 +202,16 @@ describe('createLazyStreamEngine', () => {
         expect(calls).toEqual(['start:s-2']);
     });
 
-    test('retries the engine load after a failed load', async () => {
+    test('retries the engine load after a failed load, including concurrent callers sharing one failed load', async () => {
         const control = controlledLoad();
         const { engine } = recordingEngine();
         const lazy = createLazyStreamEngine(control.load);
-        const failed = lazy.start(REQUEST);
+        const first = lazy.start(REQUEST);
+        const second = lazy.start({ ...REQUEST, sessionId: 's-2' });
 
         control.reject(new Error('chunk load failed'));
-        await expect(failed).rejects.toThrow('chunk load failed');
+        await expect(first).rejects.toThrow('chunk load failed');
+        await expect(second).rejects.toThrow('chunk load failed');
         await flush();
 
         const retried = lazy.start(REQUEST);

@@ -63,21 +63,17 @@ async function awaitWithCancel(
         return pending;
     }
 
-    const unsubscribers: (() => void)[] = [];
+    let unsubscribe: (() => void) | undefined;
     const cancelled = new Promise<never>((_resolve, reject) => {
-        unsubscribers.push(
-            signal.onCancel(() => {
-                reject(new Error('probe cancelled'));
-            })
-        );
+        unsubscribe = signal.onCancel(() => {
+            reject(new Error('probe cancelled'));
+        });
     });
 
     try {
         return await Promise.race([pending, cancelled]);
     } finally {
-        for (const unsubscribe of unsubscribers) {
-            unsubscribe();
-        }
+        unsubscribe?.();
     }
 }
 

@@ -1,5 +1,7 @@
-import type { DisplaySize } from './protocol';
+import type { DisplaySize, HdrFormat } from './protocol';
 
+const DEFAULT_REFRESH_RATE_HZ = 60;
+const HDR_FORMAT_ORDER: readonly HdrFormat[] = ['hdr10', 'hlg', 'dv'];
 const UHD_HEIGHT = 2160;
 const UHD_WIDTH = 3840;
 
@@ -8,6 +10,12 @@ export interface DisplayScope {
     readonly devicePixelRatio: number;
     readonly matchMedia?: (query: string) => { readonly matches: boolean };
     readonly screen?: { readonly height: number; readonly width: number };
+}
+
+/** Optional cold-boot display capability hints probed from CAF. */
+export interface DisplayCapabilityHints {
+    readonly hdrFormats?: readonly HdrFormat[];
+    readonly maxRefreshRateHz?: number;
 }
 
 /**
@@ -28,19 +36,61 @@ function toPhysicalPixels(
 }
 
 /**
+ * Resolve the ordered list of HDR formats supported by CAF or CSS media queries.
+ * @param scope - Browser scope.
+ * @param isHdr10Supported - Whether CAF reports HDR10 support.
+ * @param hints - Optional CAF HDR format hints.
+ * @returns Frozen canonical HDR format list.
+ */
+function resolveHdrFormats(
+    scope: DisplayScope,
+    isHdr10Supported: boolean,
+    hints?: DisplayCapabilityHints
+): readonly HdrFormat[] {
+    const hasHdr10 =
+        isHdr10Supported ||
+        (scope.matchMedia?.('(video-dynamic-range: high)').matches === true &&
+            scope.matchMedia('(color-gamut: rec2020)').matches);
+
+    return Object.freeze(
+        HDR_FORMAT_ORDER.filter(
+            (format) =>
+                (format === 'hdr10' && hasHdr10) ||
+                hints?.hdrFormats?.includes(format) === true
+        )
+    );
+}
+
+/**
+ * Normalize an optional probed refresh rate ceiling, falling back to 60 Hz.
+ * @param hints - Optional CAF display capability hints.
+ * @returns Positive integer refresh rate in Hz.
+ */
+function resolveRefreshRateHz(hints?: DisplayCapabilityHints): number {
+    const rate = hints?.maxRefreshRateHz;
+
+    return typeof rate === 'number' && Number.isSafeInteger(rate) && rate > 0
+        ? rate
+        : DEFAULT_REFRESH_RATE_HZ;
+}
+
+/**
  * Measure the screen in physical pixels, as best the page can know. On 4K
  * Cast devices whose web UI framebuffer renders below 4K, promotes a smaller
- * measured size to 3840x2160 when the platform reports 4K display support, and
- * attaches hdr10 when the platform or CSS media queries report PQ/BT.2020.
+ * measured size to 3840x2160 when the platform reports 4K display support,
+ * attaches maxRefreshRateHz (fallback 60) and attaches hdr10 / hdrFormats
+ * when the platform or CSS media queries report HDR output.
  * @param scope - Browser scope.
  * @param is4kSupported - Whether the Cast platform reports 4K output support.
  * @param isHdr10Supported - Whether the Cast platform reports HDR10 output support.
+ * @param hints - Optional refresh-rate and HDR format hints from CAF.
  * @returns Frozen display size, or null when it cannot be known.
  */
 export function measureDisplay(
     scope: DisplayScope,
     is4kSupported = false,
-    isHdr10Supported = false
+    isHdr10Supported = false,
+    hints?: DisplayCapabilityHints
 ): DisplaySize | null {
     if (scope.screen === undefined) {
         return null;
@@ -63,12 +113,13 @@ export function measureDisplay(
         is4kSupported && rawWidth < UHD_WIDTH && rawHeight < UHD_HEIGHT;
     const height = promote ? UHD_HEIGHT : rawHeight;
     const width = promote ? UHD_WIDTH : rawWidth;
-    const hdr10 =
-        isHdr10Supported ||
-        (scope.matchMedia?.('(video-dynamic-range: high)').matches === true &&
-            scope.matchMedia('(color-gamut: rec2020)').matches);
+    const hdrFormats = resolveHdrFormats(scope, isHdr10Supported, hints);
 
-    return Object.freeze(
-        hdr10 ? { hdr10: true, height, width } : { height, width }
-    );
+    return Object.freeze({
+        ...(hdrFormats[0] === 'hdr10' ? { hdr10: true } : {}),
+        ...(hdrFormats.length > 0 ? { hdrFormats } : {}),
+        height,
+        maxRefreshRateHz: resolveRefreshRateHz(hints),
+        width
+    });
 }

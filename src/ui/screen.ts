@@ -1,4 +1,12 @@
+export interface ScreenHeroApp {
+    readonly artDataUrl: string | null;
+    readonly badge: string | null;
+    readonly subtitle: string | null;
+    readonly title: string;
+}
+
 export interface ScreenRenderer {
+    readonly setApp: (app: ScreenHeroApp | null) => void;
     readonly setHidden: (hidden: boolean) => void;
     readonly setStatus: (text: string) => void;
 }
@@ -20,17 +28,99 @@ export function requireElement(doc: Document, id: string): HTMLElement {
 }
 
 /**
+ * Build the single hero splash container holding optional artwork, scrim and
+ * text metadata.
+ * @param doc - Page document.
+ * @param app - Validated hero launch metadata.
+ * @returns Mounted .heroSplash element.
+ */
+function buildHeroSplash(doc: Document, app: ScreenHeroApp): HTMLDivElement {
+    const el = <K extends 'div' | 'img' | 'span'>(
+        tag: K,
+        className: string,
+        text?: string
+    ): HTMLElementTagNameMap[K] => {
+        const node = doc.createElement(tag);
+
+        node.className = className;
+
+        if (text !== undefined) {
+            node.textContent = text;
+        }
+
+        return node;
+    };
+    const splash = el('div', 'heroSplash');
+
+    if (app.artDataUrl !== null) {
+        const img = el('img', 'heroArt');
+
+        img.alt = '';
+        img.src = app.artDataUrl;
+        splash.append(img);
+    }
+
+    const meta = el('div', 'heroMeta');
+
+    if (app.badge !== null) {
+        meta.append(el('span', 'heroBadge', app.badge));
+    }
+
+    meta.append(el('div', 'heroTitle', app.title));
+
+    if (app.subtitle !== null) {
+        meta.append(el('div', 'heroSubtitle', app.subtitle));
+    }
+
+    splash.append(el('div', 'heroScrim'), meta);
+
+    return splash;
+}
+
+/**
  * Create the renderer for the receiver's screen: the glyph, which is in the
- * page, and the status line. Text is only ever set through textContent.
+ * page, the status line and the optional sender-pushed hero launch splash.
+ * Text is only ever set through textContent.
  * @param doc - The page document.
  * @returns Frozen ScreenRenderer.
  */
 export function createScreenRenderer(doc: Document): ScreenRenderer {
     const screen = requireElement(doc, 'screen');
     const status = requireElement(doc, 'status');
+    let hero: HTMLDivElement | null = null;
+    let fading = false;
+
+    const clearFade = (): void => {
+        if (fading) {
+            screen.removeEventListener('transitionend', clearFade);
+            fading = false;
+        }
+
+        screen.classList.remove('heroFading');
+    };
 
     return Object.freeze({
+        setApp: (app: ScreenHeroApp | null): void => {
+            clearFade();
+            hero?.remove();
+            hero = app === null ? null : buildHeroSplash(doc, app);
+            screen.classList.toggle('hasHero', hero !== null);
+
+            if (hero !== null) {
+                screen.prepend(hero);
+            }
+        },
         setHidden: (hidden: boolean): void => {
+            clearFade();
+
+            if (hidden && hero !== null && screen.hidden === false) {
+                fading = true;
+                screen.addEventListener('transitionend', clearFade, {
+                    once: true
+                });
+                screen.classList.add('heroFading');
+            }
+
             screen.hidden = hidden;
         },
         setStatus: (text: string): void => {

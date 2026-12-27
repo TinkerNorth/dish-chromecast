@@ -44,19 +44,29 @@ export interface InFlightDecodeRing {
 const FPS_WINDOW_CAPACITY = 512;
 
 /**
+ * Round a finite number to fixed decimal places without string formatting,
+ * normalising negative zero to 0.
+ * @param value - Finite number.
+ * @param decimals - Decimal precision.
+ * @returns Rounded number.
+ */
+function roundFixed(value: number, decimals: number): number {
+    const factor = 10 ** decimals;
+    const rounded = Math.round(value * factor) / factor;
+
+    return rounded === 0 ? 0 : rounded;
+}
+
+/**
  * Round a finite number to fixed decimal places, or return null.
  * @param value - Candidate number or null.
  * @param decimals - Decimal precision (default 3).
  * @returns Rounded number or null.
  */
 export function roundOrNull(value: number | null, decimals = 3): number | null {
-    if (value === null || !Number.isFinite(value)) {
-        return null;
-    }
-
-    const factor = 10 ** decimals;
-
-    return Math.round(value * factor) / factor;
+    return value === null || !Number.isFinite(value)
+        ? null
+        : roundFixed(value, decimals);
 }
 
 const EMPTY_PERCENTILES: PercentileSummary = Object.freeze({
@@ -67,18 +77,6 @@ const EMPTY_PERCENTILES: PercentileSummary = Object.freeze({
     p50: null,
     p95: null
 });
-
-/**
- * Round a finite number to 3 decimal places without string formatting,
- * normalising negative zero to 0.
- * @param value - Finite number.
- * @returns Number rounded to 3 decimals.
- */
-function round3(value: number): number {
-    const rounded = Math.round(value * 1000) / 1000;
-
-    return rounded === 0 ? 0 : rounded;
-}
 
 /**
  * Read a numeric element at a validated index.
@@ -105,13 +103,13 @@ function summarizeSorted(
 ): PercentileSummary {
     const length = sorted.length;
     const pick = (quantile: number): number =>
-        round3(readAt(sorted, Math.floor(quantile * (length - 1))));
+        roundFixed(readAt(sorted, Math.floor(quantile * (length - 1))), 3);
 
     return Object.freeze({
         count: length,
-        max: round3(readAt(sorted, length - 1)),
-        mean: round3(sum / length),
-        min: round3(readAt(sorted, 0)),
+        max: roundFixed(readAt(sorted, length - 1), 3),
+        mean: roundFixed(sum / length, 3),
+        min: roundFixed(readAt(sorted, 0), 3),
         p50: pick(0.5),
         p95: pick(0.95)
     });

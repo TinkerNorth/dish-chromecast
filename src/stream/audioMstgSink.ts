@@ -1,7 +1,7 @@
 import {
+    createMstgPump,
     isAudioMstgCtor,
     isMediaStreamCtor,
-    isMstgWriterSaturated,
     stopMstgMedia
 } from './guards';
 import type {
@@ -87,6 +87,7 @@ export function createMstgAudioSink(
 
     const generator = new scope.MediaStreamTrackGenerator({ kind: 'audio' });
     const writer = generator.writable.getWriter();
+    const pump = createMstgPump(writer);
     const stream = new scope.MediaStream([generator]);
     const audioEl = stage.mountAudio();
     const admitPacedFrame = createMstgPacer();
@@ -95,21 +96,6 @@ export function createMstgAudioSink(
     void audioEl.play();
 
     let destroyed = false;
-    let dropped = 0;
-    let inFlightWrites = 0;
-
-    const writeAudioData = async (
-        clone: StreamAudioDataLike
-    ): Promise<void> => {
-        try {
-            await writer.write(clone);
-        } catch {
-            clone.close();
-            dropped += 1;
-        } finally {
-            inFlightWrites -= 1;
-        }
-    };
 
     return Object.freeze({
         destroy: (): void => {
@@ -120,30 +106,18 @@ export function createMstgAudioSink(
             destroyed = true;
             stopMstgMedia(writer, generator, audioEl);
         },
-        droppedCount: (): number => dropped,
+        droppedCount: pump.dropped,
         mode: 'mstg',
         outputLatencyMs: (): number | null => null,
         play: (audioData: StreamAudioDataLike): void => {
-            if (destroyed) {
-                return;
+            if (!destroyed) {
+                pump.push(audioData, () =>
+                    admitPacedFrame(
+                        scope.performance.now(),
+                        audioFrameDurationMs(audioData)
+                    )
+                );
             }
-
-            if (
-                isMstgWriterSaturated(writer, inFlightWrites) ||
-                !admitPacedFrame(
-                    scope.performance.now(),
-                    audioFrameDurationMs(audioData)
-                )
-            ) {
-                dropped += 1;
-
-                return;
-            }
-
-            const clone = audioData.clone();
-
-            inFlightWrites += 1;
-            void writeAudioData(clone);
         }
     });
 }

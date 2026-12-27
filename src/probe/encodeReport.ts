@@ -10,9 +10,30 @@ export interface EncodeReportRuntime {
     readonly encodeUtf8: (text: string) => Uint8Array<ArrayBuffer>;
 }
 
-const BASE64URL_ALPHABET =
-    'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
 const BASE64URL_CHUNK_SIZE = 4096;
+
+/**
+ * Map a 6-bit value (0..63) to its RFC 4648 base64url ASCII character code.
+ * @param bits - Integer whose low 6 bits select the base64url symbol.
+ * @returns ASCII character code in A-Z, a-z, 0-9, '-' or '_'.
+ */
+function base64UrlCode(bits: number): number {
+    const value = bits & 0x3f;
+
+    if (value < 26) {
+        return value + 65;
+    }
+
+    if (value < 52) {
+        return value + 71;
+    }
+
+    if (value < 62) {
+        return value - 4;
+    }
+
+    return value === 62 ? 45 : 95;
+}
 
 /**
  * Encode bytes as unpadded base64url (RFC 4648 section 5) in pure ES2021 so
@@ -22,8 +43,6 @@ const BASE64URL_CHUNK_SIZE = 4096;
  */
 export function toBase64Url(bytes: Uint8Array): string {
     const codes = new Uint8Array(Math.ceil((bytes.length * 4) / 3));
-    const code = (bits: number): number =>
-        BASE64URL_ALPHABET.charCodeAt(bits & 0x3f);
     let buffer = 0;
     let count = 0;
     let write = 0;
@@ -33,10 +52,10 @@ export function toBase64Url(bytes: Uint8Array): string {
         count += 1;
 
         if (count === 3) {
-            codes[write] = code(buffer >> 18);
-            codes[write + 1] = code(buffer >> 12);
-            codes[write + 2] = code(buffer >> 6);
-            codes[write + 3] = code(buffer);
+            codes[write] = base64UrlCode(buffer >> 18);
+            codes[write + 1] = base64UrlCode(buffer >> 12);
+            codes[write + 2] = base64UrlCode(buffer >> 6);
+            codes[write + 3] = base64UrlCode(buffer);
             write += 4;
             buffer = 0;
             count = 0;
@@ -44,12 +63,12 @@ export function toBase64Url(bytes: Uint8Array): string {
     }
 
     if (count === 1) {
-        codes[write] = code(buffer >> 2);
-        codes[write + 1] = code(buffer << 4);
+        codes[write] = base64UrlCode(buffer >> 2);
+        codes[write + 1] = base64UrlCode(buffer << 4);
     } else if (count === 2) {
-        codes[write] = code(buffer >> 10);
-        codes[write + 1] = code(buffer >> 4);
-        codes[write + 2] = code(buffer << 2);
+        codes[write] = base64UrlCode(buffer >> 10);
+        codes[write + 1] = base64UrlCode(buffer >> 4);
+        codes[write + 2] = base64UrlCode(buffer << 2);
     }
 
     let output = '';

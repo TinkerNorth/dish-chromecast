@@ -25,6 +25,7 @@ describe('createReceiver streaming', () => {
                                 audioPacketsReceived: null,
                                 audioPlayoutDelayMs: null,
                                 audioRender: null,
+                                bitrateKbps: null,
                                 channelsRefused: 0,
                                 codec: 'video/H264',
                                 decodeMs: 1.5,
@@ -868,5 +869,45 @@ describe('createReceiver streaming', () => {
             requestId: 'sync-err',
             type: 'ERROR'
         });
+    });
+
+    test('renders APP_PREPARE hero splash, mirrors app.title to Cast application state and clears on stop', async () => {
+        const { cast, screen, stream } = setup();
+        const app = {
+            artDataUrl: 'data:image/png;base64,iVBORw0KGgo=',
+            badge: 'PC',
+            subtitle: '4K \u00b7 60 Hz \u00b7 HDR10',
+            title: 'Hades II'
+        };
+
+        cast.emitReady(1);
+        cast.deliver({
+            data: { app, requestId: 'prep-1', type: 'APP_PREPARE' },
+            senderId: 's1'
+        });
+
+        expect(screen.apps).toEqual([app]);
+        expect(screen.statuses.slice(-1)).toEqual(['Starting\u2026']);
+        expect(cast.applicationStates.slice(-1)).toEqual(['Hades II']);
+
+        cast.deliver({
+            data: {
+                mode: 'webcodecs-dc',
+                requestId: 'start-1',
+                type: 'STREAM_START'
+            },
+            senderId: 's1'
+        });
+        await flush();
+
+        stream.starts[0]?.onRendering();
+        expect(screen.hiddenStates.slice(-1)).toEqual([true]);
+        expect(cast.applicationStates.slice(-1)).toEqual(['Hades II']);
+
+        cast.deliver({
+            data: { requestId: 'stop-1', type: 'STREAM_STOP' },
+            senderId: 's1'
+        });
+        expect(cast.stopCalls()).toBe(1);
     });
 });

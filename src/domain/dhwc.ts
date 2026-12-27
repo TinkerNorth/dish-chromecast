@@ -24,6 +24,7 @@ export const DHWC_MAX_CHUNK_PAYLOAD =
 
 export const DHWC_FLAG = Object.freeze({
     DESC: 0x02,
+    HDR10: 0x04,
     KEY: 0x01
 } as const);
 
@@ -249,6 +250,34 @@ function parseExactDhwcCodec(
 }
 
 /**
+ * Tell whether an ISO avcC or hvcC description explicitly signals an 8-bit SDR
+ * profile (AVC profile_idc below High 10, or HEVC Main profile_idc 1).
+ * @param codecId - Wire DHWC codec id.
+ * @param description - Codec configuration record bytes.
+ * @returns True when the record unambiguously identifies 8-bit SDR.
+ */
+export function isSdrDhwcDescription(
+    codecId: number,
+    description: Uint8Array
+): boolean {
+    const spec = lookupDhwcCodec(codecId);
+
+    if (spec === null || description[0] !== 1) {
+        return false;
+    }
+
+    if (spec.family === 'avc' && description.byteLength >= 4) {
+        return readUint8(description, 1) < 0x6e;
+    }
+
+    if (spec.family === 'hevc' && description.byteLength >= 13) {
+        return (readUint8(description, 1) & 0x1f) === 1;
+    }
+
+    return false;
+}
+
+/**
  * Derive ordered WebCodecs VideoDecoder codec candidates for an DHWC stream:
  * exact profile/level parsed from avcC/hvcC when available, optional 10-bit
  * HEVC Main 10 candidates when HDR10 is requested, followed by 4K60-capable
@@ -263,26 +292,15 @@ export function deriveDhwcCodecCandidates(
     description: Uint8Array | null = null,
     hdr10 = false
 ): readonly string[] {
-    const candidates = new Set<string>();
     const exact = parseExactDhwcCodec(spec, description);
 
-    if (exact !== null) {
-        candidates.add(exact);
-    }
-
-    if (hdr10 && spec.family === 'hevc') {
-        for (const fallback of HEVC_HDR10_FALLBACKS) {
-            candidates.add(fallback);
-        }
-    }
-
-    for (const fallback of CODEC_FALLBACKS[spec.family]) {
-        candidates.add(fallback);
-    }
-
-    candidates.add(spec.codec);
-
-    return Object.freeze([...candidates]);
+    return Object.freeze([
+        ...new Set([
+            ...(exact === null ? [] : [exact]),
+            ...(hdr10 && spec.family === 'hevc' ? HEVC_HDR10_FALLBACKS : []),
+            ...CODEC_FALLBACKS[spec.family]
+        ])
+    ]);
 }
 
 /**

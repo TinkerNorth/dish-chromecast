@@ -324,6 +324,94 @@ describe('extractWebRtcStats', () => {
         expect(playoutOnlySecond.audioPlayoutDelayMs).toBe(15);
         expect(playoutOnlySecond.audioJbDelayMs).toBeNull();
         expect(playoutOnlySecond.audioPacketsReceived).toBeNull();
+
+        // Video bitrateKbps computes from bytesReceived deltas, retains null when
+        // count stays flat after the first sample, retains a positive rate on flat
+        // polls, and resets to null on byte rollback.
+        const bit1 = extractWebRtcStats(
+            new Map<string, unknown>([
+                [
+                    'v',
+                    {
+                        bytesReceived: 1000,
+                        kind: 'video',
+                        type: 'inbound-rtp'
+                    }
+                ]
+            ]),
+            null,
+            1000
+        );
+
+        expect(bit1.bitrateKbps).toBeNull();
+
+        const bitFlatNull = extractWebRtcStats(
+            new Map<string, unknown>([
+                [
+                    'v',
+                    {
+                        bytesReceived: 1000,
+                        kind: 'video',
+                        type: 'inbound-rtp'
+                    }
+                ]
+            ]),
+            bit1.cursor,
+            1000
+        );
+
+        expect(bitFlatNull.bitrateKbps).toBeNull();
+
+        const bit2 = extractWebRtcStats(
+            new Map<string, unknown>([
+                [
+                    'v',
+                    {
+                        bytesReceived: 1_001_000,
+                        kind: 'video',
+                        type: 'inbound-rtp'
+                    }
+                ]
+            ]),
+            bitFlatNull.cursor,
+            2000
+        );
+
+        expect(bit2.bitrateKbps).toBe(8000);
+
+        const bitFlatCached = extractWebRtcStats(
+            new Map<string, unknown>([
+                [
+                    'v',
+                    {
+                        bytesReceived: 1_001_000,
+                        kind: 'video',
+                        type: 'inbound-rtp'
+                    }
+                ]
+            ]),
+            bit2.cursor,
+            2000
+        );
+
+        expect(bitFlatCached.bitrateKbps).toBe(8000);
+
+        const bitRollback = extractWebRtcStats(
+            new Map<string, unknown>([
+                [
+                    'v',
+                    {
+                        bytesReceived: 500,
+                        kind: 'video',
+                        type: 'inbound-rtp'
+                    }
+                ]
+            ]),
+            bitFlatCached.cursor,
+            3000
+        );
+
+        expect(bitRollback.bitrateKbps).toBeNull();
     });
 
     test('falls back to Chrome 90 legacy track report, computes delta fps and handles missing or invalid records', () => {

@@ -1,12 +1,12 @@
 import { describe, expect, test } from 'vitest';
+import { toJsonValue } from '../jsonValue';
 import {
     deepFreeze,
     describeError,
     expectDefined,
     isNotSupportedError,
     REPORT_SCHEMA,
-    SECTION_NAMES,
-    toJsonValue
+    SECTION_NAMES
 } from '../report';
 
 describe('report constants', () => {

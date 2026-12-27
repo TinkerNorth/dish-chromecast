@@ -2,13 +2,14 @@ import { bytesEqual } from '../domain/bytes';
 import {
     deriveDhwcCodecCandidates,
     DHWC_FLAG,
+    isSdrDhwcDescription,
     lookupDhwcCodec,
     type DhwcCodecSpec,
     type DhwcFrame
 } from '../domain/dhwc';
 import { isOvertaken } from '../domain/serialNumber';
 import { breakChain, followsChain, mendChain } from './webcodecsDcChain';
-import type { DcContext } from './webcodecsDcContext';
+import type { DcContext, DcState } from './webcodecsDcContext';
 import { decodeChunk, resetVideoPipeline } from './webcodecsDcDecoder';
 import type { StreamVideoDecoderConfigLike } from './types';
 
@@ -41,69 +42,135 @@ const MAX_CONFIG_FAILURES = 3;
 type ConfigOutcome =
     'configured' | 'failed' | 'stale' | 'undescribed' | 'unsupported';
 
+interface ConfigCandidate {
+    readonly config: StreamVideoDecoderConfigLike;
+    readonly key: string;
+}
+
 /**
- * Expand codec string candidates into the ordered decoder config probe list
- * (every candidate tried at each hardware preference in turn before falling
- * back to the next preference).
- * @param candidates - Codec strings in preference order.
- * @param description - avcC/hvcC description, or null when not required.
- * @param hdr10 - Whether to attach PQ/BT.2020 HDR10 colorSpace metadata.
- * @returns Ordered decoder configs to probe.
+ * Resolve the ordered candidate decoder configs with precomputed per-session
+ * cache keys for a DHWC codec, or null when an AVC/HEVC stream has not
+ * received its description yet.
+ * @param ctx - Session context.
+ * @param spec - DHWC codec.
+ * @returns Candidate configs, or null when undescribed.
  */
-function buildDecoderConfigs(
-    candidates: readonly string[],
-    description: Uint8Array | null,
-    hdr10: boolean
-): readonly StreamVideoDecoderConfigLike[] {
+function resolveCandidateConfigs(
+    ctx: DcContext,
+    spec: DhwcCodecSpec
+): readonly ConfigCandidate[] | null {
+    const needsDescription = spec.format === 'avc' || spec.format === 'hevc';
+    const description = ctx.state.decoderDescription;
+
+    if (needsDescription && description === null) {
+        return null;
+    }
+
+    const { hdr10 } = ctx.state;
+    const candidates = deriveDhwcCodecCandidates(spec, description, hdr10);
+    const descField =
+        needsDescription && description !== null ? { description } : {};
+    const colorField = hdr10 ? { colorSpace: HDR10_COLOR_SPACE } : {};
+
     return HARDWARE_PREFERENCES.flatMap((hardwareAcceleration) =>
-        candidates.map((codec): StreamVideoDecoderConfigLike => ({
-            codec,
-            ...(hdr10 ? { colorSpace: HDR10_COLOR_SPACE } : {}),
-            hardwareAcceleration,
-            optimizeForLatency: true,
-            ...(description === null ? {} : { description })
+        candidates.map((codec): ConfigCandidate => ({
+            config: {
+                codec,
+                ...colorField,
+                ...descField,
+                hardwareAcceleration,
+                optimizeForLatency: true
+            },
+            key: `${codec}|${hardwareAcceleration}|${hdr10 ? 1 : 0}`
         }))
     );
 }
 
 /**
- * Probe one decoder config and configure the active decoder when supported.
- * @param ctx - Session context.
- * @param config - Candidate decoder config.
- * @param codecId - DHWC codec id being configured.
- * @param generation - Configuration generation that started this probe.
- * @returns Probe outcome; 'failed' when the browser could not say.
+ * Tell whether the active decoder config's HDR10 colorSpace matches state.hdr10.
+ * @param state - Mutable DC session state.
+ * @returns True when colorSpace presence matches state.hdr10.
  */
-async function probeDecoderConfig(
+function hasMatchingHdr(state: DcState): boolean {
+    return (state.decoderConfig?.colorSpace !== undefined) === state.hdr10;
+}
+
+/**
+ * Configure the active decoder directly from a supported config.
+ * @param ctx - Session context.
+ * @param config - Supported decoder config.
+ * @param codecId - DHWC codec id being configured.
+ */
+function configureDecoder(
     ctx: DcContext,
     config: StreamVideoDecoderConfigLike,
-    codecId: number,
-    generation: number
-): Promise<ConfigOutcome> {
+    codecId: number
+): void {
+    ctx.state.decoderConfig = config;
+    ctx.state.decoder.configure(config);
+    ctx.state.decoderConfiguredCodec = codecId;
+    ctx.state.configFailures = 0;
+    ctx.state.waitingSinceMs = null;
+}
+
+/**
+ * Try configuring the active decoder from a cached support verdict, evicting
+ * stale entries if configure() throws.
+ * @param ctx - Session context.
+ * @param candidate - Decoder config candidate and cache key.
+ * @param codecId - DHWC codec id being configured.
+ * @returns True when configured synchronously from cache, false otherwise.
+ */
+function configureFromCachedVerdict(
+    ctx: DcContext,
+    candidate: ConfigCandidate,
+    codecId: number
+): boolean {
     try {
-        const support = await ctx.VideoDecoderCtor.isConfigSupported(config);
+        configureDecoder(ctx, candidate.config, codecId);
 
-        if (ctx.state.stopped || generation !== ctx.state.configGeneration) {
-            return 'stale';
-        }
-
-        if (support.supported !== true) {
-            return 'unsupported';
-        }
-
-        ctx.state.decoderConfig = support.config ?? config;
-        ctx.state.decoder.configure(ctx.state.decoderConfig);
-        ctx.state.decoderConfiguredCodec = codecId;
-
-        return 'configured';
+        return true;
     } catch {
-        return 'failed';
+        ctx.configSupportCache.delete(candidate.key);
+
+        return false;
     }
 }
 
 /**
- * Configure the decoder for a DHWC codec, trying every codec string candidate
- * with every hardware preference until one is supported.
+ * Try configuring the decoder synchronously from cached support results before
+ * falling back to async VideoDecoder.isConfigSupported() probing. Stops at the
+ * first unprobed candidate so higher-priority levels are never bypassed.
+ * @param ctx - Session context.
+ * @param spec - DHWC codec.
+ * @returns True when configured synchronously from cache.
+ */
+function tryConfigureFromCache(ctx: DcContext, spec: DhwcCodecSpec): boolean {
+    const configs = resolveCandidateConfigs(ctx, spec);
+
+    if (configs === null) {
+        return false;
+    }
+
+    for (const candidate of configs) {
+        const cached = ctx.configSupportCache.get(candidate.key);
+
+        if (cached === undefined) {
+            return false;
+        }
+
+        if (cached) {
+            return configureFromCachedVerdict(ctx, candidate, spec.id);
+        }
+    }
+
+    return false;
+}
+
+/**
+ * Configure the decoder for a DHWC codec, reusing per-session cached support
+ * verdicts and probing every codec string candidate with every hardware
+ * preference until one is supported.
  * @param ctx - Session context.
  * @param spec - DHWC codec.
  * @param generation - Configuration generation that started this attempt.
@@ -114,34 +181,54 @@ async function ensureDecoderConfigured(
     spec: DhwcCodecSpec,
     generation: number
 ): Promise<ConfigOutcome> {
-    const needsDescription = spec.format === 'avc' || spec.format === 'hevc';
-    const description = ctx.state.decoderDescription;
+    const configs = resolveCandidateConfigs(ctx, spec);
 
-    if (needsDescription && description === null) {
+    if (configs === null) {
         return 'undescribed';
     }
 
-    const configs = buildDecoderConfigs(
-        deriveDhwcCodecCandidates(spec, description, ctx.state.hdr10),
-        needsDescription ? description : null,
-        ctx.state.hdr10
-    );
     let refusal: ConfigOutcome = 'unsupported';
 
-    for (const config of configs) {
-        const outcome = await probeDecoderConfig(
-            ctx,
-            config,
-            spec.id,
-            generation
-        );
+    for (const candidate of configs) {
+        const cached = ctx.configSupportCache.get(candidate.key);
 
-        if (outcome === 'configured' || outcome === 'stale') {
-            return outcome;
+        if (cached === false) {
+            continue;
         }
 
-        if (outcome === 'failed') {
-            refusal = outcome;
+        if (
+            cached === true &&
+            configureFromCachedVerdict(ctx, candidate, spec.id)
+        ) {
+            return 'configured';
+        }
+
+        try {
+            const support = await ctx.VideoDecoderCtor.isConfigSupported(
+                candidate.config
+            );
+            const supported = support.supported === true;
+
+            ctx.configSupportCache.set(candidate.key, supported);
+
+            if (
+                ctx.state.stopped ||
+                generation !== ctx.state.configGeneration
+            ) {
+                return 'stale';
+            }
+
+            if (supported) {
+                configureDecoder(
+                    ctx,
+                    support.config ?? candidate.config,
+                    spec.id
+                );
+
+                return 'configured';
+            }
+        } catch {
+            refusal = 'failed';
         }
     }
 
@@ -195,10 +282,6 @@ async function configureAndDrain(
     if (outcome === 'unsupported') {
         ctx.health.reportFailed('unsupported');
     } else if (outcome === 'configured') {
-        state.configFailures = 0;
-        // What waited until here did not wait for a decoder that lags.
-        state.waitingSinceMs = null;
-
         const refused = queued.findIndex(
             (item) => !decodeChunk(ctx, item.frame, item.arrivalMs)
         );
@@ -218,9 +301,25 @@ async function configureAndDrain(
 }
 
 /**
+ * Update HDR10 state from explicit DHWC_FLAG.HDR10 signaling without latching
+ * one-way: once a sender signals HDR10 via flags, clearing the flag cleanly
+ * reverts back to SDR.
+ * @param state - Mutable DC session state.
+ * @param frame - Incoming DESC or KEY frame.
+ */
+function syncHdr10FromFrame(state: DcState, frame: DhwcFrame): void {
+    if ((frame.flags & DHWC_FLAG.HDR10) !== 0) {
+        state.hdr10Signaled = true;
+        state.hdr10 = true;
+    } else if (state.hdr10Signaled) {
+        state.hdr10 = false;
+    }
+}
+
+/**
  * Apply an avcC/hvcC DESC frame: the description the decoder is configured
- * with, or about to be, is a zero-stall no-op, a changed one resets the
- * pipeline and decoder.
+ * with, or about to be, is a zero-stall no-op when HDR10 state also matches;
+ * a changed description or HDR10 <-> SDR transition resets the pipeline.
  * @param ctx - Session context.
  * @param frame - Complete DESC frame.
  * @param isReady - Whether the decoder is configured for its codec.
@@ -231,9 +330,24 @@ function applyDescription(
     isReady: boolean
 ): void {
     const { state } = ctx;
+    const prevHdr10 = state.hdr10;
+
+    syncHdr10FromFrame(state, frame);
+
+    if (
+        !state.hdr10Signaled &&
+        state.hdr10 &&
+        isSdrDhwcDescription(frame.codec, frame.payload)
+    ) {
+        state.hdr10 = false;
+    }
+
+    const sameHdr =
+        prevHdr10 === state.hdr10 && (!isReady || hasMatchingHdr(state));
 
     if (
         (isReady || state.configuringCodec === frame.codec) &&
+        sameHdr &&
         bytesEqual(state.decoderDescription, frame.payload)
     ) {
         return;
@@ -281,7 +395,7 @@ function acceptKeyframe(
     state.configGeneration += 1;
     state.configuringCodec = null;
 
-    if (spec === null) {
+    if (spec === null || tryConfigureFromCache(ctx, spec)) {
         decodeChunk(ctx, frame, arrivalMs);
     } else {
         void configureAndDrain(ctx, spec, frame, arrivalMs);
@@ -370,9 +484,18 @@ export function onCompleteFrame(
         return;
     }
 
+    const isDesc = (frame.flags & DHWC_FLAG.DESC) !== 0;
+    const isKey = (frame.flags & DHWC_FLAG.KEY) !== 0;
+
+    if (isKey) {
+        syncHdr10FromFrame(state, frame);
+    }
+
+    const hdrMatches = !isKey || hasMatchingHdr(state);
     const isReady =
         state.decoderConfiguredCodec === frame.codec &&
-        state.decoder.state === 'configured';
+        state.decoder.state === 'configured' &&
+        hdrMatches;
     const spec = isReady ? null : lookupDhwcCodec(frame.codec);
 
     if (!isReady && spec === null) {
@@ -388,7 +511,7 @@ export function onCompleteFrame(
         return;
     }
 
-    if ((frame.flags & DHWC_FLAG.DESC) !== 0) {
+    if (isDesc) {
         applyDescription(ctx, frame, isReady);
 
         return;
@@ -402,7 +525,7 @@ export function onCompleteFrame(
         arrivalMs
     );
 
-    if ((frame.flags & DHWC_FLAG.KEY) !== 0) {
+    if (isKey) {
         acceptKeyframe(ctx, frame, arrivalMs, spec);
     } else {
         acceptDelta(ctx, frame, arrivalMs, spec, isTooMuch);

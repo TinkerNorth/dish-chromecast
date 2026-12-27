@@ -1,6 +1,7 @@
 import {
     PROTOCOL_VERSION,
     type DisplaySize,
+    type LaunchAppMetadata,
     type OutgoingMessage,
     type ReceiverPhase,
     type StreamFailure,
@@ -16,6 +17,7 @@ import {
 import type { ScreenWords } from './words';
 
 export interface ScreenView {
+    readonly app: LaunchAppMetadata | null;
     readonly hidden: boolean;
     readonly status: string;
 }
@@ -40,17 +42,9 @@ export interface ReceiverIdentity {
  * @returns One status line.
  */
 function failureLine(reason: StreamFailureReason, words: ScreenWords): string {
-    switch (reason) {
-        case 'connection-failed':
-        case 'stall-timeout':
-            return words.lost;
-        case 'decoder-failed':
-        case 'sender-failed':
-        case 'start-failed':
-        case 'start-timeout':
-        case 'unsupported':
-            return words.unshown;
-    }
+    return reason === 'connection-failed' || reason === 'stall-timeout'
+        ? words.lost
+        : words.unshown;
 }
 
 /**
@@ -71,8 +65,8 @@ function stageLine(stage: StreamStage, words: ScreenWords): string {
 }
 
 /**
- * Derive the one line on the TV, which is also the Cast application state:
- * the stream's stage, or why the last stream ended.
+ * Derive the one line on the TV: the stream's stage, why the last stream
+ * ended, or Starting… while a sender-pushed launch splash is preparing.
  * @param state - Receiver state.
  * @param words - The TV's words.
  * @returns One status line, empty when there is nothing to say.
@@ -85,14 +79,43 @@ export function deriveStatusText(
         return stageLine(state.session.stage, words);
     }
 
-    return state.streamFailure === null
-        ? ''
-        : failureLine(state.streamFailure.reason, words);
+    if (state.streamFailure !== null) {
+        return failureLine(state.streamFailure.reason, words);
+    }
+
+    return state.launchApp === null ? '' : words.starting;
+}
+
+/**
+ * Return the launch app metadata when the screen is not reporting an error or
+ * stall, otherwise null.
+ * @param state - Receiver state.
+ * @returns Visible launch app metadata, or null.
+ */
+function visibleLaunchApp(state: ReceiverState): LaunchAppMetadata | null {
+    return state.streamFailure === null && state.session?.stage !== 'stalled'
+        ? state.launchApp
+        : null;
+}
+
+/**
+ * Derive the Cast application state text mirrored to sender cards: mirrors
+ * the prepared or active app title when present, falling back to the TV
+ * status line on errors, stalls or legacy streams without app metadata.
+ * @param state - Receiver state.
+ * @param words - The TV's words.
+ * @returns Application state text for setApplicationState().
+ */
+export function deriveApplicationState(
+    state: ReceiverState,
+    words: ScreenWords
+): string {
+    return visibleLaunchApp(state)?.title ?? deriveStatusText(state, words);
 }
 
 /**
  * Derive what the TV shows when it is not the picture, which hides it only
- * while a stream is live: the glyph and the status line.
+ * while a stream is live: the glyph, optional launch splash and status line.
  * @param state - Receiver state.
  * @param words - The TV's words.
  * @returns Frozen screen view.
@@ -102,6 +125,7 @@ export function deriveScreenView(
     words: ScreenWords
 ): ScreenView {
     return Object.freeze({
+        app: visibleLaunchApp(state),
         hidden: state.session?.stage === 'live',
         status: deriveStatusText(state, words)
     });

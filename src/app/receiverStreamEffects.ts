@@ -7,7 +7,6 @@ import type { ReceiverStreamEffect } from '../domain/receiverState';
 import { describeError, isNotSupportedError } from '../domain/report';
 import type { StreamStartRequest } from '../stream/types';
 import {
-    attempt,
     isCurrentGeneration,
     send,
     type ReceiverRuntime
@@ -75,7 +74,7 @@ function buildStartRequest(
  * @param effect - StartStream effect.
  * @returns A promise that settles once the start is answered or reported.
  */
-async function startStream(
+export async function startStream(
     rt: ReceiverRuntime,
     effect: EffectOf<'StartStream'>
 ): Promise<void> {
@@ -179,7 +178,7 @@ function streamAck(
  * @param effect - ReplyMetrics effect.
  * @returns A promise that settles once the request is answered.
  */
-async function replyMetrics(
+export async function replyMetrics(
     rt: ReceiverRuntime,
     effect: EffectOf<'ReplyMetrics'>
 ): Promise<void> {
@@ -211,7 +210,7 @@ async function replyMetrics(
  * @param rt - Receiver runtime.
  * @param effect - SetSyncDelay effect.
  */
-function setSyncDelay(
+export function setSyncDelay(
     rt: ReceiverRuntime,
     effect: EffectOf<'SetSyncDelay'>
 ): void {
@@ -226,63 +225,42 @@ function setSyncDelay(
 }
 
 /**
- * Run one stream engine or HUD effect.
+ * Forward one inbound ICE candidate to the stream engine and answer when requested.
  * @param rt - Receiver runtime.
- * @param effect - Stream effect.
+ * @param effect - AddIceCandidate effect.
  */
-export function executeStreamEffect(
+export function addIceCandidate(
     rt: ReceiverRuntime,
-    effect: ReceiverStreamEffect
+    effect: EffectOf<'AddIceCandidate'>
 ): void {
-    switch (effect.type) {
-        case 'AddIceCandidate':
-            void answerEngineCall(
-                rt,
-                effect,
-                async () =>
-                    rt.streamEngine.addIceCandidate(effect.sessionId, {
-                        candidate: effect.candidate,
-                        sdpMid: effect.sdpMid,
-                        sdpMLineIndex: effect.sdpMLineIndex
-                    }),
-                effect.requestId === null
-                    ? null
-                    : streamAck(effect.requestId, effect.sessionId)
-            );
-            break;
-        case 'ApplyAnswer':
-            void answerEngineCall(
-                rt,
-                effect,
-                async () =>
-                    rt.streamEngine.applyAnswer(effect.sessionId, effect.sdp),
-                streamAck(effect.requestId, effect.sessionId)
-            );
-            break;
-        case 'ReplyMetrics':
-            void replyMetrics(rt, effect);
-            break;
-        case 'SetSyncDelay':
-            setSyncDelay(rt, effect);
-            break;
-        case 'StartOverlay':
-            rt.hud.start(
-                effect.mode,
-                () => isCurrentGeneration(rt, effect.generation),
-                effect.captureStrategy,
-                effect.hdr10
-            );
-            break;
-        case 'StartStream':
-            void startStream(rt, effect);
-            break;
-        case 'StopOverlay':
-            rt.hud.stop();
-            break;
-        case 'StopStream':
-            attempt(() => {
-                rt.streamEngine.stop();
-            });
-            break;
-    }
+    void answerEngineCall(
+        rt,
+        effect,
+        async () =>
+            rt.streamEngine.addIceCandidate(effect.sessionId, {
+                candidate: effect.candidate,
+                sdpMid: effect.sdpMid,
+                sdpMLineIndex: effect.sdpMLineIndex
+            }),
+        effect.requestId === null
+            ? null
+            : streamAck(effect.requestId, effect.sessionId)
+    );
+}
+
+/**
+ * Apply the sender's SDP answer to the stream engine and acknowledge it.
+ * @param rt - Receiver runtime.
+ * @param effect - ApplyAnswer effect.
+ */
+export function applyAnswer(
+    rt: ReceiverRuntime,
+    effect: EffectOf<'ApplyAnswer'>
+): void {
+    void answerEngineCall(
+        rt,
+        effect,
+        async () => rt.streamEngine.applyAnswer(effect.sessionId, effect.sdp),
+        streamAck(effect.requestId, effect.sessionId)
+    );
 }

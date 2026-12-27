@@ -224,30 +224,6 @@ function purgeOlderPending(state: ReassemblerState, keyFrameId: number): void {
 }
 
 /**
- * Evict the oldest pending frame when there are more than the limit, reporting
- * it as an incomplete frame. A slow keyframe goes last: it alone lets the
- * picture go on.
- * @param state - Reassembler state.
- */
-function evictOldest(state: ReassemblerState): void {
-    if (state.pending.size <= state.limit) {
-        return;
-    }
-
-    const [first] = state.pending.values();
-
-    dropPending(
-        state,
-        expectDefined(
-            findOldest(state, (entry) => (entry.flags & DHWC_FLAG.KEY) === 0) ??
-                first,
-            'oldest frame entry'
-        ),
-        'incomplete-frame'
-    );
-}
-
-/**
  * Find the pending entry for a chunk's frame, creating it (and evicting the
  * oldest frames when over the limit) when this is the frame's first chunk.
  * @param state - Reassembler state.
@@ -290,26 +266,24 @@ function findOrCreateEntry(
     entry.isReliable = isReliable;
     entry.key = key;
     state.pending.set(key, entry);
-    evictOldest(state);
 
-    return state.pending.has(key) ? entry : null;
-}
+    if (state.pending.size > state.limit) {
+        const [first] = state.pending.values();
 
-/**
- * Store a chunk's payload view unless that chunk index already arrived.
- * @param entry - Pending frame entry.
- * @param message - Decoded chunk message.
- */
-function storeChunk(entry: PendingFrameEntry, message: DhwcChunkMessage): void {
-    if (entry.chunks[message.chunkIdx] !== undefined) {
-        return;
+        dropPending(
+            state,
+            expectDefined(
+                findOldest(
+                    state,
+                    (pending) => (pending.flags & DHWC_FLAG.KEY) === 0
+                ) ?? first,
+                'oldest frame entry'
+            ),
+            'incomplete-frame'
+        );
     }
 
-    const { payload } = message;
-
-    entry.chunks[message.chunkIdx] = payload;
-    entry.receivedChunks += 1;
-    entry.totalBytes += payload.byteLength;
+    return state.pending.has(key) ? entry : null;
 }
 
 /**
@@ -485,7 +459,14 @@ function pushChunk(
     }
 
     entry.lastSeenMs = nowMs;
-    storeChunk(entry, message);
+
+    if (entry.chunks[message.chunkIdx] === undefined) {
+        const { payload } = message;
+
+        entry.chunks[message.chunkIdx] = payload;
+        entry.receivedChunks += 1;
+        entry.totalBytes += payload.byteLength;
+    }
 
     if (
         entry.receivedChunks < entry.chunkCount ||

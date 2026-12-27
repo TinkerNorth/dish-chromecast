@@ -1,9 +1,23 @@
-import { requireElement } from './screen';
-
 export interface ProbeScreenRenderer {
     readonly addRow: (label: string, text: string) => void;
     readonly setStatus: (text: string) => void;
     readonly setVersion: (text: string) => void;
+}
+
+/**
+ * Find a required probe page element by id.
+ * @param doc - Page document.
+ * @param id - Element id.
+ * @returns Found element.
+ */
+function findEl(doc: Document, id: string): HTMLElement {
+    const element = doc.getElementById(id);
+
+    if (element === null) {
+        throw new Error(`the page has no #${id} element`);
+    }
+
+    return element;
 }
 
 /**
@@ -13,9 +27,9 @@ export interface ProbeScreenRenderer {
  * @returns Frozen ProbeScreenRenderer.
  */
 export function createProbeScreenRenderer(doc: Document): ProbeScreenRenderer {
-    const status = requireElement(doc, 'status');
-    const rows = requireElement(doc, 'rows');
-    const version = requireElement(doc, 'version');
+    const status = findEl(doc, 'status');
+    const rows = findEl(doc, 'rows');
+    const version = findEl(doc, 'version');
 
     return Object.freeze({
         addRow: (label: string, text: string): void => {

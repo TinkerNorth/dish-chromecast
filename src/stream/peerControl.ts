@@ -255,6 +255,42 @@ export function takeRemoteChannels(
     };
 }
 
+export const UNORDERED_CHANNEL_INIT = Object.freeze({
+    maxRetransmits: 0,
+    ordered: false
+});
+
+/**
+ * Invoke a callback immediately when a DataChannel is already open, or once it
+ * emits open.
+ * @param channel - DataChannel to observe.
+ * @param onOpen - Callback invoked when the channel is open.
+ */
+export function runWhenChannelOpen(
+    channel: StreamDataChannelLike,
+    onOpen: () => void
+): void {
+    if (channel.readyState === 'open') {
+        onOpen();
+    } else {
+        channel.onopen = onOpen;
+    }
+}
+
+/**
+ * Clear and drain a list of registered interval handles.
+ * @param scope - Browser scope exposing clearInterval.
+ * @param intervals - Mutable interval id list drained in place.
+ */
+export function clearIntervals(
+    scope: Pick<StreamScope, 'clearInterval'>,
+    intervals: number[]
+): void {
+    for (const id of intervals.splice(0)) {
+        scope.clearInterval(id);
+    }
+}
+
 /**
  * Detach every RTCPeerConnection handler and close the connection.
  * @param pc - Session peer connection.

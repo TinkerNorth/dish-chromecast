@@ -9,10 +9,10 @@ import {
     unsupportedError
 } from './guards';
 import {
+    clearIntervals,
     closeDataChannels,
     closePeerConnection,
-    createPeerIceControl,
-    type PeerIceControl
+    createPeerIceControl
 } from './peerControl';
 import { createWebCodecsRenderer } from './renderers';
 import { createSessionHealth } from './sessionHealth';
@@ -34,7 +34,6 @@ import {
     syncRafLoop
 } from './webcodecsDcPresent';
 import type {
-    ActiveStreamSession,
     StreamEncodedVideoChunkCtor,
     StreamMetricsSnapshot,
     StreamPeerConnectionCtor,
@@ -136,11 +135,7 @@ function stopDcSession(ctx: DcContext, pc: StreamPeerConnectionLike): void {
 
     ctx.state.stopped = true;
     ctx.rafTracker.stop();
-
-    for (const id of ctx.intervals.splice(0)) {
-        ctx.scope.clearInterval(id);
-    }
-
+    clearIntervals(ctx.scope, ctx.intervals);
     ctx.delayedFrames.clear();
     closePendingRaf(ctx.state);
     ctx.pendingDuringConfig.length = 0;
@@ -148,62 +143,6 @@ function stopDcSession(ctx: DcContext, pc: StreamPeerConnectionLike): void {
     closeDataChannels(ctx.channels);
     closePeerConnection(pc);
     releaseDcContext(ctx);
-}
-
-/**
- * Wire connection health, DataChannels, the reassembly sweep, the rAF
- * presenter and ICE control.
- * @param ctx - Session context.
- * @param pc - Session RTCPeerConnection.
- * @returns ICE and SDP control for the peer connection.
- */
-function wireDcSession(
-    ctx: DcContext,
-    pc: StreamPeerConnectionLike
-): PeerIceControl {
-    ctx.health.watchPeer(pc);
-    openDcChannels(ctx, pc);
-    ctx.intervals.push(
-        ctx.scope.setInterval(() => {
-            sweepVideo(ctx);
-        }, REASSEMBLER_SWEEP_INTERVAL_MS)
-    );
-    startLinkCheck(ctx);
-    syncRafLoop(ctx);
-
-    return createPeerIceControl(
-        pc,
-        ctx.request.sessionId,
-        ctx.request.onIceCandidate,
-        () => ctx.state.stopped
-    );
-}
-
-/**
- * Build the frozen ActiveStreamSession handle.
- * @param ctx - Session context.
- * @param pc - Session RTCPeerConnection.
- * @param peerControl - ICE and SDP control.
- * @param stop - Idempotent teardown.
- * @returns Frozen ActiveStreamSession.
- */
-function createDcSessionHandle(
-    ctx: DcContext,
-    pc: StreamPeerConnectionLike,
-    peerControl: PeerIceControl,
-    stop: () => void
-): ActiveStreamSession {
-    return Object.freeze({
-        addIceCandidate: peerControl.addIceCandidate,
-        applyAnswer: peerControl.applyAnswer,
-        getMetrics: async (): Promise<StreamMetricsSnapshot> =>
-            Promise.resolve(readDcMetricsSnapshot(ctx, pc)),
-        sessionId: ctx.request.sessionId,
-        setSyncDelay: (nextDelayMs: number): void => {
-            applySyncDelay(ctx, nextDelayMs);
-        },
-        stop
-    });
 }
 
 /**
@@ -265,7 +204,24 @@ export async function startWebCodecsDcSession(
         stopped = true;
         stopDcSession(ctx, pc);
     };
-    const peerControl = runOrRelease(() => wireDcSession(ctx, pc), stop);
+    const peerControl = runOrRelease(() => {
+        ctx.health.watchPeer(pc);
+        openDcChannels(ctx, pc);
+        ctx.intervals.push(
+            ctx.scope.setInterval(() => {
+                sweepVideo(ctx);
+            }, REASSEMBLER_SWEEP_INTERVAL_MS)
+        );
+        startLinkCheck(ctx);
+        syncRafLoop(ctx);
+
+        return createPeerIceControl(
+            pc,
+            ctx.request.sessionId,
+            ctx.request.onIceCandidate,
+            () => ctx.state.stopped
+        );
+    }, stop);
     let sdp: string;
 
     try {
@@ -277,6 +233,16 @@ export async function startWebCodecsDcSession(
 
     return Object.freeze({
         offer: Object.freeze({ sdp, sessionId: request.sessionId }),
-        session: createDcSessionHandle(ctx, pc, peerControl, stop)
+        session: Object.freeze({
+            addIceCandidate: peerControl.addIceCandidate,
+            applyAnswer: peerControl.applyAnswer,
+            getMetrics: async (): Promise<StreamMetricsSnapshot> =>
+                Promise.resolve(readDcMetricsSnapshot(ctx, pc)),
+            sessionId: ctx.request.sessionId,
+            setSyncDelay: (nextDelayMs: number): void => {
+                applySyncDelay(ctx, nextDelayMs);
+            },
+            stop
+        })
     });
 }

@@ -151,14 +151,15 @@ describe('createLazyStreamHud', () => {
 });
 
 describe('the stream bundle', () => {
-    test('exposes exactly the stream engine, the HUD and its renderer', () => {
-        expect(Object.keys(streamParts).sort()).toEqual([
-            'createOverlayRenderer',
-            'createStreamEngine',
-            'createStreamHud'
+    test('exposes lazyParts with engine, HUD and probe factories', () => {
+        expect(Object.keys(streamParts)).toEqual(['lazyParts']);
+        expect(Object.keys(streamParts.lazyParts).sort()).toEqual([
+            'createEngine',
+            'createHud',
+            'createProbe'
         ]);
-        expect(typeof streamParts.createStreamEngine).toBe('function');
-        expect(typeof streamParts.createStreamHud).toBe('function');
-        expect(typeof streamParts.createOverlayRenderer).toBe('function');
+        expect(typeof streamParts.lazyParts.createEngine).toBe('function');
+        expect(typeof streamParts.lazyParts.createHud).toBe('function');
+        expect(typeof streamParts.lazyParts.createProbe).toBe('function');
     });
 });

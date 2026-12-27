@@ -1,6 +1,8 @@
+import { parseLaunchApp, type LaunchAppMetadata } from './launchApp';
 import { isRecord, readOwn, type CapabilityReport } from './report';
 
 export { isRecord, readOwn };
+export type { LaunchAppMetadata };
 
 export const DISH_NAMESPACE = 'urn:x-cast:com.tinkernorth.dish';
 
@@ -17,9 +19,11 @@ const MAX_SDP_CHARS = 65_536;
 const MAX_SDP_MID_CHARS = 256;
 const MAX_SDP_MLINE_INDEX = 65_535;
 const MAX_VIDEO_SYNC_DELAY_MS = 500;
-const SESSION_ID_ERROR = 'sessionId must be 1-64 letters, digits or _.:-';
+const ID_SUFFIX = ' must be 1-64 letters, digits or _.:-';
+const SESSION_ID_ERROR = `sessionId${ID_SUFFIX}`;
 
 export type CommandType =
+    | 'APP_PREPARE'
     | 'PING'
     | 'PROBE'
     | 'STOP'
@@ -90,10 +94,14 @@ export type ErrorCode =
     | 'start-failed'
     | 'unsupported';
 
-/** The screen in physical pixels, plus HDR10 support when reported. */
+export type HdrFormat = 'dv' | 'hdr10' | 'hlg';
+
+/** The screen in physical pixels, plus refresh rate and HDR formats when reported. */
 export interface DisplaySize {
     readonly hdr10?: true;
+    readonly hdrFormats?: readonly HdrFormat[];
     readonly height: number;
+    readonly maxRefreshRateHz?: number;
     readonly width: number;
 }
 
@@ -110,6 +118,12 @@ export interface StreamFailure {
     readonly message: string | null;
     readonly reason: StreamFailureReason;
     readonly sessionId: string;
+}
+
+export interface AppPrepareCommand {
+    readonly app: LaunchAppMetadata;
+    readonly requestId: string | null;
+    readonly type: 'APP_PREPARE';
 }
 
 export interface SimpleCommand {
@@ -131,6 +145,7 @@ export interface StreamOverlayCommand {
 }
 
 export interface StreamStartCommand {
+    readonly app: LaunchAppMetadata | null;
     readonly audio: boolean;
     readonly audioRender: WebCodecsAudioRenderMode;
     readonly captureStrategy: CaptureStrategy | null;
@@ -171,6 +186,7 @@ export interface StreamIceCommand {
 }
 
 export type IncomingCommand =
+    | AppPrepareCommand
     | SimpleCommand
     | StopCommand
     | StreamAnswerCommand
@@ -215,6 +231,7 @@ export interface WebRtcMediaMetrics {
     readonly audioPacketsReceived: number | null;
     readonly audioPlayoutDelayMs: number | null;
     readonly audioRender: ResolvedAudioRenderMode | null;
+    readonly bitrateKbps: number | null;
     readonly channelsRefused: number;
     readonly codec: string | null;
     readonly decodeMs: number | null;
@@ -250,6 +267,7 @@ export interface WebCodecsDcMetrics {
     readonly audioFramesDropped: number;
     readonly audioOutputLatencyMs: number | null;
     readonly audioRender: ResolvedAudioRenderMode | null;
+    readonly bitrateKbps: number | null;
     readonly channelsRefused: number;
     readonly codec: string | null;
     readonly decodeP50Ms: number | null;
@@ -363,9 +381,7 @@ function readRequestId(value: unknown): string | null | undefined {
         return null;
     }
 
-    return typeof value === 'string' && ID_PATTERN.test(value)
-        ? value
-        : undefined;
+    return readSessionId(value) ?? undefined;
 }
 
 /**
@@ -483,47 +499,12 @@ function isIntInRange(value: unknown, max: number): value is number {
 }
 
 /**
- * Tell whether a value is a valid video sync delay integer in [0, 500].
- * @param value - Candidate videoSyncDelayMs field.
- * @returns True for finite integers between 0 and 500 inclusive.
- */
-const isValidVideoSyncDelayMs = (value: unknown): value is number =>
-    isIntInRange(value, MAX_VIDEO_SYNC_DELAY_MS);
-
-/**
  * Tell whether a value is a boolean.
  * @param value - Candidate field value.
  * @returns True for true or false.
  */
 const isBoolean = (value: unknown): value is boolean =>
     typeof value === 'boolean';
-
-/**
- * Tell whether a value is a valid latency hint in [0, 4000] milliseconds.
- * @param value - Candidate hintMs field.
- * @returns True for finite numbers between 0 and 4000 inclusive.
- */
-const isValidHintMs = (value: unknown): value is number =>
-    typeof value === 'number' &&
-    Number.isFinite(value) &&
-    value >= 0 &&
-    value <= MAX_HINT_MS;
-
-/**
- * Tell whether a value is a valid ICE sdpMid string.
- * @param value - Candidate sdpMid field.
- * @returns True for strings of at most 256 characters.
- */
-const isValidSdpMid = (value: unknown): value is string =>
-    typeof value === 'string' && value.length <= MAX_SDP_MID_CHARS;
-
-/**
- * Tell whether a value is a valid ICE sdpMLineIndex integer in [0, 65535].
- * @param value - Candidate sdpMLineIndex field.
- * @returns True for integers between 0 and 65535 inclusive.
- */
-const isValidSdpMLineIndex = (value: unknown): value is number =>
-    isIntInRange(value, MAX_SDP_MLINE_INDEX);
 
 /**
  * Validation rule for an optional command field: absent (undefined or null)
@@ -551,16 +532,21 @@ function accept(command: IncomingCommand): ParsedCommand {
  * @param key - Command property name.
  * @param fallback - Default value when absent or null.
  * @param isValid - Predicate narrowing non-null values.
- * @param error - Validation error returned when malformed.
+ * @param requirement - Requirement suffix placed after "<key> must be ".
  * @returns OptionalField descriptor.
  */
 function optionalField<T>(
     key: string,
     fallback: T,
     isValid: (value: unknown) => value is T,
-    error: string
+    requirement: string
 ): OptionalField<T> {
-    return { error, fallback, isValid, key };
+    return {
+        error: `${key} must be ${requirement}`,
+        fallback,
+        isValid,
+        key
+    };
 }
 
 /**
@@ -569,56 +555,79 @@ function optionalField<T>(
  * @returns OptionalField descriptor for a boolean option.
  */
 function boolField(key: string): OptionalField<boolean> {
-    return optionalField(key, false, isBoolean, `${key} must be a boolean`);
+    return optionalField(key, false, isBoolean, 'a boolean');
+}
+
+/**
+ * Build an optional bounded integer field descriptor.
+ * @param key - Command property name.
+ * @param fallback - Default value when absent or null.
+ * @param max - Inclusive upper bound shown in the validation error.
+ * @returns OptionalField descriptor for an integer option.
+ */
+function intField<T extends number | null>(
+    key: string,
+    fallback: T,
+    max: number
+): OptionalField<T> {
+    return optionalField(
+        key,
+        fallback,
+        (value): value is T => isIntInRange(value, max),
+        `an integer between 0 and ${max}`
+    );
 }
 
 const PRESENT_FIELD = optionalField<StreamPresentMode>(
     'present',
     'immediate',
     isStreamPresentMode,
-    'present must be immediate or raf'
+    'immediate or raf'
 );
 const AUDIO_RENDER_FIELD = optionalField<WebCodecsAudioRenderMode>(
     'audioRender',
     'auto',
     isWebCodecsAudioRenderMode,
-    'audioRender must be auto, mstg or webaudio'
+    'auto, mstg or webaudio'
 );
 const OVERLAY_FIELD = optionalField<StreamOverlayMode>(
     'overlay',
     'off',
     isStreamOverlayMode,
-    'overlay must be off, intro or pinned'
+    'off, intro or pinned'
 );
 const CAPTURE_STRATEGY_FIELD = optionalField<CaptureStrategy | null>(
     'captureStrategy',
     null,
     isCaptureStrategy,
-    'captureStrategy must be virtual or mirror'
+    'virtual or mirror'
 );
 const HINT_MS_FIELD = optionalField<number>(
     'hintMs',
     0,
-    isValidHintMs,
-    'hintMs must be a finite number between 0 and 4000'
+    (value): value is number =>
+        typeof value === 'number' &&
+        Number.isFinite(value) &&
+        value >= 0 &&
+        value <= MAX_HINT_MS,
+    `a finite number between 0 and ${MAX_HINT_MS}`
 );
-const VIDEO_SYNC_DELAY_FIELD = optionalField<number>(
+const VIDEO_SYNC_DELAY_FIELD = intField<number>(
     'videoSyncDelayMs',
     0,
-    isValidVideoSyncDelayMs,
-    'videoSyncDelayMs must be an integer between 0 and 500'
+    MAX_VIDEO_SYNC_DELAY_MS
 );
 const SDP_MID_FIELD = optionalField<string | null>(
     'sdpMid',
     null,
-    isValidSdpMid,
-    'sdpMid must be a string or null'
+    (value): value is string =>
+        typeof value === 'string' && value.length <= MAX_SDP_MID_CHARS,
+    'a string or null'
 );
-const SDP_MLINE_INDEX_FIELD = optionalField<number | null>(
+const SDP_MLINE_INDEX_FIELD = intField<number | null>(
     'sdpMLineIndex',
     null,
-    isValidSdpMLineIndex,
-    'sdpMLineIndex must be an integer between 0 and 65535'
+    MAX_SDP_MLINE_INDEX
 );
 
 const RENDER_ERRORS: Readonly<Record<StreamMode, string>> = {
@@ -693,33 +702,44 @@ function readStreamStartOptions(
 
         return value;
     };
+    const pickBool = (key: string): boolean => pick(boolField(key));
     const present = pick(PRESENT_FIELD);
-    const audio = pick(boolField('audio'));
+    const audio = pickBool('audio');
     const audioRender = pick(AUDIO_RENDER_FIELD);
     const overlay = pick(OVERLAY_FIELD);
-    const unorderedVideo = pick(boolField('unorderedVideo'));
-    const dcAudio = pick(boolField('dcAudio'));
+    const unorderedVideo = pickBool('unorderedVideo');
+    const dcAudio = pickBool('dcAudio');
     const hintMs = pick(HINT_MS_FIELD);
     const videoSyncDelayMs = pick(VIDEO_SYNC_DELAY_FIELD);
-    const frameKeepalive = pick(boolField('frameKeepalive'));
+    const frameKeepalive = pickBool('frameKeepalive');
     const captureStrategy = pick(CAPTURE_STRATEGY_FIELD);
-    const hdr10 = pick(boolField('hdr10'));
+    const hdr10 = pickBool('hdr10');
+    const rawApp = readOwn(data, 'app');
+    const parsedApp =
+        rawApp === undefined || rawApp === null ? null : parseLaunchApp(rawApp);
 
-    return (
-        errors[0] ?? {
-            audio,
-            audioRender,
-            captureStrategy,
-            dcAudio,
-            frameKeepalive,
-            hdr10,
-            hintMs,
-            overlay,
-            present,
-            unorderedVideo,
-            videoSyncDelayMs
-        }
-    );
+    if (errors[0] !== undefined) {
+        return errors[0];
+    }
+
+    if (typeof parsedApp === 'string') {
+        return parsedApp;
+    }
+
+    return {
+        app: parsedApp,
+        audio,
+        audioRender,
+        captureStrategy,
+        dcAudio,
+        frameKeepalive,
+        hdr10,
+        hintMs,
+        overlay,
+        present,
+        unorderedVideo,
+        videoSyncDelayMs
+    };
 }
 
 /**
@@ -778,34 +798,7 @@ function parseStreamOverlay(
         return refuse(OVERLAY_FIELD.error, requestId);
     }
 
-    return accept({
-        overlay: raw,
-        requestId,
-        type: 'STREAM_OVERLAY'
-    });
-}
-
-/**
- * Parse and validate a STREAM_SYNC_DELAY command payload.
- * @param data - Plain command record.
- * @param requestId - Validated requestId.
- * @returns Frozen ParsedCommand.
- */
-function parseStreamSyncDelay(
-    data: Readonly<Record<string, unknown>>,
-    requestId: string | null
-): ParsedCommand {
-    const videoSyncDelayRaw = readOwn(data, 'videoSyncDelayMs');
-
-    if (!isValidVideoSyncDelayMs(videoSyncDelayRaw)) {
-        return refuse(VIDEO_SYNC_DELAY_FIELD.error, requestId);
-    }
-
-    return accept({
-        requestId,
-        type: 'STREAM_SYNC_DELAY',
-        videoSyncDelayMs: videoSyncDelayRaw
-    });
+    return accept({ overlay: raw, requestId, type: 'STREAM_OVERLAY' });
 }
 
 /**
@@ -834,32 +827,12 @@ function parseStreamAnswer(
         return refuse('sdp must be a non-empty string', requestId);
     }
 
-    return accept({
-        requestId,
-        sdp,
-        sessionId,
-        type: 'STREAM_ANSWER'
-    });
+    return accept({ requestId, sdp, sessionId, type: 'STREAM_ANSWER' });
 }
 
 /**
- * Read a required ICE candidate field. Null and the empty string both signal
- * end-of-candidates; an absent field is malformed.
- * @param raw - The command's candidate field.
- * @returns The candidate, null for end-of-candidates, or undefined when malformed.
- */
-function readCandidate(raw: unknown): string | null | undefined {
-    if (raw === null || raw === '') {
-        return null;
-    }
-
-    return typeof raw === 'string' && raw.length <= MAX_CANDIDATE_CHARS
-        ? raw
-        : undefined;
-}
-
-/**
- * Parse and validate a STREAM_ICE command payload.
+ * Parse and validate a STREAM_ICE command payload. Null and empty string both
+ * signal end-of-candidates; an absent field is malformed.
  * @param data - Plain command record.
  * @param requestId - Validated requestId.
  * @returns Frozen ParsedCommand.
@@ -874,7 +847,17 @@ function parseStreamIce(
         return refuse(SESSION_ID_ERROR, requestId);
     }
 
-    const candidate = readCandidate(readOwn(data, 'candidate'));
+    const rawCandidate = readOwn(data, 'candidate');
+    let candidate: string | null | undefined;
+
+    if (rawCandidate === null || rawCandidate === '') {
+        candidate = null;
+    } else if (
+        typeof rawCandidate === 'string' &&
+        rawCandidate.length <= MAX_CANDIDATE_CHARS
+    ) {
+        candidate = rawCandidate;
+    }
 
     if (candidate === undefined) {
         return refuse('candidate must be a string or null', requestId);
@@ -903,6 +886,42 @@ function parseStreamIce(
 }
 
 /**
+ * Parse and validate one of the STREAM_* commands.
+ * @param type - Command type name.
+ * @param data - Plain command record.
+ * @param requestId - Validated requestId.
+ * @returns Frozen ParsedCommand, or null when type is not a STREAM_* command.
+ */
+function parseStreamCommand(
+    type: unknown,
+    data: Readonly<Record<string, unknown>>,
+    requestId: string | null
+): ParsedCommand | null {
+    switch (type) {
+        case 'STREAM_ANSWER':
+            return parseStreamAnswer(data, requestId);
+        case 'STREAM_ICE':
+            return parseStreamIce(data, requestId);
+        case 'STREAM_OVERLAY':
+            return parseStreamOverlay(data, requestId);
+        case 'STREAM_START':
+            return parseStreamStart(data, requestId);
+        case 'STREAM_STATS':
+        case 'STREAM_STOP':
+            return accept({ requestId, type });
+        case 'STREAM_SYNC_DELAY': {
+            const videoSyncDelayMs = readOwn(data, 'videoSyncDelayMs');
+
+            return VIDEO_SYNC_DELAY_FIELD.isValid(videoSyncDelayMs)
+                ? accept({ requestId, type, videoSyncDelayMs })
+                : refuse(VIDEO_SYNC_DELAY_FIELD.error, requestId);
+        }
+        default:
+            return null;
+    }
+}
+
+/**
  * Validate one message a sender put on the Dish Cast namespace.
  * @param data - The message payload as CAF delivered it.
  * @returns A frozen command result, or a frozen refusal with its reason.
@@ -915,45 +934,33 @@ export function parseCommand(data: unknown): ParsedCommand {
     const requestId = readRequestId(readOwn(data, 'requestId'));
 
     if (requestId === undefined) {
-        return refuse('requestId must be 1-64 letters, digits or _.:-', null);
+        return refuse(`requestId${ID_SUFFIX}`, null);
     }
 
     const type = readOwn(data, 'type');
 
-    if (
-        type === 'PING' ||
-        type === 'PROBE' ||
-        type === 'STREAM_STATS' ||
-        type === 'STREAM_STOP'
-    ) {
-        return accept({ requestId, type });
+    switch (type) {
+        case 'APP_PREPARE': {
+            const rawApp = readOwn(data, 'app');
+            const app = parseLaunchApp(rawApp === undefined ? data : rawApp);
+
+            return typeof app === 'string'
+                ? refuse(app, requestId)
+                : accept({ app, requestId, type });
+        }
+        case 'PING':
+        case 'PROBE':
+            return accept({ requestId, type });
+        case 'STOP':
+            return accept({
+                reason: readStopReason(readOwn(data, 'reason')),
+                requestId,
+                type
+            });
+        default:
+            return (
+                parseStreamCommand(type, data, requestId) ??
+                refuse('unknown message type', requestId)
+            );
     }
-
-    if (type === 'STOP') {
-        const reason = readStopReason(readOwn(data, 'reason'));
-
-        return accept({ reason, requestId, type });
-    }
-
-    if (type === 'STREAM_OVERLAY') {
-        return parseStreamOverlay(data, requestId);
-    }
-
-    if (type === 'STREAM_START') {
-        return parseStreamStart(data, requestId);
-    }
-
-    if (type === 'STREAM_ANSWER') {
-        return parseStreamAnswer(data, requestId);
-    }
-
-    if (type === 'STREAM_ICE') {
-        return parseStreamIce(data, requestId);
-    }
-
-    if (type === 'STREAM_SYNC_DELAY') {
-        return parseStreamSyncDelay(data, requestId);
-    }
-
-    return refuse('unknown message type', requestId);
 }

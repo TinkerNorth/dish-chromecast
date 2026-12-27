@@ -17,8 +17,93 @@ import {
     createFakeVideoFrame,
     createFakeWebGpu
 } from '../../test/fakeStreamScope';
+import { isVideoDecoderStatic } from '../guards';
+import type {
+    StreamVideoDecoderConfigLike,
+    StreamVideoDecoderLike,
+    StreamVideoDecoderStatic,
+    StreamVideoFrameLike
+} from '../types';
 import { startWebCodecsDcSession } from '../webcodecsDcSession';
 import { dcRequest, flush } from './webcodecsDcSession.helpers';
+
+/**
+ * Top-level VideoDecoder wrapper that injects a transient configure() throw
+ * whenever shouldFailConfigure returns true.
+ */
+class FaultyVideoDecoder implements StreamVideoDecoderLike {
+    public static base: StreamVideoDecoderStatic | null = null;
+    public static shouldFailConfigure: () => boolean = () => false;
+
+    private readonly inner: StreamVideoDecoderLike;
+
+    public constructor(init: {
+        readonly error: (error: unknown) => void;
+        readonly output: (frame: StreamVideoFrameLike) => void;
+    }) {
+        if (FaultyVideoDecoder.base === null) {
+            throw new Error('base decoder not configured');
+        }
+
+        this.inner = new FaultyVideoDecoder.base(init);
+    }
+
+    public static async isConfigSupported(
+        config: StreamVideoDecoderConfigLike
+    ): Promise<
+        Awaited<ReturnType<StreamVideoDecoderStatic['isConfigSupported']>>
+    > {
+        if (FaultyVideoDecoder.base === null) {
+            throw new Error('base decoder not configured');
+        }
+
+        return FaultyVideoDecoder.base.isConfigSupported(config);
+    }
+
+    public get decodeQueueSize(): number {
+        return this.inner.decodeQueueSize;
+    }
+
+    public get state(): string {
+        return this.inner.state;
+    }
+
+    public close(): void {
+        this.inner.close();
+    }
+
+    public configure(cfg: StreamVideoDecoderConfigLike): void {
+        if (FaultyVideoDecoder.shouldFailConfigure()) {
+            throw new Error('transient configure failure');
+        }
+
+        this.inner.configure(cfg);
+    }
+
+    public decode(chunk: unknown): void {
+        this.inner.decode(chunk);
+    }
+
+    public reset(): void {
+        this.inner.reset();
+    }
+}
+
+/**
+ * Bind FaultyVideoDecoder to a fake VideoDecoder base constructor and failure predicate.
+ * @param base - Underlying fake VideoDecoder static constructor.
+ * @param shouldFailConfigure - Predicate returning true to throw once in configure().
+ * @returns Configured StreamVideoDecoderStatic.
+ */
+function wrapVideoDecoder(
+    base: StreamVideoDecoderStatic,
+    shouldFailConfigure: () => boolean
+): StreamVideoDecoderStatic {
+    FaultyVideoDecoder.base = base;
+    FaultyVideoDecoder.shouldFailConfigure = shouldFailConfigure;
+
+    return FaultyVideoDecoder;
+}
 
 describe('startWebCodecsDcSession', () => {
     test('decodes DHWC chunks, syncs DHPP clock, renders immediate frames, always closes frames and reports metrics', async () => {
@@ -722,19 +807,39 @@ describe('startWebCodecsDcSession', () => {
             (await dynamicSession.session.getMetrics()).metrics
         ).toMatchObject({ hdr10: true });
 
-        // Once hdr10 is true, subsequent frames skip the frame.colorSpace WebIDL getter.
-        let colorSpaceReads = 0;
-        const nextFrame = createFakeVideoFrame(16_667, 3840, 2160);
+        // Bidirectional HDR10 -> SDR transition: subsequent frames continue checking
+        // colorSpace so reverting from PQ/BT.2020 back to BT.709 clears hdr10 cleanly.
+        const sdrFrame = {
+            ...createFakeVideoFrame(16_667, 3840, 2160),
+            colorSpace: { primaries: 'bt709', transfer: 'bt709' }
+        };
 
-        Object.defineProperty(nextFrame, 'colorSpace', {
-            get: () => {
-                colorSpaceReads += 1;
+        dynamicEnv.decoders[0]?.emitOutput(sdrFrame);
+        expect(
+            (await dynamicSession.session.getMetrics()).metrics
+        ).toMatchObject({ hdr10: false });
 
-                return { primaries: 'bt2020', transfer: 'pq' };
-            }
+        // Frames without string colorSpace fields leave the current hdr10 state untouched.
+        dynamicEnv.decoders[0]?.emitOutput({
+            ...createFakeVideoFrame(25_000, 3840, 2160),
+            colorSpace: { primaries: 'bt2020' }
         });
-        dynamicEnv.decoders[0]?.emitOutput(nextFrame);
-        expect(colorSpaceReads).toBe(0);
+        expect(
+            (await dynamicSession.session.getMetrics()).metrics
+        ).toMatchObject({ hdr10: true });
+        dynamicEnv.decoders[0]?.emitOutput({
+            ...createFakeVideoFrame(33_334, 3840, 2160),
+            colorSpace: {}
+        });
+        expect(
+            (await dynamicSession.session.getMetrics()).metrics
+        ).toMatchObject({ hdr10: true });
+        dynamicEnv.decoders[0]?.emitOutput(
+            createFakeVideoFrame(50_000, 3840, 2160)
+        );
+        expect(
+            (await dynamicSession.session.getMetrics()).metrics
+        ).toMatchObject({ hdr10: true });
 
         dynamicSession.session.stop();
 
@@ -806,5 +911,332 @@ describe('startWebCodecsDcSession', () => {
         expect(rafScheduled).toBe(1);
 
         started.session.stop();
+    });
+
+    test('switches HDR10 <-> SDR via DHWC_FLAG.HDR10 and 8-bit DESC, caches isConfigSupported verdicts and measures bitrateKbps', async () => {
+        let probeCalls = 0;
+        let failNextConfigure = false;
+        const env = createFakeStreamEnv({
+            isConfigSupported: async (config) => {
+                probeCalls += 1;
+
+                if (
+                    config.codec === 'vp09.00.51.08' ||
+                    config.codec === 'avc1.4d402a'
+                ) {
+                    return Promise.resolve({ supported: false });
+                }
+
+                return Promise.resolve({ config, supported: true });
+            }
+        });
+        const BaseDecoder = env.scope.VideoDecoder;
+
+        if (!isVideoDecoderStatic(BaseDecoder)) {
+            throw new Error('expected fake VideoDecoder');
+        }
+
+        const WrappedCtor = wrapVideoDecoder(BaseDecoder, () => {
+            if (!failNextConfigure) {
+                return false;
+            }
+
+            failNextConfigure = false;
+
+            return true;
+        });
+        const started = await startWebCodecsDcSession(
+            { ...env.scope, VideoDecoder: WrappedCtor },
+            createFakeStage().port,
+            dcRequest({ hdr10: false })
+        );
+        const video = env.pcs[0]?.channels.find((ch) => ch.label === 'video');
+        const send = (
+            codec: number,
+            flags: number,
+            frameId: number,
+            payload = new Uint8Array(1000)
+        ): void => {
+            video?.emitMessage(
+                encodeDhwcChunk(
+                    {
+                        chunkCount: 1,
+                        chunkIdx: 0,
+                        codec,
+                        flags,
+                        frameId,
+                        hostDrawMs: frameId * 16
+                    },
+                    payload
+                )
+            );
+        };
+
+        // 1. Keyframe with DHWC_FLAG.HDR10 configures with PQ colorSpace (first VP9 candidate
+        //    is false, second is true).
+        send(DHWC_CODEC_ID.VP9, DHWC_FLAG.KEY | DHWC_FLAG.HDR10, 1);
+        await flush();
+        expect(probeCalls).toBe(2);
+        expect(env.decoders[0]?.configs.slice(-1)[0]?.colorSpace).toEqual({
+            fullRange: false,
+            matrix: 'bt2020-ncl',
+            primaries: 'bt2020',
+            transfer: 'pq'
+        });
+
+        // 2. Keyframe without DHWC_FLAG.HDR10 reverts HDR10 -> SDR and removes colorSpace.
+        send(DHWC_CODEC_ID.VP9, DHWC_FLAG.KEY, 2);
+        await flush();
+        expect(probeCalls).toBe(4);
+        expect(
+            env.decoders[0]?.configs.slice(-1)[0]?.colorSpace
+        ).toBeUndefined();
+
+        // 3. Switching back to HDR10 hits tryConfigureFromCache (skips cached false, configures
+        //    cached true synchronously with ZERO extra isConfigSupported calls).
+        const callsBeforeCacheHit = probeCalls;
+
+        send(DHWC_CODEC_ID.VP9, DHWC_FLAG.KEY | DHWC_FLAG.HDR10, 3);
+        expect(probeCalls).toBe(callsBeforeCacheHit);
+        expect(env.decoders[0]?.configs.slice(-1)[0]?.colorSpace).toBeDefined();
+
+        // 4. Cached configure() throwing evicts the cache key and falls back to async probing.
+        failNextConfigure = true;
+        send(DHWC_CODEC_ID.VP9, DHWC_FLAG.KEY, 4);
+        await flush();
+        expect(probeCalls).toBeGreaterThan(callsBeforeCacheHit);
+
+        // 5. H.264 Annex B caches avc1.640034|prefer-hardware|0=true; then H.264 AVCC with
+        //    avc1.4d402a probes candidate 0 (false) and hits cached true inside ensureDecoderConfigured.
+        send(DHWC_CODEC_ID.H264_ANNEXB, DHWC_FLAG.KEY, 5);
+        await flush();
+
+        const callsAfterAnnexb = probeCalls;
+        const avccMain = Uint8Array.of(1, 0x4d, 0x40, 0x2a);
+
+        // Undescribed AVCC keyframe before DESC exercises resolveCandidateConfigs === null.
+        send(DHWC_CODEC_ID.H264_AVCC, DHWC_FLAG.KEY, 6);
+        await flush();
+        send(DHWC_CODEC_ID.H264_AVCC, DHWC_FLAG.DESC, 7, avccMain);
+        send(DHWC_CODEC_ID.H264_AVCC, DHWC_FLAG.KEY, 7);
+        await flush();
+        expect(probeCalls).toBe(callsAfterAnnexb + 1);
+
+        // 6. Bitrate sampling: first poll is null, subsequent poll after time advance reports kbps,
+        //    zero-dt poll retains previous kbps.
+        const m1 = await started.session.getMetrics();
+
+        expect(m1.metrics).toMatchObject({ bitrateKbps: null });
+        send(DHWC_CODEC_ID.H264_AVCC, 0, 8, new Uint8Array(12_500));
+        env.advanceTime(1000);
+
+        const m2 = await started.session.getMetrics();
+        const kbps =
+            m2.metrics !== null && 'bitrateKbps' in m2.metrics
+                ? m2.metrics.bitrateKbps
+                : null;
+
+        expect(kbps).toBeGreaterThan(95);
+
+        const m3 = await started.session.getMetrics();
+
+        expect(m3.metrics).toMatchObject({ bitrateKbps: kbps });
+
+        started.session.stop();
+    });
+
+    test('reverts HDR10 on 8-bit SDR DESC and skips fully cached-false candidates cleanly', async () => {
+        // Part A: 8-bit SDR DESC reverts hdr10: true -> false when not signaled by DHWC_FLAG.HDR10,
+        // and repeated identical DESC resets when VideoFrame.colorSpace diverged from decoderConfig.
+        const sdrEnv = createFakeStreamEnv();
+        const sdrSession = await startWebCodecsDcSession(
+            sdrEnv.scope,
+            createFakeStage().port,
+            dcRequest({ hdr10: true })
+        );
+        const sdrVideo = sdrEnv.pcs[0]?.channels.find(
+            (ch) => ch.label === 'video'
+        );
+        const avc8Bit = Uint8Array.of(1, 0x64, 0x00, 0x2a);
+
+        sdrVideo?.emitMessage(
+            encodeDhwcChunk(
+                {
+                    chunkCount: 1,
+                    chunkIdx: 0,
+                    codec: DHWC_CODEC_ID.H264_AVCC,
+                    flags: DHWC_FLAG.DESC,
+                    frameId: 1,
+                    hostDrawMs: 10
+                },
+                avc8Bit
+            )
+        );
+        sdrVideo?.emitMessage(
+            encodeDhwcChunk(
+                {
+                    chunkCount: 1,
+                    chunkIdx: 0,
+                    codec: DHWC_CODEC_ID.H264_AVCC,
+                    flags: DHWC_FLAG.KEY,
+                    frameId: 1,
+                    hostDrawMs: 10
+                },
+                new Uint8Array([1])
+            )
+        );
+        await flush();
+
+        expect((await sdrSession.session.getMetrics()).metrics).toMatchObject({
+            hdr10: false
+        });
+        expect(
+            sdrEnv.decoders[0]?.configs.slice(-1)[0]?.colorSpace
+        ).toBeUndefined();
+
+        // Now flip state.hdr10 to true via VideoFrame while decoderConfig has no colorSpace,
+        // then send an identical 10-bit DESC (hvcC Main 10) to trigger hasMatchingHdr mismatch reset.
+        const hevc10Bit = new Uint8Array(13);
+
+        hevc10Bit[0] = 1;
+        hevc10Bit[1] = 2;
+        hevc10Bit[12] = 153;
+        sdrVideo?.emitMessage(
+            encodeDhwcChunk(
+                {
+                    chunkCount: 1,
+                    chunkIdx: 0,
+                    codec: DHWC_CODEC_ID.HEVC_AVCC,
+                    flags: DHWC_FLAG.DESC,
+                    frameId: 2,
+                    hostDrawMs: 20
+                },
+                hevc10Bit
+            )
+        );
+        sdrVideo?.emitMessage(
+            encodeDhwcChunk(
+                {
+                    chunkCount: 1,
+                    chunkIdx: 0,
+                    codec: DHWC_CODEC_ID.HEVC_AVCC,
+                    flags: DHWC_FLAG.KEY,
+                    frameId: 2,
+                    hostDrawMs: 20
+                },
+                new Uint8Array([1])
+            )
+        );
+        await flush();
+        sdrEnv.decoders[0]?.emitOutput({
+            ...createFakeVideoFrame(0, 3840, 2160),
+            colorSpace: { primaries: 'bt2020', transfer: 'pq' }
+        });
+
+        const resetsBefore = sdrEnv.decoders[0]?.resetCount() ?? 0;
+
+        sdrVideo?.emitMessage(
+            encodeDhwcChunk(
+                {
+                    chunkCount: 1,
+                    chunkIdx: 0,
+                    codec: DHWC_CODEC_ID.HEVC_AVCC,
+                    flags: DHWC_FLAG.DESC,
+                    frameId: 3,
+                    hostDrawMs: 30
+                },
+                hevc10Bit
+            )
+        );
+        expect(sdrEnv.decoders[0]?.resetCount()).toBe(resetsBefore + 1);
+        sdrSession.session.stop();
+
+        // Part B: all candidates cached false (superseded on the final candidate) ->
+        // next attempt exhausts tryConfigureFromCache loop and skips all cached-false entries
+        // in ensureDecoderConfigured without re-probing.
+        let vp9Probes = 0;
+        const gate: { release: (() => void) | null } = { release: null };
+        const healthEvents: string[] = [];
+        const cacheEnv = createFakeStreamEnv({
+            isConfigSupported: async (config) => {
+                if (config.codec.startsWith('vp09')) {
+                    vp9Probes += 1;
+
+                    if (vp9Probes === 6) {
+                        await new Promise<void>((resolve) => {
+                            gate.release = resolve;
+                        });
+                    }
+
+                    return { supported: false };
+                }
+
+                return { config, supported: true };
+            }
+        });
+        const cacheSession = await startWebCodecsDcSession(
+            cacheEnv.scope,
+            createFakeStage().port,
+            dcRequest({
+                onHealth: (health) => {
+                    healthEvents.push(health);
+                }
+            })
+        );
+        const cacheVideo = cacheEnv.pcs[0]?.channels.find(
+            (ch) => ch.label === 'video'
+        );
+
+        cacheVideo?.emitMessage(
+            encodeDhwcChunk(
+                {
+                    chunkCount: 1,
+                    chunkIdx: 0,
+                    codec: DHWC_CODEC_ID.VP9,
+                    flags: DHWC_FLAG.KEY,
+                    frameId: 1,
+                    hostDrawMs: 10
+                },
+                new Uint8Array([1])
+            )
+        );
+        await flush();
+        // Supersede VP9 config with H.264 Annex B before releasing the 6th VP9 probe.
+        cacheVideo?.emitMessage(
+            encodeDhwcChunk(
+                {
+                    chunkCount: 1,
+                    chunkIdx: 0,
+                    codec: DHWC_CODEC_ID.H264_ANNEXB,
+                    flags: DHWC_FLAG.KEY,
+                    frameId: 2,
+                    hostDrawMs: 20
+                },
+                new Uint8Array([1])
+            )
+        );
+        gate.release?.();
+        await flush();
+        expect(vp9Probes).toBe(6);
+
+        // Now send VP9 again: all 6 candidates are cached false, so 0 new probes occur and
+        // health immediately reports unsupported.
+        cacheVideo?.emitMessage(
+            encodeDhwcChunk(
+                {
+                    chunkCount: 1,
+                    chunkIdx: 0,
+                    codec: DHWC_CODEC_ID.VP9,
+                    flags: DHWC_FLAG.KEY,
+                    frameId: 3,
+                    hostDrawMs: 30
+                },
+                new Uint8Array([1])
+            )
+        );
+        await flush();
+        expect(vp9Probes).toBe(6);
+        expect(healthEvents).toContain('unsupported');
+        cacheSession.session.stop();
     });
 });

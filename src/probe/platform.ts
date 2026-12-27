@@ -1,9 +1,5 @@
-import {
-    describeError,
-    expectDefined,
-    toJsonValue,
-    type JsonValue
-} from '../domain/report';
+import { toJsonValue } from '../domain/jsonValue';
+import { describeError, expectDefined, type JsonValue } from '../domain/report';
 import {
     hasMethod,
     isCanvas,
@@ -13,14 +9,10 @@ import {
 } from './guards';
 import type { AudioContextLike, ProbeCancelSignal, ProbeScope } from './types';
 
-const USER_AGENT_HINTS = [
-    'architecture',
-    'bitness',
-    'fullVersionList',
-    'model',
-    'platform',
-    'platformVersion'
-] as const;
+const USER_AGENT_HINTS =
+    'architecture bitness fullVersionList model platform platformVersion'.split(
+        ' '
+    );
 
 const UNMASKED_VENDOR_WEBGL = 0x9245;
 const UNMASKED_RENDERER_WEBGL = 0x9246;
@@ -110,10 +102,7 @@ export async function collectIdentity(scope: ProbeScope): Promise<JsonValue> {
         userAgent: navigator.userAgent
     };
 
-    if (
-        userAgentData !== undefined &&
-        typeof userAgentData.getHighEntropyValues === 'function'
-    ) {
+    if (typeof userAgentData?.getHighEntropyValues === 'function') {
         try {
             identity['highEntropy'] = toJsonValue(
                 await userAgentData.getHighEntropyValues([...USER_AGENT_HINTS])
@@ -134,15 +123,23 @@ export async function collectIdentity(scope: ProbeScope): Promise<JsonValue> {
  */
 export function collectScreen(scope: ProbeScope): JsonValue {
     const { matchMedia } = scope;
-    const display: JsonValue =
-        matchMedia === undefined
-            ? null
-            : {
-                  hdr: matchMedia('(dynamic-range: high)').matches,
-                  p3: matchMedia('(color-gamut: p3)').matches,
-                  rec2020: matchMedia('(color-gamut: rec2020)').matches,
-                  videoHdr: matchMedia('(video-dynamic-range: high)').matches
-              };
+    let display: JsonValue = null;
+
+    if (matchMedia !== undefined) {
+        const mm = (query: string): boolean => matchMedia(query).matches;
+        const hdr = mm('(dynamic-range: high)');
+        const p3 = mm('(color-gamut: p3)');
+        const rec2020 = mm('(color-gamut: rec2020)');
+        const videoHdr = mm('(video-dynamic-range: high)');
+
+        display = {
+            hdr,
+            hdr10: videoHdr && rec2020,
+            p3,
+            rec2020,
+            videoHdr
+        };
+    }
 
     return {
         colorDepth: scope.screen.colorDepth,
@@ -177,28 +174,23 @@ export function summarizeFrameStamps(stamps: readonly number[]): JsonValue {
 
     gaps.sort((left, right) => left - right);
 
-    const first = expectDefined(stamps[0], 'first frame stamp');
-    const last = expectDefined(stamps[stamps.length - 1], 'last frame stamp');
-    const spanMs = last - first;
+    const at = (list: readonly number[], index: number): number =>
+        expectDefined(list[index], 'stamp');
+    const spanMs = at(stamps, stamps.length - 1) - at(stamps, 0);
     const middle = Math.floor(gaps.length / 2);
-    const upperMedian = expectDefined(gaps[middle], 'median frame gap');
+    const upperMedian = at(gaps, middle);
     const median =
         gaps.length % 2 === 1
             ? upperMedian
-            : (expectDefined(gaps[middle - 1], 'lower median frame gap') +
-                  upperMedian) /
-              2;
+            : (at(gaps, middle - 1) + upperMedian) / 2;
     const p95Index = Math.max(0, Math.ceil(0.95 * gaps.length) - 1);
 
     return {
         fps: spanMs > 0 ? roundTo((gaps.length * 1000) / spanMs, 1) : null,
         frames: stamps.length,
-        gapMaxMs: roundTo(
-            expectDefined(gaps[gaps.length - 1], 'maximum frame gap'),
-            2
-        ),
+        gapMaxMs: roundTo(at(gaps, gaps.length - 1), 2),
         gapP50Ms: roundTo(median, 2),
-        gapP95Ms: roundTo(expectDefined(gaps[p95Index], 'p95 frame gap'), 2)
+        gapP95Ms: roundTo(at(gaps, p95Index), 2)
     };
 }
 
@@ -256,19 +248,6 @@ export async function measureFrameRate(
 }
 
 /**
- * Release a temporary WebGL context so repeated probe runs do not exhaust the
- * browser's active context limit.
- * @param context - Active WebGL context.
- */
-function releaseGlContext(context: GlContextLike): void {
-    const extension = context.getExtension('WEBGL_lose_context');
-
-    if (isLoseContextExtension(extension)) {
-        extension.loseContext();
-    }
-}
-
-/**
  * Collect the WebGL renderer and the compressed texture formats it offers,
  * sizing the temporary canvas to 1x1 and explicitly releasing both the context
  * and the backing store afterwards.
@@ -303,23 +282,26 @@ export function collectWebGl(scope: ProbeScope): JsonValue {
             candidate.getExtension(name) !== null;
         const param = (id: number): JsonValue =>
             toJsonValue(candidate.getParameter(id));
+        const compressed = 'WEBGL_compressed_texture_';
         const debug = hasExt('WEBGL_debug_renderer_info');
 
         return {
-            astc: hasExt('WEBGL_compressed_texture_astc'),
+            astc: hasExt(`${compressed}astc`),
             available: true,
             maxTextureSize: param(candidate.MAX_TEXTURE_SIZE),
             renderer: param(
                 debug ? UNMASKED_RENDERER_WEBGL : candidate.RENDERER
             ),
-            s3tc: hasExt('WEBGL_compressed_texture_s3tc'),
+            s3tc: hasExt(`${compressed}s3tc`),
             vendor: param(debug ? UNMASKED_VENDOR_WEBGL : candidate.VENDOR),
             version: param(candidate.VERSION),
             webgl2: candidate === webgl2
         };
     } finally {
-        if (context !== null) {
-            releaseGlContext(context);
+        const extension = context?.getExtension('WEBGL_lose_context');
+
+        if (isLoseContextExtension(extension)) {
+            extension.loseContext();
         }
 
         canvas.width = 0;
@@ -344,17 +326,6 @@ export interface AudioTiming {
 }
 
 /**
- * Start an audio context and say so.
- * @param context - The audio context.
- * @returns Null once it started.
- */
-async function resumed(context: AudioContextLike): Promise<null> {
-    await context.resume();
-
-    return null;
-}
-
-/**
  * Try to start an audio context. A page without autoplay permission gets a
  * resume promise that waits for a user gesture, so the wait is bounded and
  * cleans up its timer in finally.
@@ -375,30 +346,32 @@ async function tryResume(
     }
 
     let timerId = 0;
-    const unsubscribers: (() => void)[] = [];
+    let unsubscribe: (() => void) | undefined;
     const gaveUp = new Promise<string>((resolve) => {
         timerId = scope.setTimeout(() => {
             resolve(`did not start within ${String(waitMs)} ms`);
         }, waitMs);
 
         if (signal !== undefined) {
-            unsubscribers.push(
-                signal.onCancel(() => {
-                    resolve('cancelled');
-                })
-            );
+            unsubscribe = signal.onCancel(() => {
+                resolve('cancelled');
+            });
         }
     });
 
     try {
-        return await Promise.race([resumed(context), gaveUp]);
+        return await Promise.race([
+            (async (): Promise<null> => {
+                await context.resume();
+
+                return null;
+            })(),
+            gaveUp
+        ]);
     } catch (error) {
         return describeError(error);
     } finally {
-        for (const unsubscribe of unsubscribers) {
-            unsubscribe();
-        }
-
+        unsubscribe?.();
         scope.clearTimeout(timerId);
     }
 }

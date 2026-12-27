@@ -122,7 +122,7 @@ function buildSectionsRecord(
     outcomes: ReadonlyMap<SectionName, SectionOutcome>
 ): Record<SectionName, SectionOutcome> {
     const readOutcome = (name: SectionName): SectionOutcome =>
-        expectDefined(outcomes.get(name), `section ${name}`);
+        expectDefined(outcomes.get(name), name);
 
     return {
         apis: readOutcome('apis'),
@@ -137,19 +137,6 @@ function buildSectionsRecord(
         webGl: readOutcome('webGl'),
         webRtc: readOutcome('webRtc')
     };
-}
-
-/**
- * Run a collector, turning a synchronous throw into a rejection.
- * @param collect - Section collector.
- * @param signal - Per-section cancellation signal.
- * @returns The collector's value.
- */
-async function settle(
-    collect: Collector,
-    signal: ProbeCancelSignal
-): Promise<JsonValue> {
-    return collect(signal);
 }
 
 /**
@@ -169,7 +156,7 @@ async function runSection(
 ): Promise<SectionOutcome> {
     const sectionController = createProbeCancelController();
     let timerId = 0;
-    const unsubscribers: (() => void)[] = [];
+    let unsubscribe: (() => void) | undefined;
     const aborted = new Promise<never>((_resolve, reject) => {
         timerId = scope.setTimeout(() => {
             sectionController.cancel();
@@ -177,18 +164,17 @@ async function runSection(
         }, timeoutMs);
 
         if (parentSignal !== undefined) {
-            unsubscribers.push(
-                parentSignal.onCancel(() => {
-                    sectionController.cancel();
-                    reject(new Error('probe cancelled'));
-                })
-            );
+            unsubscribe = parentSignal.onCancel(() => {
+                sectionController.cancel();
+                reject(new Error('probe cancelled'));
+            });
         }
     });
 
     try {
         const value = await Promise.race([
-            settle(collect, sectionController.signal),
+            (async (): Promise<JsonValue> =>
+                collect(sectionController.signal))(),
             aborted
         ]);
 
@@ -196,35 +182,9 @@ async function runSection(
     } catch (error) {
         return { error: describeError(error), ok: false };
     } finally {
-        for (const unsubscribe of unsubscribers) {
-            unsubscribe();
-        }
-
+        unsubscribe?.();
         scope.clearTimeout(timerId);
     }
-}
-
-/**
- * Run one named section and deeply freeze its outcome.
- * @param scope - Browser scope, for its timer.
- * @param name - Section name.
- * @param collect - Section collector.
- * @param timeoutMs - Longest wait.
- * @param parentSignal - Optional probe-wide cancellation signal.
- * @returns Section name paired with its deeply frozen outcome.
- */
-async function runNamedSection(
-    scope: ProbeScope,
-    name: SectionName,
-    collect: Collector,
-    timeoutMs: number,
-    parentSignal?: ProbeCancelSignal
-): Promise<readonly [SectionName, SectionOutcome]> {
-    const outcome = deepFreeze(
-        await runSection(scope, collect, timeoutMs, parentSignal)
-    );
-
-    return [name, outcome];
 }
 
 /**
@@ -259,13 +219,17 @@ export async function runProbe(
             }
 
             tasks.push(
-                runNamedSection(
-                    scope,
+                (async (): Promise<readonly [SectionName, SectionOutcome]> => [
                     name,
-                    collectors[name],
-                    options.sectionTimeoutMs,
-                    options.signal
-                )
+                    deepFreeze(
+                        await runSection(
+                            scope,
+                            collectors[name],
+                            options.sectionTimeoutMs,
+                            options.signal
+                        )
+                    )
+                ])()
             );
         }
 

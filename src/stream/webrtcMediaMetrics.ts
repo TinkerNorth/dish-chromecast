@@ -1,51 +1,8 @@
-import type { WebRtcMediaMetrics } from '../domain/protocol';
-import {
-    extractWebRtcStats,
-    type ExtractedWebRtcStats
-} from '../domain/webrtcStats';
+import { extractWebRtcStats } from '../domain/webrtcStats';
 import { readWebCodecsAudioMetrics } from './audioRenderers';
 import { mapPeerState } from './guards';
 import type { StreamMetricsSnapshot } from './types';
 import type { WebRtcSessionCore } from './webrtcSessionCore';
-
-type ExtractedRtcFields = Omit<ExtractedWebRtcStats, 'cursor'>;
-
-/**
- * Combine extracted RTC stats, DataChannel audio telemetry and rVFC/rAF
- * rolling windows into the WebRTC Media metrics record.
- * @param core - WebRTC session core.
- * @param extracted - Stats fields extracted from the latest getStats() report.
- * @returns WebRTC Media metrics.
- */
-function buildWebRtcMediaMetrics(
-    core: WebRtcSessionCore,
-    extracted: ExtractedRtcFields
-): WebRtcMediaMetrics {
-    const audioMetrics = readWebCodecsAudioMetrics(
-        core.state.audioPipeline,
-        core.state.audioInitError
-    );
-    const e2eSummary = core.e2eWindow.percentiles();
-    const playback = core.video.getPlaybackQuality();
-    const rvfcFps = core.rvfcFpsWindow.fps(core.scope.performance.now());
-
-    return {
-        ...audioMetrics,
-        ...extracted,
-        channelsRefused: core.state.channelsRefused,
-        e2eMinMs: e2eSummary.min,
-        e2eP50Ms: e2eSummary.p50,
-        e2eP95Ms: e2eSummary.p95,
-        hdr10: core.request.hdr10 === true,
-        playbackDropped: playback?.droppedVideoFrames ?? null,
-        playbackTotal: playback?.totalVideoFrames ?? null,
-        presE2eP50Ms: core.presE2eWindow.percentiles().p50,
-        rafFps: core.rafTracker.fps(),
-        rttMs: core.clockSync.rttMinMs() ?? extracted.rttMs,
-        rvfcFps,
-        rxInternalMs: core.rxInternalWindow.percentiles().p50
-    };
-}
 
 /**
  * Poll getStats() and build a frozen WebRTC Media metrics snapshot, or a
@@ -76,8 +33,29 @@ export async function collectWebRtcMediaMetrics(
 
     state.prevStats = cursor;
 
+    const e2eSummary = core.e2eWindow.percentiles();
+    const playback = core.video.getPlaybackQuality();
+
     return Object.freeze({
-        metrics: Object.freeze(buildWebRtcMediaMetrics(core, extracted)),
+        metrics: Object.freeze({
+            ...readWebCodecsAudioMetrics(
+                state.audioPipeline,
+                state.audioInitError
+            ),
+            ...extracted,
+            channelsRefused: state.channelsRefused,
+            e2eMinMs: e2eSummary.min,
+            e2eP50Ms: e2eSummary.p50,
+            e2eP95Ms: e2eSummary.p95,
+            hdr10: request.hdr10 === true,
+            playbackDropped: playback?.droppedVideoFrames ?? null,
+            playbackTotal: playback?.totalVideoFrames ?? null,
+            presE2eP50Ms: core.presE2eWindow.percentiles().p50,
+            rafFps: core.rafTracker.fps(),
+            rttMs: core.clockSync.rttMinMs() ?? extracted.rttMs,
+            rvfcFps: core.rvfcFpsWindow.fps(core.scope.performance.now()),
+            rxInternalMs: core.rxInternalWindow.percentiles().p50
+        }),
         mode: 'webrtc-media',
         sessionId: request.sessionId,
         state: mapPeerState(pc)

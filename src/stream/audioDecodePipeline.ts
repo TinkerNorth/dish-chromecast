@@ -266,35 +266,6 @@ function handleDecodedAudio(
 }
 
 /**
- * Decide whether a packet must be dropped before decode because it is a
- * duplicate/reordered frame or arrived too late to play in sync.
- * @param core - Audio pipeline core.
- * @param packet - Incoming DHWA packet.
- * @param gap - How far its id is from the last one submitted.
- * @param arrivalMs - Client arrival timestamp in milliseconds.
- * @returns True when the packet should be dropped.
- */
-function shouldDropBeforeDecode(
-    core: AudioPipelineCore,
-    packet: DhwaPacket,
-    gap: number,
-    arrivalMs: number
-): boolean {
-    if (gap <= 0) {
-        return true;
-    }
-
-    const expectedClientCaptureMs = core.clockSync.hostToClientMs(
-        packet.hostCaptureMs
-    );
-
-    return (
-        expectedClientCaptureMs !== null &&
-        arrivalMs - expectedClientCaptureMs > MAX_AUDIO_ARRIVAL_AGE_MS
-    );
-}
-
-/**
  * Submit one packet to the configured decoder with a monotonic timestamp,
  * key-frame-first chunk typing and in-flight timing metadata.
  * @param rt - Audio pipeline runtime.
@@ -311,8 +282,14 @@ export function submitAudioPacket(
         state.lastSubmittedFrameId === null
             ? 1
             : serialDistance(state.lastSubmittedFrameId, packet.frameId);
+    const expectedClientCaptureMs =
+        gap > 0 ? rt.clockSync.hostToClientMs(packet.hostCaptureMs) : null;
 
-    if (shouldDropBeforeDecode(rt, packet, gap, arrivalMs)) {
+    if (
+        gap <= 0 ||
+        (expectedClientCaptureMs !== null &&
+            arrivalMs - expectedClientCaptureMs > MAX_AUDIO_ARRIVAL_AGE_MS)
+    ) {
         state.framesDropped += 1;
 
         return;
@@ -477,65 +454,6 @@ function matchesConfigured(
 }
 
 /**
- * Cache an explicit DESC payload and force reconfiguration unless it is
- * byte-identical to the description already configured for the same stream.
- * @param state - Audio pipeline state.
- * @param packet - DHWA packet carrying the DESC flag.
- */
-function recordExplicitDescription(
-    state: AudioPipelineState,
-    packet: DhwaPacket
-): void {
-    const configured = state.configuredDescription;
-    const same =
-        configured !== null &&
-        matchesConfigured(state, packet) &&
-        bytesEqual(configured, packet.payload);
-
-    state.explicitDescription = {
-        channels: packet.channels,
-        codec: packet.codec,
-        description: same ? configured : new Uint8Array(packet.payload),
-        sampleRate: packet.sampleRate
-    };
-
-    if (!same) {
-        state.configuredCodec = 0;
-    }
-}
-
-/**
- * Start configuration for a packet, or queue it behind an in-progress
- * configuration keeping only the newest packets.
- * @param rt - Audio pipeline runtime.
- * @param packet - Packet that needs a (re)configured decoder.
- * @param arrivalMs - Client arrival timestamp in milliseconds.
- */
-function queueForConfiguration(
-    rt: AudioPipelineRuntime,
-    packet: DhwaPacket,
-    arrivalMs: number
-): void {
-    const { pendingDuringConfig, state } = rt;
-
-    if (!state.configuring) {
-        state.configuring = true;
-        pendingDuringConfig.length = 0;
-        pendingDuringConfig.push({ arrivalMs, packet });
-        void configureAndDrain(rt, packet, state.configGeneration);
-
-        return;
-    }
-
-    if (pendingDuringConfig.length >= MAX_PENDING_AUDIO_DURING_CONFIG) {
-        pendingDuringConfig.shift();
-        state.framesDropped += 1;
-    }
-
-    pendingDuringConfig.push({ arrivalMs, packet });
-}
-
-/**
  * Route one incoming DHWA packet: cache DESC payloads, (re)configure on
  * stream parameter changes and submit everything else for decode.
  * @param rt - Audio pipeline runtime.
@@ -547,14 +465,29 @@ export function pushAudioPacket(
     packet: DhwaPacket,
     arrivalMs: number
 ): void {
-    const { state } = rt;
+    const { pendingDuringConfig, state } = rt;
 
     if (state.destroyed || state.decoderFailed) {
         return;
     }
 
     if ((packet.flags & DHWA_FLAG.DESC) !== 0) {
-        recordExplicitDescription(state, packet);
+        const configured = state.configuredDescription;
+        const same =
+            configured !== null &&
+            matchesConfigured(state, packet) &&
+            bytesEqual(configured, packet.payload);
+
+        state.explicitDescription = {
+            channels: packet.channels,
+            codec: packet.codec,
+            description: same ? configured : new Uint8Array(packet.payload),
+            sampleRate: packet.sampleRate
+        };
+
+        if (!same) {
+            state.configuredCodec = 0;
+        }
 
         return;
     }
@@ -563,7 +496,21 @@ export function pushAudioPacket(
         !matchesConfigured(state, packet) ||
         rt.decoder.state !== 'configured'
     ) {
-        queueForConfiguration(rt, packet, arrivalMs);
+        if (!state.configuring) {
+            state.configuring = true;
+            pendingDuringConfig.length = 0;
+            pendingDuringConfig.push({ arrivalMs, packet });
+            void configureAndDrain(rt, packet, state.configGeneration);
+
+            return;
+        }
+
+        if (pendingDuringConfig.length >= MAX_PENDING_AUDIO_DURING_CONFIG) {
+            pendingDuringConfig.shift();
+            state.framesDropped += 1;
+        }
+
+        pendingDuringConfig.push({ arrivalMs, packet });
 
         return;
     }

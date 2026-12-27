@@ -47,4 +47,71 @@ describe('createScreenRenderer', () => {
         renderer.setHidden(false);
         expect(screen.hidden).toBe(false);
     });
+
+    test('renders hero launch splash metadata, replaces or clears it, and fades smoothly on hide', () => {
+        const screen = mount('screen');
+        const status = mount('status');
+        const renderer = createScreenRenderer(document);
+        const art = 'data:image/png;base64,iVBORw0KGgo=';
+
+        renderer.setApp({
+            artDataUrl: art,
+            badge: 'STEAM',
+            subtitle: '4K \u00b7 60 Hz \u00b7 HDR10',
+            title: 'Hades II'
+        });
+
+        expect(screen.classList.contains('hasHero')).toBe(true);
+        expect(screen.firstElementChild?.className).toBe('heroSplash');
+
+        const img = screen.querySelector('img.heroArt');
+
+        expect(img?.getAttribute('alt')).toBe('');
+        expect(img?.getAttribute('src')).toBe(art);
+        expect(screen.querySelector('.heroBadge')?.textContent).toBe('STEAM');
+        expect(screen.querySelector('.heroTitle')?.textContent).toBe(
+            'Hades II'
+        );
+        expect(screen.querySelector('.heroSubtitle')?.textContent).toBe(
+            '4K \u00b7 60 Hz \u00b7 HDR10'
+        );
+        expect(screen.querySelector('.heroScrim')).not.toBeNull();
+        expect(status.textContent).toBe('');
+
+        // Hiding while hero is visible triggers opacity fade and cleans up on transitionend.
+        renderer.setHidden(true);
+        expect(screen.hidden).toBe(true);
+        expect(screen.classList.contains('heroFading')).toBe(true);
+        screen.dispatchEvent(new Event('transitionend'));
+        expect(screen.classList.contains('heroFading')).toBe(false);
+
+        // Hiding again when already hidden does not re-trigger heroFading.
+        renderer.setHidden(true);
+        expect(screen.classList.contains('heroFading')).toBe(false);
+
+        // Showing cancels an in-flight fade before transitionend fires.
+        renderer.setHidden(false);
+        renderer.setHidden(true);
+        expect(screen.classList.contains('heroFading')).toBe(true);
+        renderer.setHidden(false);
+        expect(screen.classList.contains('heroFading')).toBe(false);
+
+        // Replacing with title-only app omits artwork, badge and subtitle elements.
+        renderer.setApp({
+            artDataUrl: null,
+            badge: null,
+            subtitle: null,
+            title: 'Balatro'
+        });
+        expect(screen.querySelectorAll('.heroSplash')).toHaveLength(1);
+        expect(screen.querySelector('.heroArt')).toBeNull();
+        expect(screen.querySelector('.heroBadge')).toBeNull();
+        expect(screen.querySelector('.heroSubtitle')).toBeNull();
+        expect(screen.querySelector('.heroTitle')?.textContent).toBe('Balatro');
+
+        // Clearing app removes the hero splash and .hasHero class.
+        renderer.setApp(null);
+        expect(screen.classList.contains('hasHero')).toBe(false);
+        expect(screen.querySelector('.heroSplash')).toBeNull();
+    });
 });

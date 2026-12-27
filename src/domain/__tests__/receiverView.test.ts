@@ -2,6 +2,7 @@ import { describe, expect, test } from 'vitest';
 import { INITIAL_RECEIVER_STATE, type ReceiverState } from '../receiverState';
 import {
     buildStatusMessage,
+    deriveApplicationState,
     deriveBootFailureView,
     deriveScreenView,
     deriveStatus,
@@ -135,6 +136,7 @@ describe('receiver view: the status line', () => {
 describe('receiver view: the screen without a picture', () => {
     test('is hidden only while a stream is live', () => {
         expect(deriveScreenView(readyState(), EN)).toEqual({
+            app: null,
             hidden: false,
             status: ''
         });
@@ -146,6 +148,7 @@ describe('receiver view: the screen without a picture', () => {
 
     test('is the glyph alone while a probe runs', () => {
         expect(deriveScreenView(probeRunningOn(readyState()), EN)).toEqual({
+            app: null,
             hidden: false,
             status: ''
         });
@@ -154,6 +157,7 @@ describe('receiver view: the screen without a picture', () => {
     test('says a receiver that could not boot cannot show the screen, in the words of the TV', () => {
         for (const words of SCREEN_LANGUAGES) {
             expect(deriveBootFailureView(words)).toEqual({
+                app: null,
                 hidden: false,
                 status: words.unshown
             });
@@ -201,6 +205,7 @@ describe('receiver view: the status senders are told', () => {
 
         const hdrState = run(readyState(), [
             received('s1', {
+                app: null,
                 audio: false,
                 audioRender: 'auto',
                 captureStrategy: null,
@@ -278,6 +283,7 @@ describe('receiver view: the status senders are told', () => {
                             type: 'STREAM_STOP'
                         }),
                         received('s1', {
+                            app: null,
                             audio: false,
                             audioRender: 'auto',
                             captureStrategy: 'virtual',
@@ -353,5 +359,58 @@ describe('receiver view: the status senders are told', () => {
                 null
             )
         ).toHaveProperty('display', null);
+    });
+
+    test('surfaces launchApp on the screen and mirrors app.title to application state unless failed or stalled', () => {
+        const app = Object.freeze({
+            artDataUrl: 'data:image/png;base64,iVBORw0KGgo=',
+            badge: 'STEAM',
+            subtitle: '4K \u00b7 60 Hz \u00b7 HDR10',
+            title: 'Cyberpunk 2077'
+        });
+        const prepared = run(readyState(), [
+            received('s1', { app, requestId: 'p', type: 'APP_PREPARE' })
+        ]).state;
+
+        expect(deriveStatusText(prepared, EN)).toBe('Starting\u2026');
+        expect(deriveApplicationState(prepared, EN)).toBe('Cyberpunk 2077');
+        expect(deriveScreenView(prepared, EN)).toEqual({
+            app,
+            hidden: false,
+            status: 'Starting\u2026'
+        });
+
+        const live = liveState({ app });
+
+        expect(deriveScreenView(live, EN)).toEqual({
+            app,
+            hidden: true,
+            status: ''
+        });
+        expect(deriveApplicationState(live, EN)).toBe('Cyberpunk 2077');
+
+        const stalled = run(live, [
+            { generation: 1, health: 'stalled', type: 'StreamHealthChanged' }
+        ]).state;
+
+        expect(deriveScreenView(stalled, EN)).toEqual({
+            app: null,
+            hidden: false,
+            status: 'Connection lost'
+        });
+        expect(deriveApplicationState(stalled, EN)).toBe('Connection lost');
+
+        const failed = run(startingState({ app }), [
+            { type: 'StreamStartTimedOut' }
+        ]).state;
+
+        expect(deriveScreenView(failed, EN)).toEqual({
+            app: null,
+            hidden: false,
+            status: "Couldn't show the screen"
+        });
+        expect(deriveApplicationState(failed, EN)).toBe(
+            "Couldn't show the screen"
+        );
     });
 });

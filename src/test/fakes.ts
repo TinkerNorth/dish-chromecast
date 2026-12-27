@@ -15,7 +15,7 @@ import type {
 } from '../stream/types';
 import type { OverlayDisplayModel, OverlayRenderer } from '../ui/overlay';
 import type { ProbeScreenRenderer } from '../ui/probeScreen';
-import type { ScreenRenderer } from '../ui/screen';
+import type { ScreenHeroApp, ScreenRenderer } from '../ui/screen';
 
 export type FakeCastCall =
     | 'addCustomMessageListener'
@@ -64,6 +64,7 @@ export interface FakeOverlayRenderer {
 }
 
 export interface FakeRenderer {
+    readonly apps: (ScreenHeroApp | null)[];
     readonly hiddenStates: boolean[];
     readonly renderer: ScreenRenderer;
     readonly statuses: string[];
@@ -291,12 +292,17 @@ export function createFakeOverlayRenderer(): FakeOverlayRenderer {
  * @returns The fake and its renderer.
  */
 export function createFakeRenderer(): FakeRenderer {
+    const apps: (ScreenHeroApp | null)[] = [];
     const hiddenStates: boolean[] = [];
     const statuses: string[] = [];
 
     return {
+        apps,
         hiddenStates,
         renderer: {
+            setApp: (app): void => {
+                apps.push(app);
+            },
             setHidden: (hidden): void => {
                 hiddenStates.push(hidden);
             },

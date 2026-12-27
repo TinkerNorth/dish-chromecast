@@ -20,6 +20,7 @@ Send `STREAM_START` with `mode` `webcodecs-dc`. A field left out has its default
 | `overlay`          | `off`       | Shows figures over the picture: `intro` for a few seconds, `pinned` all the time                                            |
 | `captureStrategy`  | `null`      | Optional sender capture mode (`virtual` or `mirror`) surfaced in `STATUS` and the HUD                                       |
 | `hdr10`            | `false`     | `true` requests 10-bit HDR10 (PQ / BT.2020) decoder config and HUD badge                                                    |
+| `app`              | `null`      | Optional sender-pushed hero launch splash metadata (`title`, optional `subtitle`, `badge` and inline `artDataUrl`)          |
 | `dcAudio`          | `false`     | Nothing: it belongs to `webrtc-media`                                                                                       |
 | `hintMs`           | `0`         | Nothing: it belongs to `webrtc-media`                                                                                       |
 
@@ -61,17 +62,17 @@ Every message is binary. The receiver ignores one that breaks a rule below and t
 
 A frame is cut into chunks, and each message is one chunk: a header, then its part of the frame.
 
-| Byte | Field        | Type   | Value                                                               |
-| ---- | ------------ | ------ | ------------------------------------------------------------------- |
-| 0    | `magic`      | 4 × u8 | `44 48 57 43`, "DHWC"                                               |
-| 4    | `codec`      | u8     | 1 to 5, see [Picture codecs](#picture-codecs)                       |
-| 5    | `flags`      | u8     | `0x01` for a keyframe, `0x02` for a description, `0x00` for a delta |
-| 6    | `chunkIdx`   | u8     | The chunk's place in its frame, from 0                              |
-| 7    | `chunkCount` | u8     | 1 to 255 chunks in this frame                                       |
-| 8    | `frameId`    | u32    | The frame's [number](#numbers)                                      |
-| 12   | `payloadLen` | u32    | How many bytes of the frame follow                                  |
-| 16   | `hostDrawMs` | f64    | When the sender drew the picture                                    |
-| 24   | `payload`    | bytes  | The chunk's part of the frame                                       |
+| Byte | Field        | Type   | Value                                                                                 |
+| ---- | ------------ | ------ | ------------------------------------------------------------------------------------- |
+| 0    | `magic`      | 4 × u8 | `44 48 57 43`, "DHWC"                                                                 |
+| 4    | `codec`      | u8     | 1 to 5, see [Picture codecs](#picture-codecs)                                         |
+| 5    | `flags`      | u8     | `0x01` for a keyframe, `0x02` for a description, `0x04` for HDR10, `0x00` for a delta |
+| 6    | `chunkIdx`   | u8     | The chunk's place in its frame, from 0                                                |
+| 7    | `chunkCount` | u8     | 1 to 255 chunks in this frame                                                         |
+| 8    | `frameId`    | u32    | The frame's [number](#numbers)                                                        |
+| 12   | `payloadLen` | u32    | How many bytes of the frame follow                                                    |
+| 16   | `hostDrawMs` | f64    | When the sender drew the picture                                                      |
+| 24   | `payload`    | bytes  | The chunk's part of the frame                                                         |
 
 - **Ignored:** a text, a message shorter than its header, another `magic`, a `chunkCount` of 0, a `chunkIdx` not below `chunkCount`, a `payloadLen` larger than what follows, a `hostDrawMs` that is not finite. So is a chunk that came before, and one with another `chunkCount` than the first chunk of its frame.
 - **Not read:** what comes after the payload.
@@ -198,7 +199,7 @@ The receiver sees that a frame is lost by the gap before the next one. When the 
 | `drawP50Ms`, `drawP95Ms`                      | How long drawing it takes                                                              |
 | `presentE2eP50Ms`, `presentE2eP95Ms`          | From `hostDrawMs` until it is drawn                                                    |
 | `rttMs`                                       | The quickest of the last 16 pings, there and back                                      |
-| `fps`, `rafFps`                               | Pictures decoded a second, and refreshes of the screen a second                        |
+| `fps`, `rafFps`, `bitrateKbps`                | Pictures decoded a second, refreshes of the screen a second, and video bitrate in kbps |
 | `framesDecoded`, `framesDropped`              | Pictures decoded, and frames that came, whole or in part, and were not shown           |
 | `keyframeRequests`                            | How many times `STREAM_KEYFRAME` was sent                                              |
 | `qMax`                                        | The most frames that ever waited in the decoder                                        |

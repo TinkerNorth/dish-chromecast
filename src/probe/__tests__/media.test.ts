@@ -49,8 +49,13 @@ describe('collectWebCodecs', () => {
             available: true,
             video: {
                 av1: { any: false, hardware: false },
+                av1_10Pq_2160p: { any: false, hardware: false },
+                av1_2160p: { any: false, hardware: false },
+                h264_2160p: { any: true, hardware: false },
                 h264High: { any: true, hardware: false },
                 h264Main: { any: true, hardware: false },
+                hevc_2160p: { any: false, hardware: false },
+                hevc10Pq_2160p: { any: false, hardware: false },
                 hevcMain: { any: false, hardware: false },
                 vp8: { any: false, hardware: false },
                 vp9: { any: false, hardware: false }
@@ -63,21 +68,94 @@ describe('collectWebCodecs', () => {
                 config.hardwareAcceleration,
                 config.codedWidth,
                 config.codedHeight,
-                config.optimizeForLatency
+                config.optimizeForLatency,
+                Reflect.get(config, 'colorSpace')
             ])
         ).toEqual([
-            ['avc1.64002a', 'no-preference', 1920, 1080, true],
-            ['avc1.64002a', 'prefer-hardware', 1920, 1080, true],
-            ['avc1.4d402a', 'no-preference', 1920, 1080, true],
-            ['avc1.4d402a', 'prefer-hardware', 1920, 1080, true],
-            ['hvc1.1.6.L123.B0', 'no-preference', 1920, 1080, true],
-            ['hvc1.1.6.L123.B0', 'prefer-hardware', 1920, 1080, true],
-            ['vp8', 'no-preference', 1920, 1080, true],
-            ['vp8', 'prefer-hardware', 1920, 1080, true],
-            ['vp09.00.41.08', 'no-preference', 1920, 1080, true],
-            ['vp09.00.41.08', 'prefer-hardware', 1920, 1080, true],
-            ['av01.0.09M.08', 'no-preference', 1920, 1080, true],
-            ['av01.0.09M.08', 'prefer-hardware', 1920, 1080, true]
+            ['avc1.64002a', 'no-preference', 1920, 1080, true, undefined],
+            ['avc1.64002a', 'prefer-hardware', 1920, 1080, true, undefined],
+            ['avc1.4d402a', 'no-preference', 1920, 1080, true, undefined],
+            ['avc1.4d402a', 'prefer-hardware', 1920, 1080, true, undefined],
+            ['hvc1.1.6.L123.B0', 'no-preference', 1920, 1080, true, undefined],
+            [
+                'hvc1.1.6.L123.B0',
+                'prefer-hardware',
+                1920,
+                1080,
+                true,
+                undefined
+            ],
+            ['vp8', 'no-preference', 1920, 1080, true, undefined],
+            ['vp8', 'prefer-hardware', 1920, 1080, true, undefined],
+            ['vp09.00.41.08', 'no-preference', 1920, 1080, true, undefined],
+            ['vp09.00.41.08', 'prefer-hardware', 1920, 1080, true, undefined],
+            ['av01.0.09M.08', 'no-preference', 1920, 1080, true, undefined],
+            ['av01.0.09M.08', 'prefer-hardware', 1920, 1080, true, undefined],
+            ['avc1.640034', 'no-preference', 3840, 2160, true, undefined],
+            ['avc1.640034', 'prefer-hardware', 3840, 2160, true, undefined],
+            ['hvc1.1.6.L153.B0', 'no-preference', 3840, 2160, true, undefined],
+            [
+                'hvc1.1.6.L153.B0',
+                'prefer-hardware',
+                3840,
+                2160,
+                true,
+                undefined
+            ],
+            [
+                'hvc1.2.4.L153.B0',
+                'no-preference',
+                3840,
+                2160,
+                true,
+                {
+                    fullRange: false,
+                    matrix: 'bt2020-ncl',
+                    primaries: 'bt2020',
+                    transfer: 'pq'
+                }
+            ],
+            [
+                'hvc1.2.4.L153.B0',
+                'prefer-hardware',
+                3840,
+                2160,
+                true,
+                {
+                    fullRange: false,
+                    matrix: 'bt2020-ncl',
+                    primaries: 'bt2020',
+                    transfer: 'pq'
+                }
+            ],
+            ['av01.0.13M.08', 'no-preference', 3840, 2160, true, undefined],
+            ['av01.0.13M.08', 'prefer-hardware', 3840, 2160, true, undefined],
+            [
+                'av01.0.12M.10',
+                'no-preference',
+                3840,
+                2160,
+                true,
+                {
+                    fullRange: false,
+                    matrix: 'bt2020-ncl',
+                    primaries: 'bt2020',
+                    transfer: 'pq'
+                }
+            ],
+            [
+                'av01.0.12M.10',
+                'prefer-hardware',
+                3840,
+                2160,
+                true,
+                {
+                    fullRange: false,
+                    matrix: 'bt2020-ncl',
+                    primaries: 'bt2020',
+                    transfer: 'pq'
+                }
+            ]
         ]);
 
         expect(audioAsked).toHaveLength(4);
@@ -226,7 +304,7 @@ describe('collectWebCodecs', () => {
         });
     });
 
-    test('runs all 12 video and 4 audio decoder queries concurrently while preserving canonical key order', async () => {
+    test('runs all 22 video and 4 audio decoder queries concurrently while preserving canonical key order', async () => {
         const videoResolvers: ((supported: boolean) => void)[] = [];
         const audioResolvers: ((supported: boolean) => void)[] = [];
         const scope = createFakeScope({
@@ -249,7 +327,7 @@ describe('collectWebCodecs', () => {
         });
         const pending = collectWebCodecs(scope);
 
-        expect(videoResolvers).toHaveLength(12);
+        expect(videoResolvers).toHaveLength(22);
         expect(audioResolvers).toHaveLength(4);
 
         for (let index = videoResolvers.length - 1; index >= 0; index -= 1) {
@@ -272,8 +350,13 @@ describe('collectWebCodecs', () => {
             available: true,
             video: {
                 av1: { any: true, hardware: false },
+                av1_10Pq_2160p: { any: true, hardware: false },
+                av1_2160p: { any: true, hardware: false },
+                h264_2160p: { any: true, hardware: false },
                 h264High: { any: true, hardware: false },
                 h264Main: { any: true, hardware: false },
+                hevc_2160p: { any: true, hardware: false },
+                hevc10Pq_2160p: { any: true, hardware: false },
                 hevcMain: { any: true, hardware: false },
                 vp8: { any: true, hardware: false },
                 vp9: { any: true, hardware: false }
@@ -294,7 +377,12 @@ describe('collectWebCodecs', () => {
                 'hevcMain',
                 'vp8',
                 'vp9',
-                'av1'
+                'av1',
+                'h264_2160p',
+                'hevc_2160p',
+                'hevc10Pq_2160p',
+                'av1_2160p',
+                'av1_10Pq_2160p'
             ]);
             expect(
                 typeof audio === 'object' && audio !== null
@@ -392,7 +480,7 @@ describe('collectMediaSource', () => {
 });
 
 describe('collectDecodingInfo', () => {
-    test('queries all 12 MSE and WebRTC cases with exact Level 4.2/4.1/5.1 codecs at 60 fps', async () => {
+    test('queries all 21 MSE and WebRTC cases including 1080p120, 4K60 and 4K60 HDR10 PQ', async () => {
         const asked: MediaDecodingConfiguration[] = [];
         const scope = createFakeScope({
             navigator: {
@@ -457,6 +545,36 @@ describe('collectDecodingInfo', () => {
             {
                 type: 'media-source',
                 video: {
+                    bitrate: 30_000_000,
+                    contentType: 'video/mp4; codecs="avc1.640032"',
+                    framerate: 120,
+                    height: 1080,
+                    width: 1920
+                }
+            },
+            {
+                type: 'media-source',
+                video: {
+                    bitrate: 30_000_000,
+                    contentType: 'video/mp4; codecs="hvc1.1.6.L123.B0"',
+                    framerate: 120,
+                    height: 1080,
+                    width: 1920
+                }
+            },
+            {
+                type: 'media-source',
+                video: {
+                    bitrate: 40_000_000,
+                    contentType: 'video/mp4; codecs="avc1.640034"',
+                    framerate: 60,
+                    height: 2160,
+                    width: 3840
+                }
+            },
+            {
+                type: 'media-source',
+                video: {
                     bitrate: 40_000_000,
                     contentType: 'video/mp4; codecs="hvc1.1.6.L153.B0"',
                     framerate: 60,
@@ -481,6 +599,32 @@ describe('collectDecodingInfo', () => {
                     contentType: 'video/mp4; codecs="av01.0.13M.08"',
                     framerate: 60,
                     height: 2160,
+                    width: 3840
+                }
+            },
+            {
+                type: 'media-source',
+                video: {
+                    bitrate: 50_000_000,
+                    colorGamut: 'rec2020',
+                    contentType: 'video/mp4; codecs="hvc1.2.4.L153.B0"',
+                    framerate: 60,
+                    hdrMetadataType: 'smpteSt2086',
+                    height: 2160,
+                    transferFunction: 'pq',
+                    width: 3840
+                }
+            },
+            {
+                type: 'media-source',
+                video: {
+                    bitrate: 50_000_000,
+                    colorGamut: 'rec2020',
+                    contentType: 'video/mp4; codecs="av01.0.12M.10"',
+                    framerate: 60,
+                    hdrMetadataType: 'smpteSt2086',
+                    height: 2160,
+                    transferFunction: 'pq',
                     width: 3840
                 }
             },
@@ -533,6 +677,46 @@ describe('collectDecodingInfo', () => {
                     height: 1080,
                     width: 1920
                 }
+            },
+            {
+                type: 'webrtc',
+                video: {
+                    bitrate: 30_000_000,
+                    contentType: 'video/h264',
+                    framerate: 120,
+                    height: 1080,
+                    width: 1920
+                }
+            },
+            {
+                type: 'webrtc',
+                video: {
+                    bitrate: 40_000_000,
+                    contentType: 'video/h264',
+                    framerate: 60,
+                    height: 2160,
+                    width: 3840
+                }
+            },
+            {
+                type: 'webrtc',
+                video: {
+                    bitrate: 40_000_000,
+                    contentType: 'video/h265',
+                    framerate: 60,
+                    height: 2160,
+                    width: 3840
+                }
+            },
+            {
+                type: 'webrtc',
+                video: {
+                    bitrate: 40_000_000,
+                    contentType: 'video/av1',
+                    framerate: 60,
+                    height: 2160,
+                    width: 3840
+                }
             }
         ]);
         expect(result).toEqual({
@@ -548,7 +732,22 @@ describe('collectDecodingInfo', () => {
                     smooth: false,
                     supported: true
                 },
+                mseAv1Hdr10_2160p60: {
+                    powerEfficient: true,
+                    smooth: false,
+                    supported: true
+                },
                 mseH264_1080p60: {
+                    powerEfficient: true,
+                    smooth: false,
+                    supported: true
+                },
+                mseH264_1080p120: {
+                    powerEfficient: true,
+                    smooth: false,
+                    supported: true
+                },
+                mseH264_2160p60: {
                     powerEfficient: true,
                     smooth: false,
                     supported: true
@@ -558,7 +757,17 @@ describe('collectDecodingInfo', () => {
                     smooth: false,
                     supported: true
                 },
+                mseHevc_1080p120: {
+                    powerEfficient: true,
+                    smooth: false,
+                    supported: true
+                },
                 mseHevc_2160p60: {
+                    powerEfficient: true,
+                    smooth: false,
+                    supported: true
+                },
+                mseHevcHdr10_2160p60: {
                     powerEfficient: true,
                     smooth: false,
                     supported: true
@@ -578,12 +787,32 @@ describe('collectDecodingInfo', () => {
                     smooth: true,
                     supported: true
                 },
+                webrtcAv1_2160p60: {
+                    powerEfficient: true,
+                    smooth: true,
+                    supported: true
+                },
                 webrtcH264_1080p60: {
                     powerEfficient: true,
                     smooth: true,
                     supported: true
                 },
+                webrtcH264_1080p120: {
+                    powerEfficient: true,
+                    smooth: true,
+                    supported: true
+                },
+                webrtcH264_2160p60: {
+                    powerEfficient: true,
+                    smooth: true,
+                    supported: true
+                },
                 webrtcH265_1080p60: {
+                    powerEfficient: true,
+                    smooth: true,
+                    supported: true
+                },
+                webrtcH265_2160p60: {
                     powerEfficient: true,
                     smooth: true,
                     supported: true
@@ -632,7 +861,7 @@ describe('collectDecodingInfo', () => {
         });
         const result = await collectDecodingInfo(scope);
 
-        expect(calls).toBe(8);
+        expect(calls).toBe(13);
         expect(result).toEqual({
             available: true,
             results: {
@@ -646,7 +875,22 @@ describe('collectDecodingInfo', () => {
                     smooth: true,
                     supported: true
                 },
+                mseAv1Hdr10_2160p60: {
+                    powerEfficient: true,
+                    smooth: true,
+                    supported: true
+                },
                 mseH264_1080p60: {
+                    powerEfficient: true,
+                    smooth: true,
+                    supported: true
+                },
+                mseH264_1080p120: {
+                    powerEfficient: true,
+                    smooth: true,
+                    supported: true
+                },
+                mseH264_2160p60: {
                     powerEfficient: true,
                     smooth: true,
                     supported: true
@@ -656,7 +900,17 @@ describe('collectDecodingInfo', () => {
                     smooth: true,
                     supported: true
                 },
+                mseHevc_1080p120: {
+                    powerEfficient: true,
+                    smooth: true,
+                    supported: true
+                },
                 mseHevc_2160p60: {
+                    powerEfficient: true,
+                    smooth: true,
+                    supported: true
+                },
+                mseHevcHdr10_2160p60: {
                     powerEfficient: true,
                     smooth: true,
                     supported: true
@@ -701,7 +955,7 @@ describe('collectDecodingInfo', () => {
             },
             webrtcSupported: true
         });
-        expect(calls).toBe(12);
+        expect(calls).toBe(21);
     });
 
     test('does not flip webrtcSupported false when a later WebRTC codec error mentions webrtc', async () => {
@@ -760,10 +1014,10 @@ describe('collectDecodingInfo', () => {
             },
             webrtcSupported: true
         });
-        expect(calls).toBe(12);
+        expect(calls).toBe(21);
     });
 
-    test('runs 7 MSE + 1st WebRTC probes concurrently, then remaining 4 WebRTC probes concurrently in canonical order', async () => {
+    test('runs 12 MSE + 1st WebRTC probes concurrently, then remaining 8 WebRTC probes concurrently in canonical order', async () => {
         const pendingCalls: {
             readonly config: MediaDecodingConfiguration;
             readonly resolve: () => void;
@@ -792,10 +1046,10 @@ describe('collectDecodingInfo', () => {
         });
         const pending = collectDecodingInfo(scope);
 
-        expect(pendingCalls).toHaveLength(8);
+        expect(pendingCalls).toHaveLength(13);
         expect(
             pendingCalls.filter((item) => item.config.type === 'media-source')
-        ).toHaveLength(7);
+        ).toHaveLength(12);
         expect(
             pendingCalls.filter((item) => item.config.type === 'webrtc')
         ).toHaveLength(1);
@@ -808,9 +1062,9 @@ describe('collectDecodingInfo', () => {
             setTimeout(resolve, 0);
         });
 
-        expect(pendingCalls).toHaveLength(12);
+        expect(pendingCalls).toHaveLength(21);
 
-        for (let index = pendingCalls.length - 1; index >= 8; index -= 1) {
+        for (let index = pendingCalls.length - 1; index >= 13; index -= 1) {
             pendingCalls[index]?.resolve();
         }
 
@@ -833,14 +1087,23 @@ describe('collectDecodingInfo', () => {
                 'mseHevc_1080p60',
                 'mseVp9_1080p60',
                 'mseAv1_1080p60',
+                'mseH264_1080p120',
+                'mseHevc_1080p120',
+                'mseH264_2160p60',
                 'mseHevc_2160p60',
                 'mseVp9_2160p60',
                 'mseAv1_2160p60',
+                'mseHevcHdr10_2160p60',
+                'mseAv1Hdr10_2160p60',
                 'webrtcH264_1080p60',
                 'webrtcH265_1080p60',
                 'webrtcVp8_1080p60',
                 'webrtcVp9_1080p60',
-                'webrtcAv1_1080p60'
+                'webrtcAv1_1080p60',
+                'webrtcH264_1080p120',
+                'webrtcH264_2160p60',
+                'webrtcH265_2160p60',
+                'webrtcAv1_2160p60'
             ]);
         }
     });
@@ -912,7 +1175,7 @@ describe('collectDecodingInfo', () => {
             wave2Controller.signal
         );
 
-        expect(wave2Calls).toBe(9);
+        expect(wave2Calls).toBe(14);
         expect(wave2Result).toMatchObject({
             available: true,
             results: {

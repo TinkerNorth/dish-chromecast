@@ -24,43 +24,31 @@ interface LazyEngineState {
 }
 
 /**
- * Record the engine once its load succeeds, or forget a failed load so the next
- * STREAM_START retries. Never rejects.
- * @param state - Lazy engine state.
- * @param pending - In-flight engine load.
- * @returns A promise that always resolves once the load settles.
- */
-async function watchEngineLoad(
-    state: LazyEngineState,
-    pending: Promise<StreamEnginePort>
-): Promise<void> {
-    try {
-        state.loaded = await pending;
-    } catch {
-        state.pending = null;
-    }
-}
-
-/**
- * Return the cached engine load, starting and watching it on first demand.
+ * Load and cache the real stream engine once, clearing pending on failure so
+ * subsequent starts can retry.
  * @param state - Lazy engine state.
  * @param load - Engine loader.
- * @returns The engine load.
+ * @returns Loaded stream engine.
  */
-async function getEngine(
+async function loadEngine(
     state: LazyEngineState,
     load: StreamEngineLoader
 ): Promise<StreamEnginePort> {
-    if (state.pending !== null) {
-        return state.pending;
+    const pending = (state.pending ??= load());
+
+    try {
+        const engine = await pending;
+
+        state.loaded = engine;
+
+        return engine;
+    } catch (error) {
+        if (state.pending === pending) {
+            state.pending = null;
+        }
+
+        throw error;
     }
-
-    const pending = load();
-
-    state.pending = pending;
-    void watchEngineLoad(state, pending);
-
-    return pending;
 }
 
 /**
@@ -78,7 +66,7 @@ async function startAfterLoad(
     request: StreamStartRequest,
     token: number
 ): Promise<StreamOfferResult> {
-    const engine = await getEngine(state, load);
+    const engine = await loadEngine(state, load);
 
     if (token !== state.startToken) {
         throw new Error('stream start superseded');

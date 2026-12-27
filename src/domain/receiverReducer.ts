@@ -8,14 +8,12 @@ import {
 import {
     armLeaveTimer,
     clearTimer,
-    isWorkEvent,
     NO_WAITERS,
     reduction,
     withState,
     type ReceiverEffect,
     type ReceiverEvent,
     type ReceiverState,
-    type ReceiverWorkEvent,
     type Reduction
 } from './receiverState';
 import {
@@ -147,9 +145,16 @@ function reduceStreamStop(
 ): Reduction {
     const reply: ReceiverEffect = { requestId, senderId, type: 'ReplyStatus' };
 
-    return state.session === null
-        ? reduction(state, [reply])
-        : shutDown(state, true, [reply]);
+    if (state.session !== null) {
+        return shutDown(state, true, [reply]);
+    }
+
+    const next =
+        state.launchApp === null
+            ? state
+            : withState(state, { launchApp: null });
+
+    return reduction(next, [reply]);
 }
 
 /**
@@ -171,8 +176,13 @@ function reduceSenderDisconnected(
         session === null ||
         (senderId !== session.ownerId && remainingSenders > 0)
     ) {
+        const next =
+            remainingSenders === 0 && state.launchApp !== null
+                ? withState(state, { launchApp: null })
+                : state;
+
         return applyPresence(
-            state,
+            next,
             decideWhenSenderLeaves(remainingSenders, reason)
         );
     }
@@ -194,21 +204,28 @@ function reduceCommand(
     senderId: string,
     command: IncomingCommand
 ): Reduction {
+    const { requestId } = command;
+    const replyStatus: ReceiverEffect = {
+        requestId,
+        senderId,
+        type: 'ReplyStatus'
+    };
+    const owned = (run: () => Reduction): Reduction =>
+        refuseNonOwner(state, senderId, requestId) ?? run();
+
     switch (command.type) {
+        case 'APP_PREPARE':
+            return owned(() =>
+                reduction(withState(state, { launchApp: command.app }), [
+                    replyStatus
+                ])
+            );
         case 'PING':
-            return reduction(state, [
-                { requestId: command.requestId, senderId, type: 'ReplyStatus' }
-            ]);
+            return reduction(state, [replyStatus]);
         case 'PROBE':
-            return (
-                refuseNonOwner(state, senderId, command.requestId) ??
-                reduceProbeCommand(state, senderId, command.requestId)
-            );
+            return owned(() => reduceProbeCommand(state, senderId, requestId));
         case 'STOP':
-            return (
-                refuseNonOwner(state, senderId, command.requestId) ??
-                reduceStop(state, command.reason)
-            );
+            return owned(() => reduceStop(state, command.reason));
         case 'STREAM_ANSWER':
             return reduceStreamAnswer(state, senderId, command);
         case 'STREAM_ICE':
@@ -218,42 +235,29 @@ function reduceCommand(
         case 'STREAM_START':
             return reduceStreamStart(state, senderId, command);
         case 'STREAM_STATS':
-            return (
-                refuseNonOwner(state, senderId, command.requestId) ??
+            return owned(() =>
                 reduction(state, [
-                    {
-                        requestId: command.requestId,
-                        senderId,
-                        type: 'ReplyMetrics'
-                    }
+                    { requestId, senderId, type: 'ReplyMetrics' }
                 ])
             );
         case 'STREAM_STOP':
-            return (
-                refuseNonOwner(state, senderId, command.requestId) ??
-                reduceStreamStop(state, senderId, command.requestId)
-            );
+            return owned(() => reduceStreamStop(state, senderId, requestId));
         case 'STREAM_SYNC_DELAY':
             return reduceStreamSyncDelay(state, senderId, command);
     }
 }
 
 /**
- * Reduce one event for a receiver that has not stopped. Events about the
- * receiver itself, its senders and their commands are handled here; probe and
- * stream events are passed on.
+ * Reduce one live event (other than Started) for a receiver that has not
+ * stopped. Exhaustive over every remaining event with no default branch.
  * @param state - Current state (not stopped).
  * @param event - What happened.
  * @returns Reduction.
  */
 function reduceLiveEvent(
     state: ReceiverState,
-    event: ReceiverEvent
+    event: Exclude<ReceiverEvent, { readonly type: 'Started' }>
 ): Reduction {
-    if (isWorkEvent(event)) {
-        return reduceWorkEvent(state, event);
-    }
-
     switch (event.type) {
         case 'CastReady':
             return applyPresence(
@@ -273,36 +277,16 @@ function reduceLiveEvent(
             ]);
         case 'LeaveGraceElapsed':
             return shutDown(state, true);
+        case 'ProbeFailed':
+            return reduceProbeFailed(state, event.message);
+        case 'ProbeSucceeded':
+            return reduceProbeSucceeded(state, event.report);
         case 'SenderConnected':
             return applyPresence(state, 'stay');
         case 'SenderDisconnected':
             return reduceSenderDisconnected(state, event);
         case 'ShutdownRequested':
             return shutDown(state, false);
-        case 'Started':
-            return reduction(
-                state.lifecycle === 'created'
-                    ? withState(state, { lifecycle: 'starting' })
-                    : state
-            );
-    }
-}
-
-/**
- * Reduce an event raised by a probe run or a stream session.
- * @param state - Current state (not stopped).
- * @param event - Probe or stream event.
- * @returns Reduction.
- */
-function reduceWorkEvent(
-    state: ReceiverState,
-    event: ReceiverWorkEvent
-): Reduction {
-    switch (event.type) {
-        case 'ProbeFailed':
-            return reduceProbeFailed(state, event.message);
-        case 'ProbeSucceeded':
-            return reduceProbeSucceeded(state, event.report);
         case 'StreamHealthChanged':
             return reduceStreamHealth(state, event.generation, event.health);
         case 'StreamRendering':
@@ -331,6 +315,14 @@ export function reduceReceiver(
 ): Reduction {
     if (state.lifecycle === 'stopped') {
         return reduction(state);
+    }
+
+    if (event.type === 'Started') {
+        return reduction(
+            state.lifecycle === 'created'
+                ? withState(state, { lifecycle: 'starting' })
+                : state
+        );
     }
 
     return reduceLiveEvent(state, event);

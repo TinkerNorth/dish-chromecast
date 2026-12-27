@@ -5,10 +5,12 @@ import { createLazyStreamHud } from './app/lazyStreamHud';
 import { createReceiver, type ProbeRunner } from './app/receiver';
 import { showScreen } from './app/receiverProjection';
 import type { StreamHudPort } from './app/streamHud';
+import type { LazyParts } from './app/streamParts';
 import {
     createCafRuntime,
     readCaf4kSupport,
-    readCafHdr10Support
+    readCafHdrFormats,
+    readCafMaxRefreshRateHz
 } from './cast/cafRuntime';
 import './css/dish-tokens.css';
 import './css/screen.css';
@@ -16,8 +18,7 @@ import { measureDisplay } from './domain/display';
 import type { DisplaySize } from './domain/protocol';
 import { deriveBootFailureView } from './domain/receiverView';
 import { chooseScreenWords } from './domain/words';
-import { createDomStreamStage, requireStreamStage } from './stream/stage';
-import type { StreamEnginePort, StreamStagePort } from './stream/types';
+import type { StreamEnginePort } from './stream/types';
 import { createScreenRenderer } from './ui/screen';
 
 const renderer = createScreenRenderer(document);
@@ -31,28 +32,35 @@ const timers = {
 };
 
 /**
- * Dynamically import the probe module and bind it to window and version.
- * Kept here so Vite splits the probe bundle out of the cold-boot chunk.
+ * Dynamically import the shared lazy bundle once for probing, streaming and HUD.
+ * @returns Loaded lazyParts object.
+ */
+async function loadLazyParts(): Promise<LazyParts> {
+    const { lazyParts } = await import('./app/streamParts');
+
+    return lazyParts;
+}
+
+/**
+ * Dynamically import the probe runner from the shared lazy bundle and bind it
+ * to window and version. Kept here so Vite splits probing out of cold boot.
  * @returns Browser probe runner.
  */
 async function loadProbeRunner(): Promise<ProbeRunner> {
-    const { createBrowserProbeRunner } = await import('./probe/runProbe');
+    const parts = await loadLazyParts();
 
-    return createBrowserProbeRunner(window, version);
+    return parts.createProbe(window, version);
 }
 
 /**
  * Dynamically import the stream bundle and bind its engine to window and
  * stage. Kept here so Vite splits streaming out of the cold-boot chunk.
- * @param stage - Fullscreen stage container port.
  * @returns Stream engine.
  */
-async function loadStreamEngine(
-    stage: StreamStagePort
-): Promise<StreamEnginePort> {
-    const { createStreamEngine } = await import('./app/streamParts');
+async function loadStreamEngine(): Promise<StreamEnginePort> {
+    const parts = await loadLazyParts();
 
-    return createStreamEngine(window, stage);
+    return parts.createEngine(window, document);
 }
 
 /**
@@ -65,15 +73,9 @@ async function loadStreamEngine(
 async function loadStreamHud(
     streamEngine: StreamEnginePort
 ): Promise<StreamHudPort> {
-    const { createOverlayRenderer, createStreamHud } =
-        await import('./app/streamParts');
+    const parts = await loadLazyParts();
 
-    return createStreamHud({
-        now: (): number => window.performance.now(),
-        overlay: createOverlayRenderer(document),
-        streamEngine,
-        timers
-    });
+    return parts.createHud(window, document, streamEngine, timers);
 }
 
 document.documentElement.lang = words.lang;
@@ -83,19 +85,15 @@ try {
         throw new Error('Cast receiver framework did not load');
     }
 
-    const streamStage = createDomStreamStage(
-        document,
-        requireStreamStage(document)
-    );
-    const streamEngine = createLazyStreamEngine(async () =>
-        loadStreamEngine(streamStage)
-    );
-    const readDisplay = (): DisplaySize | null =>
-        measureDisplay(
-            window,
-            readCaf4kSupport(cast),
-            readCafHdr10Support(cast)
-        );
+    const streamEngine = createLazyStreamEngine(loadStreamEngine);
+    const readDisplay = (): DisplaySize | null => {
+        const is4k = readCaf4kSupport(cast);
+
+        return measureDisplay(window, is4k, false, {
+            hdrFormats: readCafHdrFormats(cast),
+            maxRefreshRateHz: readCafMaxRefreshRateHz(cast, is4k)
+        });
+    };
     const receiver = createReceiver({
         castRuntime: createCafRuntime(cast),
         display: readDisplay(),
