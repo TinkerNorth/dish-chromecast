@@ -198,6 +198,8 @@ describe('startWebRtcMediaSession', () => {
             receiveTime: 0,
             rtpTimestamp: 90_000
         });
+        expect(stage.rvfcCallbacks.length).toBeGreaterThanOrEqual(3);
+        expect(new Set(stage.rvfcCallbacks).size).toBe(1);
 
         env.advanceTime(500);
         env.fireRaf();
@@ -869,5 +871,36 @@ describe('startWebRtcMediaSession', () => {
         rejectHolder.reject?.(new Error('late reject after stop'));
         await flush();
         expect(stoppedReports).toEqual([]);
+    });
+
+    test('does not re-arm requestVideoFrameCallback when onRendering synchronously calls stop()', async () => {
+        const env = createFakeStreamEnv();
+        const stage = createFakeStage({ hasRvfc: true });
+        let stopSession: (() => void) | null = null;
+        const started = await startWebRtcMediaSession(env.scope, stage.port, {
+            audio: false,
+            audioRender: 'auto',
+            dcAudio: false,
+            frameKeepalive: false,
+            hintMs: null,
+            mode: 'webrtc-media',
+            onHealth: () => undefined,
+            onIceCandidate: () => undefined,
+            onKeyframeRequest: () => undefined,
+            onRendering: () => {
+                stopSession?.();
+            },
+            present: 'immediate',
+            render: 'video',
+            sessionId: 's-rvfc-reentrant-stop',
+            unorderedVideo: false,
+            videoSyncDelayMs: 0
+        });
+
+        stopSession = started.session.stop;
+        expect(stage.rvfcCallbacks).toHaveLength(1);
+
+        stage.emitRvfc(1000, { presentationTime: 1000 });
+        expect(stage.rvfcCallbacks).toHaveLength(1);
     });
 });

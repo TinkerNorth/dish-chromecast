@@ -157,6 +157,8 @@ export function createRafTracker(scope: StreamScope): RafTracker {
     let active = false;
     let handle: number | null = null;
 
+    const isActive = (): boolean => active;
+
     return Object.freeze({
         fps: (): number | null => fpsWindow.fps(scope.performance.now()),
         start: (onFrame?: () => void): void => {
@@ -168,13 +170,17 @@ export function createRafTracker(scope: StreamScope): RafTracker {
             fpsWindow.reset();
 
             const tick = (): void => {
-                if (!active) {
+                if (!isActive()) {
                     return;
                 }
 
+                handle = null;
                 fpsWindow.push(scope.performance.now());
                 onFrame?.();
-                handle = scope.requestAnimationFrame(tick);
+
+                if (isActive()) {
+                    handle = scope.requestAnimationFrame(tick);
+                }
             };
 
             handle = scope.requestAnimationFrame(tick);

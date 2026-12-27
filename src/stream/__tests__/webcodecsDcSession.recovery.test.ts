@@ -732,4 +732,241 @@ describe('startWebCodecsDcSession', () => {
 
         started.session.stop();
     });
+
+    test('resetVideoPipeline clears and counts pendingDuringConfig and resets waitingSinceMs on DESC change, decoder error and stop', async () => {
+        const resolvers: ((v: { supported: boolean }) => void)[] = [];
+        const env = createFakeStreamEnv({
+            isConfigSupported: async () =>
+                new Promise((resolve) => {
+                    resolvers.push(resolve);
+                })
+        });
+        const stage = createFakeStage();
+        const keyframeRequests: StreamKeyframeOutgoing[] = [];
+        const started = await startWebCodecsDcSession(env.scope, stage.port, {
+            audio: false,
+            audioRender: 'auto',
+            dcAudio: false,
+            frameKeepalive: false,
+            hintMs: null,
+            mode: 'webcodecs-dc',
+            onHealth: () => undefined,
+            onIceCandidate: () => undefined,
+            onKeyframeRequest: (req) => {
+                keyframeRequests.push(req);
+            },
+            onRendering: () => undefined,
+            present: 'immediate',
+            render: '2d',
+            sessionId: 's-reset-pending',
+            unorderedVideo: false,
+            videoSyncDelayMs: 0
+        });
+        const videoDc = env.pcs[0]?.channels.find((ch) => ch.label === 'video');
+
+        // Send initial DESC + keyframe + 4 deltas while configuring so waitingSinceMs is armed.
+        videoDc?.emitMessage(
+            encodeDhwcChunk(
+                {
+                    chunkCount: 1,
+                    chunkIdx: 0,
+                    codec: DHWC_CODEC_ID.H264_AVCC,
+                    flags: DHWC_FLAG.DESC,
+                    frameId: 0,
+                    hostDrawMs: 100
+                },
+                new Uint8Array([0x01, 0x64, 0x00, 0x2a])
+            )
+        );
+        videoDc?.emitMessage(
+            encodeDhwcChunk(
+                {
+                    chunkCount: 1,
+                    chunkIdx: 0,
+                    codec: DHWC_CODEC_ID.H264_AVCC,
+                    flags: DHWC_FLAG.KEY,
+                    frameId: 1,
+                    hostDrawMs: 116
+                },
+                new Uint8Array([1])
+            )
+        );
+
+        for (let frameId = 2; frameId <= 5; frameId += 1) {
+            videoDc?.emitMessage(
+                encodeDhwcChunk(
+                    {
+                        chunkCount: 1,
+                        chunkIdx: 0,
+                        codec: DHWC_CODEC_ID.H264_AVCC,
+                        flags: 0,
+                        frameId,
+                        hostDrawMs: 100 + frameId * 16
+                    },
+                    new Uint8Array([frameId])
+                )
+            );
+        }
+
+        // Changed DESC triggers resetVideoPipeline: all 5 pending frames must be dropped and counted, and waitingSinceMs cleared.
+        env.advanceTime(1200);
+        videoDc?.emitMessage(
+            encodeDhwcChunk(
+                {
+                    chunkCount: 1,
+                    chunkIdx: 0,
+                    codec: DHWC_CODEC_ID.H264_AVCC,
+                    flags: DHWC_FLAG.DESC,
+                    frameId: 6,
+                    hostDrawMs: 200
+                },
+                new Uint8Array([0x01, 0x64, 0x00, 0x34])
+            )
+        );
+
+        const afterDescReset = await started.session.getMetrics();
+
+        expect(afterDescReset.metrics).toMatchObject({ framesDropped: 5 });
+
+        // Next keyframe + 4 deltas must NOT falsely trigger lags() from stale waitingSinceMs.
+        videoDc?.emitMessage(
+            encodeDhwcChunk(
+                {
+                    chunkCount: 1,
+                    chunkIdx: 0,
+                    codec: DHWC_CODEC_ID.H264_AVCC,
+                    flags: DHWC_FLAG.KEY,
+                    frameId: 7,
+                    hostDrawMs: 216
+                },
+                new Uint8Array([7])
+            )
+        );
+
+        for (let frameId = 8; frameId <= 11; frameId += 1) {
+            videoDc?.emitMessage(
+                encodeDhwcChunk(
+                    {
+                        chunkCount: 1,
+                        chunkIdx: 0,
+                        codec: DHWC_CODEC_ID.H264_AVCC,
+                        flags: 0,
+                        frameId,
+                        hostDrawMs: 216 + (frameId - 7) * 16
+                    },
+                    new Uint8Array([frameId])
+                )
+            );
+        }
+
+        expect(keyframeRequests).toEqual([]);
+
+        // Decoder error while configuring also drops and counts the 5 pending frames.
+        env.decoders[0]?.emitError(new Error('mid-config error'));
+        expect((await started.session.getMetrics()).metrics).toMatchObject({
+            framesDropped: 10
+        });
+
+        // Stop while configuring drops pending references cleanly without throwing.
+        videoDc?.emitMessage(
+            encodeDhwcChunk(
+                {
+                    chunkCount: 1,
+                    chunkIdx: 0,
+                    codec: DHWC_CODEC_ID.H264_AVCC,
+                    flags: DHWC_FLAG.KEY,
+                    frameId: 12,
+                    hostDrawMs: 300
+                },
+                new Uint8Array([12])
+            )
+        );
+        started.session.stop();
+        resolvers.forEach((resolve) => {
+            resolve({ supported: true });
+        });
+        await flush();
+        expect(env.decoders[1]?.configs).toEqual([]);
+    });
+
+    test('stale VideoDecoder output does not evict the replacement decoder inFlightDecode entry', async () => {
+        const env = createFakeStreamEnv();
+        const stage = createFakeStage();
+        const started = await startWebCodecsDcSession(env.scope, stage.port, {
+            audio: false,
+            audioRender: 'auto',
+            dcAudio: false,
+            frameKeepalive: false,
+            hintMs: null,
+            mode: 'webcodecs-dc',
+            onHealth: () => undefined,
+            onIceCandidate: () => undefined,
+            onKeyframeRequest: () => undefined,
+            onRendering: () => undefined,
+            present: 'immediate',
+            render: '2d',
+            sessionId: 's-stale-take',
+            unorderedVideo: false,
+            videoSyncDelayMs: 0
+        });
+        const videoDc = env.pcs[0]?.channels.find((ch) => ch.label === 'video');
+        const firstDecoder = env.decoders[0];
+
+        videoDc?.emitMessage(
+            encodeDhwcChunk(
+                {
+                    chunkCount: 1,
+                    chunkIdx: 0,
+                    codec: DHWC_CODEC_ID.VP9,
+                    flags: DHWC_FLAG.KEY,
+                    frameId: 1,
+                    hostDrawMs: 100
+                },
+                new Uint8Array([1])
+            )
+        );
+        await flush();
+
+        // Trigger recovery to spawn replacement decoder #2.
+        firstDecoder?.emitError(new Error('decoder #1 fault'));
+        expect(env.decoders).toHaveLength(2);
+
+        // Submit keyframe to decoder #2 (timestamp resets to 0 and is recorded in inFlightDecode).
+        videoDc?.emitMessage(
+            encodeDhwcChunk(
+                {
+                    chunkCount: 1,
+                    chunkIdx: 0,
+                    codec: DHWC_CODEC_ID.VP9,
+                    flags: DHWC_FLAG.KEY,
+                    frameId: 2,
+                    hostDrawMs: 116
+                },
+                new Uint8Array([2])
+            )
+        );
+        await flush();
+
+        // Stale decoder #1 emits a frame with the same reset timestamp 0: must close without evicting decoder #2's entry.
+        const staleFrame = createFakeVideoFrame(0, 1920, 1080);
+
+        firstDecoder?.emitOutput(staleFrame);
+        expect(staleFrame.closedCount()).toBe(1);
+
+        // Advance 5 ms and let decoder #2 emit its timestamp 0 frame: decode latency is preserved.
+        env.advanceTime(5);
+
+        const activeFrame = createFakeVideoFrame(0, 1920, 1080);
+
+        env.decoders[1]?.emitOutput(activeFrame);
+        expect(activeFrame.closedCount()).toBe(1);
+
+        const metrics = await started.session.getMetrics();
+
+        expect(metrics.metrics).toMatchObject({
+            decodeP50Ms: 5,
+            framesDecoded: 1
+        });
+        started.session.stop();
+    });
 });

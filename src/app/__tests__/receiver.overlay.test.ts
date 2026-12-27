@@ -69,8 +69,7 @@ describe('createReceiver overlay HUD', () => {
         expect(overlay.rendered.slice(-1)[0]?.phase).toBe('hidden');
         expect(timers.pending()).toBe(0);
 
-        // Intro error after expiry stops rescheduling cleanly.
-        shouldRejectMetrics = true;
+        // Intro error after expiry hides a previously visible overlay and stops rescheduling cleanly.
         cast.deliver({
             data: {
                 mode: 'webcodecs-dc',
@@ -82,8 +81,16 @@ describe('createReceiver overlay HUD', () => {
         });
         await flush();
         stream.starts[1]?.onRendering();
-        advanceNow(OVERLAY_INTRO_HOLD_MS + OVERLAY_INTRO_FADE_MS);
         await flush();
+        expect(overlay.rendered.slice(-1)[0]?.phase).toBe('visible');
+
+        const hidesBeforeExpiryError = overlay.hideCalls();
+
+        shouldRejectMetrics = true;
+        advanceNow(OVERLAY_INTRO_HOLD_MS + OVERLAY_INTRO_FADE_MS);
+        timers.fireAll();
+        await flush();
+        expect(overlay.hideCalls()).toBe(hidesBeforeExpiryError + 1);
         expect(timers.pending()).toBe(0);
 
         // Pinned mode stays alive across ticks and hides cleanly on STREAM_STOP and shutdown.
@@ -155,6 +162,154 @@ describe('createReceiver overlay HUD', () => {
         await flush();
         expect(lateCase.overlay.rendered).toEqual([]);
         expect(lateCase.timers.pending()).toBe(0);
+
+        // Late getMetrics rejection after stop/shutdown does not hide or reschedule.
+        const deferredReject: { reject: ((reason: Error) => void) | null } = {
+            reject: null
+        };
+        const lateRejectCase = setup({
+            streamOptions: {
+                onGetMetrics: async () =>
+                    new Promise((_resolve, reject) => {
+                        deferredReject.reject = reject;
+                    })
+            }
+        });
+
+        lateRejectCase.cast.deliver({
+            data: {
+                mode: 'webcodecs-dc',
+                overlay: 'pinned',
+                requestId: 'ov-late-reject',
+                type: 'STREAM_START'
+            },
+            senderId: 's1'
+        });
+        await flush();
+        lateRejectCase.stream.starts[0]?.onRendering();
+        lateRejectCase.receiver.shutdown();
+
+        const hidesAfterShutdown = lateRejectCase.overlay.hideCalls();
+
+        deferredReject.reject?.(new Error('late failure'));
+        await flush();
+        expect(lateRejectCase.overlay.hideCalls()).toBe(hidesAfterShutdown);
+        expect(lateRejectCase.timers.pending()).toBe(0);
         expect(receiver).toBeDefined();
+    });
+
+    test('toggles HUD live via STREAM_OVERLAY, prevents concurrent getMetrics overlap and cancels stale polls on toggle', async () => {
+        let inFlight = 0;
+        let maxInFlight = 0;
+        const resolvers: (() => void)[] = [];
+        const { cast, overlay, stream, timers } = setup({
+            streamOptions: {
+                onGetMetrics: async () => {
+                    inFlight += 1;
+                    maxInFlight = Math.max(maxInFlight, inFlight);
+
+                    return new Promise((resolve) => {
+                        resolvers.push(() => {
+                            inFlight -= 1;
+                            resolve(
+                                Object.freeze({
+                                    metrics: null,
+                                    mode: 'webcodecs-dc',
+                                    sessionId: 's-1',
+                                    state: 'connected'
+                                })
+                            );
+                        });
+                    });
+                }
+            }
+        });
+
+        cast.emitReady(1);
+        cast.deliver({
+            data: {
+                captureStrategy: 'virtual',
+                mode: 'webcodecs-dc',
+                requestId: 'start-1',
+                type: 'STREAM_START'
+            },
+            senderId: 's1'
+        });
+        await flush();
+        stream.starts[0]?.onRendering();
+        await flush();
+
+        // Clean video at rest by default: zero HUD renders, zero HUD timers.
+        expect(overlay.rendered).toEqual([]);
+        expect(timers.pending()).toBe(0);
+        expect(cast.broadcasts.slice(-1)[0]?.message).toMatchObject({
+            stream: {
+                captureStrategy: 'virtual',
+                overlayMode: 'off',
+                stage: 'live'
+            }
+        });
+
+        // Live toggle on starts 2 Hz polling with captureStrategy without restarting stream.
+        cast.deliver({
+            data: {
+                overlayMode: 'pinned',
+                requestId: 'ov-on',
+                type: 'STREAM_OVERLAY'
+            },
+            senderId: 's1'
+        });
+        expect(stream.starts).toHaveLength(1);
+        expect(cast.sent.slice(-1)[0]?.message).toEqual({
+            requestId: 'ov-on',
+            sessionId: 's-1',
+            type: 'STREAM_ACK'
+        });
+        expect(cast.broadcasts.slice(-1)[0]?.message).toMatchObject({
+            stream: {
+                captureStrategy: 'virtual',
+                overlayMode: 'pinned',
+                stage: 'live'
+            }
+        });
+
+        // Slow getMetrics never schedules an overlapping poll while still pending.
+        expect(inFlight).toBe(1);
+        expect(timers.pending()).toBe(0);
+        resolvers.shift()?.();
+        await flush();
+
+        expect(maxInFlight).toBe(1);
+        expect(overlay.rendered).toHaveLength(1);
+        expect(overlay.rendered[0]?.badges).toEqual(['WC-DC', 'Virtual']);
+        expect(timers.pendingDelays()).toEqual([OVERLAY_REFRESH_MS]);
+
+        // Start second poll, then toggle off before it resolves: stale result is ignored.
+        timers.fireAll();
+        expect(inFlight).toBe(1);
+
+        const hidesBeforeOff = overlay.hideCalls();
+
+        cast.deliver({
+            data: {
+                overlayMode: 'off',
+                requestId: 'ov-off',
+                type: 'STREAM_OVERLAY'
+            },
+            senderId: 's1'
+        });
+        expect(overlay.hideCalls()).toBe(hidesBeforeOff + 1);
+        expect(cast.broadcasts.slice(-1)[0]?.message).toMatchObject({
+            stream: {
+                captureStrategy: 'virtual',
+                overlayMode: 'off',
+                stage: 'live'
+            }
+        });
+
+        resolvers.shift()?.();
+        await flush();
+        expect(overlay.rendered).toHaveLength(1);
+        expect(timers.pending()).toBe(0);
     });
 });

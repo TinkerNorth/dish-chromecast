@@ -1,21 +1,25 @@
+import type { CaptureStrategy } from '../domain/protocol';
 import type { HudMode, StreamHudPort } from './streamHud';
 
 export type StreamHudLoader = () => Promise<StreamHudPort>;
 
 interface LazyHudState {
     loaded: StreamHudPort | null;
+    pending: Promise<StreamHudPort> | null;
     startToken: number;
 }
 
 /**
  * Start the HUD once it has loaded, unless a later start or stop superseded
- * this request meanwhile. A failed load leaves the stream without its HUD,
- * which is only telemetry, and the next start tries the load again.
+ * this request meanwhile. Concurrent starts share one in-flight load promise
+ * so the HUD is never loaded twice or overwritten out of order; a failed load
+ * clears pending so the next start retries.
  * @param state - Lazy HUD state.
  * @param load - HUD loader.
  * @param token - Start token taken when the request arrived.
  * @param mode - HUD mode.
  * @param isCurrent - Whether the stream the HUD belongs to is still active.
+ * @param captureStrategy - Optional capture strategy from Satellite.
  * @returns A promise that always resolves once the request is handled.
  */
 async function startAfterLoad(
@@ -23,20 +27,27 @@ async function startAfterLoad(
     load: StreamHudLoader,
     token: number,
     mode: HudMode,
-    isCurrent: () => boolean
+    isCurrent: () => boolean,
+    captureStrategy: CaptureStrategy | null
 ): Promise<void> {
+    const pending = (state.pending ??= load());
     let hud: StreamHudPort;
 
     try {
-        hud = await load();
+        hud = await pending;
     } catch {
+        if (state.pending === pending) {
+            state.pending = null;
+        }
+
         return;
     }
 
     state.loaded = hud;
+    state.pending = null;
 
     if (token === state.startToken) {
-        hud.start(mode, isCurrent);
+        hud.start(mode, isCurrent, captureStrategy);
     }
 }
 
@@ -50,19 +61,30 @@ async function startAfterLoad(
  * @returns Frozen lazy StreamHudPort.
  */
 export function createLazyStreamHud(load: StreamHudLoader): StreamHudPort {
-    const state: LazyHudState = { loaded: null, startToken: 0 };
+    const state: LazyHudState = { loaded: null, pending: null, startToken: 0 };
 
     return Object.freeze({
-        start: (mode: HudMode, isCurrent: () => boolean): void => {
+        start: (
+            mode: HudMode,
+            isCurrent: () => boolean,
+            captureStrategy: CaptureStrategy | null = null
+        ): void => {
             state.startToken += 1;
 
             if (state.loaded !== null) {
-                state.loaded.start(mode, isCurrent);
+                state.loaded.start(mode, isCurrent, captureStrategy);
 
                 return;
             }
 
-            void startAfterLoad(state, load, state.startToken, mode, isCurrent);
+            void startAfterLoad(
+                state,
+                load,
+                state.startToken,
+                mode,
+                isCurrent,
+                captureStrategy
+            );
         },
         stop: (): void => {
             state.startToken += 1;

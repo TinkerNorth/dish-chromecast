@@ -1,5 +1,4 @@
 import { createClockSync, type ClockSyncTracker } from '../domain/dhpp';
-import { describeError } from '../domain/report';
 import {
     createFpsWindow,
     createSampleWindow,
@@ -12,7 +11,7 @@ import {
     type WebRtcStatsCursor
 } from '../domain/webrtcStats';
 import {
-    createWebCodecsAudioPipeline,
+    startOptionalAudioPipeline,
     type WebCodecsAudioPipeline
 } from './audioRenderers';
 import {
@@ -38,7 +37,6 @@ import type {
 } from './types';
 
 const CLOCK_SYNC_WINDOW_SIZE = 24;
-const METRIC_WINDOW_SIZE = 256;
 
 export interface WebRtcSessionState {
     audioInitError: string | null;
@@ -74,36 +72,6 @@ export interface WebRtcSessionCore {
 }
 
 /**
- * Create the optional DataChannel audio pipeline, capturing initialization
- * failures as an audio error instead of failing the video session.
- * @param scope - Injected browser scope.
- * @param stage - Stage container port.
- * @param request - Normalized stream start parameters.
- * @param clockSync - Shared clock sync tracker.
- * @returns Pipeline (or null) with the initialization error (or null).
- */
-function createDcAudioPipeline(
-    scope: StreamScope,
-    stage: StreamStagePort,
-    request: StreamStartRequest,
-    clockSync: ClockSyncTracker
-): Pick<WebRtcSessionState, 'audioInitError' | 'audioPipeline'> {
-    try {
-        return {
-            audioInitError: null,
-            audioPipeline: createWebCodecsAudioPipeline(
-                request.audioRender,
-                scope,
-                stage,
-                clockSync
-            )
-        };
-    } catch (error) {
-        return { audioInitError: describeError(error), audioPipeline: null };
-    }
-}
-
-/**
  * Allocate the peer connection, media stream, video surface, rolling stats
  * windows, optional DataChannel audio pipeline and mutable session state.
  * @param scope - Injected browser scope.
@@ -131,11 +99,16 @@ export function createWebRtcSessionCore(
     video.setSrcObject(mediaStream);
 
     const clockSync = createClockSync(CLOCK_SYNC_WINDOW_SIZE);
-    const audio = useDcAudio
-        ? createDcAudioPipeline(scope, stage, request, clockSync)
-        : { audioInitError: null, audioPipeline: null };
+    const audio = startOptionalAudioPipeline(
+        useDcAudio,
+        request.audioRender,
+        scope,
+        stage,
+        clockSync
+    );
     const state: WebRtcSessionState = {
-        ...audio,
+        audioInitError: audio.initError,
+        audioPipeline: audio.pipeline,
         channelsRefused: 0,
         pingSeq: 0,
         prevStats: null,
@@ -148,18 +121,18 @@ export function createWebRtcSessionCore(
     return {
         channels: new Set<StreamDataChannelLike>(),
         clockSync,
-        e2eWindow: createSampleWindow(METRIC_WINDOW_SIZE),
+        e2eWindow: createSampleWindow(),
         health: createSessionHealth(request.onHealth, () => state.stopped),
         intervals: [],
         mediaStream,
-        metaTable: createMetaFrameTable(METRIC_WINDOW_SIZE),
+        metaTable: createMetaFrameTable(),
         pc,
         pingTimeouts: [],
-        presE2eWindow: createSampleWindow(METRIC_WINDOW_SIZE),
+        presE2eWindow: createSampleWindow(),
         rafTracker: createRafTracker(scope),
         request,
         rvfcFpsWindow: createFpsWindow(),
-        rxInternalWindow: createSampleWindow(METRIC_WINDOW_SIZE),
+        rxInternalWindow: createSampleWindow(),
         scope,
         state,
         useDcAudio,

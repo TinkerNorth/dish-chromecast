@@ -512,6 +512,33 @@ async function settledFrames(page: Page): Promise<number> {
 }
 
 /**
+ * Wait briefly for one still-picture tick to reach the video element.
+ * WebRTC's sender-side encoder can drop an isolated frame while initial BWE
+ * settles (qualityLimitationReason: 'bandwidth'), so return false instead of
+ * deadlocking on a paused clock and let the next 1 s tick prove liveness.
+ * @param page - Playwright page.
+ * @param previousFrames - Shown frame count before the tick.
+ * @returns True when a new frame reached the video element.
+ */
+async function awaitFrameAdvance(
+    page: Page,
+    previousFrames: number
+): Promise<boolean> {
+    try {
+        await expect
+            .poll(async () => shownFrames(page), {
+                intervals: [50, 100, 200],
+                timeout: 2_000
+            })
+            .toBeGreaterThan(previousFrames);
+
+        return true;
+    } catch {
+        return false;
+    }
+}
+
+/**
  * Let the page's paused clock run, half a second at a time, until the TV
  * shows the line it says when the link is quiet.
  * @param page - Playwright page.
@@ -548,17 +575,19 @@ test('takes promised frames as proof of life: a still picture sent once a second
     await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 1000);
     await showPicture(page, 'still');
 
-    let frames = await settledFrames(page);
+    const initialFrames = await settledFrames(page);
+    let frames = initialFrames;
 
     for (let secondMs = 0; secondMs < STREAM_STALL_AFTER_MS * 3;) {
         await page.clock.runFor(1000);
         secondMs += 1000;
-        await expect
-            .poll(async () => shownFrames(page), { timeout: 20_000 })
-            .toBeGreaterThan(frames);
-        frames = await settledFrames(page);
+
+        if (await awaitFrameAdvance(page, frames)) {
+            frames = await settledFrames(page);
+        }
     }
 
+    expect(frames - initialFrames).toBeGreaterThanOrEqual(10);
     expect(await broadcastStages(page)).toEqual([null, 'starting', 'live']);
     await expect(page.locator('#screen')).toBeHidden();
 
