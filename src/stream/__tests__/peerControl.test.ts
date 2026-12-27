@@ -233,4 +233,26 @@ describe('createRafTracker', () => {
         captured[0]?.(100);
         expect(tracker.fps()).toBeNull();
     });
+
+    test('does not re-arm requestAnimationFrame when onFrame synchronously calls stop()', () => {
+        const env = createFakeStreamEnv();
+        let rafCalls = 0;
+        const countingScope = {
+            ...env.scope,
+            requestAnimationFrame: (onTick: (time: number) => void): number => {
+                rafCalls += 1;
+
+                return env.scope.requestAnimationFrame(onTick);
+            }
+        };
+        const tracker = createRafTracker(countingScope);
+
+        tracker.start(() => {
+            tracker.stop();
+        });
+        expect(rafCalls).toBe(1);
+
+        env.fireRaf();
+        expect(rafCalls).toBe(1);
+    });
 });

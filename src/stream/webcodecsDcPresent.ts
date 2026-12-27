@@ -134,8 +134,7 @@ export function createDelayedFrameRing(
             targets[slot] = targetPresentMs;
 
             return full;
-        },
-        size: (): number => count
+        }
     });
 }
 
@@ -216,11 +215,9 @@ export function scheduleDecodedFrame(
  * @param ctx - Session context.
  */
 export function presentOnAnimationFrame(ctx: DcContext): void {
-    if (ctx.delayedFrames.size() > 0) {
-        ctx.state.framesDropped += ctx.delayedFrames.drain(
-            ctx.scope.performance.now()
-        );
-    }
+    ctx.state.framesDropped += ctx.delayedFrames.drain(
+        ctx.scope.performance.now()
+    );
 
     if (ctx.request.present === 'raf' && ctx.state.pendingRafFrame !== null) {
         const frame = ctx.state.pendingRafFrame;

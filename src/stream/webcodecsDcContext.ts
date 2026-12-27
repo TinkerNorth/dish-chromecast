@@ -48,7 +48,6 @@ export interface DelayedFrameRing {
         hostDrawMs: number,
         targetPresentMs: number
     ) => boolean;
-    readonly size: () => number;
 }
 
 export interface DcAudio {

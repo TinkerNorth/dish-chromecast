@@ -4,6 +4,7 @@ import type {
     ResolvedAudioRenderMode,
     WebCodecsAudioRenderMode
 } from '../domain/protocol';
+import { describeError } from '../domain/report';
 import {
     createAudioPipelineRuntime,
     destroyAudioPipeline,
@@ -96,6 +97,47 @@ export function createWebCodecsAudioPipeline(
             pushAudioPacket(rt, packet, arrivalMs);
         }
     });
+}
+
+export interface OptionalAudioPipeline {
+    readonly initError: string | null;
+    readonly pipeline: WebCodecsAudioPipeline | null;
+}
+
+/**
+ * Start the optional WebCodecs DataChannel audio pipeline; an initialization
+ * failure keeps video alive and is captured as initError for telemetry.
+ * @param enabled - Whether DataChannel audio is enabled for the session.
+ * @param requestedRender - Requested audio output backend.
+ * @param scope - Injected browser scope.
+ * @param stage - Stage container port.
+ * @param clockSync - Shared clock sync tracker.
+ * @returns Pipeline handle (or null) and initialization error (or null).
+ */
+export function startOptionalAudioPipeline(
+    enabled: boolean,
+    requestedRender: WebCodecsAudioRenderMode,
+    scope: StreamScope,
+    stage: StreamStagePort,
+    clockSync: ClockSyncTracker
+): OptionalAudioPipeline {
+    if (!enabled) {
+        return { initError: null, pipeline: null };
+    }
+
+    try {
+        return {
+            initError: null,
+            pipeline: createWebCodecsAudioPipeline(
+                requestedRender,
+                scope,
+                stage,
+                clockSync
+            )
+        };
+    } catch (error) {
+        return { initError: describeError(error), pipeline: null };
+    }
 }
 
 /**

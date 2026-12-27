@@ -1,3 +1,4 @@
+import { isRecord, readOwn } from './protocol';
 import { roundOrNull } from './rollingStats';
 import { expectDefined } from './report';
 
@@ -68,30 +69,6 @@ export interface MetaFrameTable {
     readonly matchDrawMs: (rtpTimestamp: number | null) => number | null;
     readonly record: (drawMs: number, rtpTs: number | null) => void;
     readonly reset: () => void;
-}
-
-/**
- * Narrow an unknown value to a plain non-array record.
- * @param value - Candidate value.
- * @returns True when value is a plain object.
- */
-function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
-    return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-/**
- * Read an own property from a plain record without walking its prototype chain.
- * @param record - Plain record.
- * @param key - Own key name.
- * @returns Own property value, or undefined when absent.
- */
-function readOwn(
-    record: Readonly<Record<string, unknown>>,
-    key: string
-): unknown {
-    return Object.prototype.hasOwnProperty.call(record, key)
-        ? record[key]
-        : undefined;
 }
 
 /**

@@ -12,16 +12,21 @@ export interface OverlayRenderer {
     readonly render: (model: OverlayDisplayModel) => void;
 }
 
+interface OverlayRow<K extends 'div' | 'span'> {
+    readonly container: HTMLDivElement;
+    readonly els: HTMLElementTagNameMap[K][];
+    readonly texts: string[];
+}
+
 interface MountedOverlay {
-    readonly badges: HTMLDivElement;
-    readonly lines: HTMLDivElement;
+    readonly badges: OverlayRow<'span'>;
+    readonly lines: OverlayRow<'div'>;
     readonly title: HTMLSpanElement;
+    titleText: string;
 }
 
 interface OverlayDom {
-    readonly badgeEls: HTMLSpanElement[];
     readonly doc: Document;
-    readonly lineEls: HTMLDivElement[];
     mounted: MountedOverlay | null;
     readonly root: HTMLElement;
 }
@@ -40,52 +45,65 @@ function ensureMounted(dom: OverlayDom): MountedOverlay {
     const { doc } = dom;
     const header = doc.createElement('div');
     const title = doc.createElement('span');
-    const badges = doc.createElement('div');
-    const lines = doc.createElement('div');
+    const badgesEl = doc.createElement('div');
+    const linesEl = doc.createElement('div');
 
     header.className = 'overlayHeader';
     title.className = 'overlayTitle';
-    badges.className = 'overlayBadges';
-    lines.className = 'overlayLines';
-    header.replaceChildren(title, badges);
-    dom.root.replaceChildren(header, lines);
-    dom.badgeEls.length = 0;
-    dom.lineEls.length = 0;
-    dom.mounted = { badges, lines, title };
+    badgesEl.className = 'overlayBadges';
+    linesEl.className = 'overlayLines';
+    header.replaceChildren(title, badgesEl);
+    dom.root.replaceChildren(header, linesEl);
+    dom.mounted = {
+        badges: { container: badgesEl, els: [], texts: [] },
+        lines: { container: linesEl, els: [], texts: [] },
+        title,
+        titleText: ''
+    };
 
     return dom.mounted;
 }
 
 /**
- * Reconcile a pooled list of text nodes with the wanted texts, removing
- * surplus nodes, appending missing ones and writing only changed text.
- * @param container - Parent element of the pooled nodes.
- * @param pool - Mounted nodes in display order.
+ * Reconcile one pooled HUD row with wanted texts without per-tick factory
+ * closures, empty splice allocations or redundant DOM textContent reads.
+ * @param doc - Active HTML document.
+ * @param row - Mounted row container, node pool and cached text strings.
+ * @param tag - Child element tag name.
+ * @param className - Class name on newly created child elements.
  * @param values - Wanted texts in display order.
- * @param createItem - Creates one empty node.
  */
-function syncItems<T extends HTMLElement>(
-    container: HTMLElement,
-    pool: T[],
-    values: readonly string[],
-    createItem: () => T
+function syncRow<K extends 'div' | 'span'>(
+    doc: Document,
+    row: OverlayRow<K>,
+    tag: K,
+    className: string,
+    values: readonly string[]
 ): void {
-    for (const removed of pool.splice(values.length)) {
-        removed.remove();
+    const { els, texts } = row;
+
+    if (els.length > values.length) {
+        for (const removed of els.splice(values.length)) {
+            removed.remove();
+        }
+
+        texts.length = values.length;
     }
 
     let index = 0;
 
     for (const text of values) {
-        let node = pool[index];
+        let node = els[index];
 
         if (node === undefined) {
-            node = createItem();
-            pool.push(node);
-            container.append(node);
+            node = doc.createElement(tag);
+            node.className = className;
+            els.push(node);
+            row.container.append(node);
         }
 
-        if (node.textContent !== text) {
+        if (texts[index] !== text) {
+            texts[index] = text;
             node.textContent = text;
         }
 
@@ -94,32 +112,15 @@ function syncItems<T extends HTMLElement>(
 }
 
 /**
- * Create one element with a class name.
- * @param doc - Active HTML document.
- * @param tag - Element tag name.
- * @param className - Class to assign.
- * @returns The new element.
- */
-function createClassed<K extends 'div' | 'span'>(
-    doc: Document,
-    tag: K,
-    className: string
-): HTMLElementTagNameMap[K] {
-    const element = doc.createElement(tag);
-
-    element.className = className;
-
-    return element;
-}
-
-/**
- * Unmount the HUD and hide its container.
+ * Unmount the HUD and hide its container, short-circuiting when already hidden.
  * @param dom - Overlay DOM state.
  */
 function hideOverlay(dom: OverlayDom): void {
+    if (dom.mounted === null && dom.root.hidden === true) {
+        return;
+    }
+
     dom.mounted = null;
-    dom.badgeEls.length = 0;
-    dom.lineEls.length = 0;
     dom.root.hidden = true;
     dom.root.className = 'streamOverlay';
     dom.root.replaceChildren();
@@ -138,18 +139,15 @@ function renderOverlay(dom: OverlayDom, model: OverlayDisplayModel): void {
     }
 
     const { doc, root } = dom;
-    const { badges, lines, title } = ensureMounted(dom);
+    const mounted = ensureMounted(dom);
 
-    if (title.textContent !== model.title) {
-        title.textContent = model.title;
+    if (mounted.titleText !== model.title) {
+        mounted.titleText = model.title;
+        mounted.title.textContent = model.title;
     }
 
-    syncItems(badges, dom.badgeEls, model.badges, () =>
-        createClassed(doc, 'span', 'overlayBadge')
-    );
-    syncItems(lines, dom.lineEls, model.lines, () =>
-        createClassed(doc, 'div', 'overlayLine')
-    );
+    syncRow(doc, mounted.badges, 'span', 'overlayBadge', model.badges);
+    syncRow(doc, mounted.lines, 'div', 'overlayLine', model.lines);
 
     const nextClassName =
         model.phase === 'fading'
@@ -184,9 +182,7 @@ export function createOverlayRenderer(doc: Document): OverlayRenderer {
     }
 
     const dom: OverlayDom = {
-        badgeEls: [],
         doc,
-        lineEls: [],
         mounted: null,
         root
     };

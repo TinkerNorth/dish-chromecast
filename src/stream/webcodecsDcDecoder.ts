@@ -38,8 +38,6 @@ import type {
 const FRAME_TIMESTAMP_STEP_US = 16_667;
 const KEYFRAME_MIN_INTERVAL_MS = 250;
 const MAX_DECODER_RECOVERIES = 5;
-const MAX_IN_FLIGHT_DECODE = 120;
-const METRIC_WINDOW_SIZE = 256;
 const REASSEMBLER_MAX_PENDING = 32;
 
 /**
@@ -78,13 +76,14 @@ function handleDecoderOutput(
     frame: StreamVideoFrameLike
 ): void {
     const decodeDoneMs = ctx.scope.performance.now();
-    const meta = ctx.inFlightDecode.take(frame.timestamp, false);
 
     if (ctx.state.stopped || ctx.state.decoder !== instance) {
         frame.close();
 
         return;
     }
+
+    const meta = ctx.inFlightDecode.take(frame.timestamp, false);
 
     if (frame.displayWidth > 0 && frame.displayHeight > 0) {
         ctx.state.frameWidth = frame.displayWidth;
@@ -186,20 +185,20 @@ export function createDcContext(deps: DcDeps): DcContext {
     };
     const ctx: DcContext = {
         ...deps,
-        arrivalE2eWindow: createSampleWindow(METRIC_WINDOW_SIZE),
+        arrivalE2eWindow: createSampleWindow(),
         channels: new Set<StreamDataChannelLike>(),
         decodeFpsWindow: createFpsWindow(),
         decoderEvents,
-        decodeWindow: createSampleWindow(METRIC_WINDOW_SIZE),
+        decodeWindow: createSampleWindow(),
         delayedFrames: createDelayedFrameRing((frame, hostDrawMs) => {
             presentFrame(ctx, frame, hostDrawMs);
         }),
-        drawWindow: createSampleWindow(METRIC_WINDOW_SIZE),
-        inFlightDecode: createInFlightDecodeRing(MAX_IN_FLIGHT_DECODE),
+        drawWindow: createSampleWindow(),
+        inFlightDecode: createInFlightDecodeRing(),
         intervals: [],
         keyframeGate: createKeyframeRequestGate(KEYFRAME_MIN_INTERVAL_MS),
         pendingDuringConfig: [],
-        presentE2eWindow: createSampleWindow(METRIC_WINDOW_SIZE),
+        presentE2eWindow: createSampleWindow(),
         rafTracker: createRafTracker(deps.scope),
         reassembler: createFrameReassembler(
             REASSEMBLER_MAX_PENDING,

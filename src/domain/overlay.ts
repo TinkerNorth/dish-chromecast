@@ -199,6 +199,13 @@ export function computeOverlayPhase(
     return 'hidden';
 }
 
+const RESOLUTION_TIERS: Readonly<Record<string, string>> = Object.freeze({
+    '1280x720': '720p',
+    '1920x1080': '1080p',
+    '2560x1440': '1440p',
+    '3840x2160': '4K'
+});
+
 /**
  * Format frame dimensions into standard broadcast tier labels or WxH.
  * @param width - Frame display width in pixels, or null.
@@ -220,26 +227,9 @@ export function formatOverlayResolution(
         return null;
     }
 
-    const w = Math.round(width);
-    const h = Math.round(height);
+    const key = `${Math.round(width)}x${Math.round(height)}`;
 
-    if (w === 3840 && h === 2160) {
-        return '4K';
-    }
-
-    if (w === 2560 && h === 1440) {
-        return '1440p';
-    }
-
-    if (w === 1920 && h === 1080) {
-        return '1080p';
-    }
-
-    if (w === 1280 && h === 720) {
-        return '720p';
-    }
-
-    return `${w}x${h}`;
+    return RESOLUTION_TIERS[key] ?? key;
 }
 
 /**

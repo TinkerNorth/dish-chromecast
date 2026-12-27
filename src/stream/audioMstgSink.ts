@@ -1,8 +1,8 @@
 import {
-    closeMstgWriter,
     isAudioMstgCtor,
     isMediaStreamCtor,
-    isMstgWriterSaturated
+    isMstgWriterSaturated,
+    stopMstgMedia
 } from './guards';
 import type {
     StreamAudioDataLike,
@@ -128,11 +128,7 @@ export function createMstgAudioSink(
             }
 
             destroyed = true;
-            void closeMstgWriter(writer);
-            generator.stop();
-            audioEl.pause();
-            audioEl.setSrcObject(null);
-            audioEl.unmount();
+            stopMstgMedia(writer, generator, audioEl);
         },
         droppedCount: (): number => dropped,
         mode: 'mstg',

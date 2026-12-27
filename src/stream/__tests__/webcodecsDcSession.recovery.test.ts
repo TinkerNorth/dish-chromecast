@@ -888,4 +888,85 @@ describe('startWebCodecsDcSession', () => {
         await flush();
         expect(env.decoders[1]?.configs).toEqual([]);
     });
+
+    test('stale VideoDecoder output does not evict the replacement decoder inFlightDecode entry', async () => {
+        const env = createFakeStreamEnv();
+        const stage = createFakeStage();
+        const started = await startWebCodecsDcSession(env.scope, stage.port, {
+            audio: false,
+            audioRender: 'auto',
+            dcAudio: false,
+            frameKeepalive: false,
+            hintMs: null,
+            mode: 'webcodecs-dc',
+            onHealth: () => undefined,
+            onIceCandidate: () => undefined,
+            onKeyframeRequest: () => undefined,
+            onRendering: () => undefined,
+            present: 'immediate',
+            render: '2d',
+            sessionId: 's-stale-take',
+            unorderedVideo: false,
+            videoSyncDelayMs: 0
+        });
+        const videoDc = env.pcs[0]?.channels.find((ch) => ch.label === 'video');
+        const firstDecoder = env.decoders[0];
+
+        videoDc?.emitMessage(
+            encodeDhwcChunk(
+                {
+                    chunkCount: 1,
+                    chunkIdx: 0,
+                    codec: DHWC_CODEC_ID.VP9,
+                    flags: DHWC_FLAG.KEY,
+                    frameId: 1,
+                    hostDrawMs: 100
+                },
+                new Uint8Array([1])
+            )
+        );
+        await flush();
+
+        // Trigger recovery to spawn replacement decoder #2.
+        firstDecoder?.emitError(new Error('decoder #1 fault'));
+        expect(env.decoders).toHaveLength(2);
+
+        // Submit keyframe to decoder #2 (timestamp resets to 0 and is recorded in inFlightDecode).
+        videoDc?.emitMessage(
+            encodeDhwcChunk(
+                {
+                    chunkCount: 1,
+                    chunkIdx: 0,
+                    codec: DHWC_CODEC_ID.VP9,
+                    flags: DHWC_FLAG.KEY,
+                    frameId: 2,
+                    hostDrawMs: 116
+                },
+                new Uint8Array([2])
+            )
+        );
+        await flush();
+
+        // Stale decoder #1 emits a frame with the same reset timestamp 0: must close without evicting decoder #2's entry.
+        const staleFrame = createFakeVideoFrame(0, 1920, 1080);
+
+        firstDecoder?.emitOutput(staleFrame);
+        expect(staleFrame.closedCount()).toBe(1);
+
+        // Advance 5 ms and let decoder #2 emit its timestamp 0 frame: decode latency is preserved.
+        env.advanceTime(5);
+
+        const activeFrame = createFakeVideoFrame(0, 1920, 1080);
+
+        env.decoders[1]?.emitOutput(activeFrame);
+        expect(activeFrame.closedCount()).toBe(1);
+
+        const metrics = await started.session.getMetrics();
+
+        expect(metrics.metrics).toMatchObject({
+            decodeP50Ms: 5,
+            framesDecoded: 1
+        });
+        started.session.stop();
+    });
 });

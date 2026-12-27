@@ -69,8 +69,7 @@ describe('createReceiver overlay HUD', () => {
         expect(overlay.rendered.slice(-1)[0]?.phase).toBe('hidden');
         expect(timers.pending()).toBe(0);
 
-        // Intro error after expiry stops rescheduling cleanly.
-        shouldRejectMetrics = true;
+        // Intro error after expiry hides a previously visible overlay and stops rescheduling cleanly.
         cast.deliver({
             data: {
                 mode: 'webcodecs-dc',
@@ -82,8 +81,16 @@ describe('createReceiver overlay HUD', () => {
         });
         await flush();
         stream.starts[1]?.onRendering();
-        advanceNow(OVERLAY_INTRO_HOLD_MS + OVERLAY_INTRO_FADE_MS);
         await flush();
+        expect(overlay.rendered.slice(-1)[0]?.phase).toBe('visible');
+
+        const hidesBeforeExpiryError = overlay.hideCalls();
+
+        shouldRejectMetrics = true;
+        advanceNow(OVERLAY_INTRO_HOLD_MS + OVERLAY_INTRO_FADE_MS);
+        timers.fireAll();
+        await flush();
+        expect(overlay.hideCalls()).toBe(hidesBeforeExpiryError + 1);
         expect(timers.pending()).toBe(0);
 
         // Pinned mode stays alive across ticks and hides cleanly on STREAM_STOP and shutdown.
@@ -155,6 +162,39 @@ describe('createReceiver overlay HUD', () => {
         await flush();
         expect(lateCase.overlay.rendered).toEqual([]);
         expect(lateCase.timers.pending()).toBe(0);
+
+        // Late getMetrics rejection after stop/shutdown does not hide or reschedule.
+        const deferredReject: { reject: ((reason: Error) => void) | null } = {
+            reject: null
+        };
+        const lateRejectCase = setup({
+            streamOptions: {
+                onGetMetrics: async () =>
+                    new Promise((_resolve, reject) => {
+                        deferredReject.reject = reject;
+                    })
+            }
+        });
+
+        lateRejectCase.cast.deliver({
+            data: {
+                mode: 'webcodecs-dc',
+                overlay: 'pinned',
+                requestId: 'ov-late-reject',
+                type: 'STREAM_START'
+            },
+            senderId: 's1'
+        });
+        await flush();
+        lateRejectCase.stream.starts[0]?.onRendering();
+        lateRejectCase.receiver.shutdown();
+
+        const hidesAfterShutdown = lateRejectCase.overlay.hideCalls();
+
+        deferredReject.reject?.(new Error('late failure'));
+        await flush();
+        expect(lateRejectCase.overlay.hideCalls()).toBe(hidesAfterShutdown);
+        expect(lateRejectCase.timers.pending()).toBe(0);
         expect(receiver).toBeDefined();
     });
 

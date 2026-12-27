@@ -155,6 +155,15 @@ function reverseBits32(value: number): number {
 }
 
 /**
+ * Format one byte as a two-digit lowercase hexadecimal string.
+ * @param value - Byte value (0..255).
+ * @returns Two-character hex string.
+ */
+function hexByte(value: number): string {
+    return value.toString(16).padStart(2, '0');
+}
+
+/**
  * Parse an ISO/IEC 14496-15 hvcC configuration record into a WebCodecs hvc1
  * codec string carrying profile space, profile idc, bit-reversed compatibility
  * flags, tier (L or H), level idc and trimmed constraint indicator bytes.
@@ -162,11 +171,15 @@ function reverseBits32(value: number): number {
  * @returns Exact hvc1 codec string, or null when profile or level is invalid.
  */
 function parseHvccCodec(description: Uint8Array): string | null {
-    const view = new DataView(description.buffer, description.byteOffset, 13);
-    const level = view.getUint8(12);
-    const profileByte = view.getUint8(1);
+    const level = readUint8(description, 12);
+    const profileByte = readUint8(description, 1);
     const profileIdc = profileByte & 0x1f;
-    const compatFlags = view.getUint32(2, false);
+    const compatFlags =
+        ((readUint8(description, 2) << 24) |
+            (readUint8(description, 3) << 16) |
+            (readUint8(description, 4) << 8) |
+            readUint8(description, 5)) >>>
+        0;
 
     if (level === 0 || (profileIdc === 0 && compatFlags === 0)) {
         return null;
@@ -178,18 +191,17 @@ function parseHvccCodec(description: Uint8Array): string | null {
     const compatHex = reverseBits32(compatFlags).toString(16).toUpperCase();
     let constraintEnd = 6;
 
-    while (constraintEnd > 0 && view.getUint8(5 + constraintEnd) === 0) {
+    while (
+        constraintEnd > 0 &&
+        readUint8(description, 5 + constraintEnd) === 0
+    ) {
         constraintEnd -= 1;
     }
 
     let constraints = '';
 
     for (let index = 0; index < constraintEnd; index += 1) {
-        constraints += `.${view
-            .getUint8(6 + index)
-            .toString(16)
-            .toUpperCase()
-            .padStart(2, '0')}`;
+        constraints += `.${hexByte(readUint8(description, 6 + index)).toUpperCase()}`;
     }
 
     return `hvc1.${profileSpace}${profileIdc}.${compatHex}.${tier}${level}${constraints}`;
@@ -205,32 +217,15 @@ function parseExactDhwcCodec(
     spec: DhwcCodecSpec,
     description: Uint8Array | null
 ): string | null {
-    if (description === null) {
+    if (description?.[0] !== 1) {
         return null;
     }
 
-    if (
-        spec.family === 'avc' &&
-        description.byteLength >= 4 &&
-        description[0] === 1
-    ) {
-        const view = new DataView(
-            description.buffer,
-            description.byteOffset,
-            4
-        );
-        const profile = view.getUint8(1).toString(16).padStart(2, '0');
-        const compat = view.getUint8(2).toString(16).padStart(2, '0');
-        const level = view.getUint8(3).toString(16).padStart(2, '0');
-
-        return `avc1.${profile}${compat}${level}`;
+    if (spec.family === 'avc' && description.byteLength >= 4) {
+        return `avc1.${hexByte(readUint8(description, 1))}${hexByte(readUint8(description, 2))}${hexByte(readUint8(description, 3))}`;
     }
 
-    if (
-        spec.family === 'hevc' &&
-        description.byteLength >= 13 &&
-        description[0] === 1
-    ) {
+    if (spec.family === 'hevc' && description.byteLength >= 13) {
         return parseHvccCodec(description);
     }
 

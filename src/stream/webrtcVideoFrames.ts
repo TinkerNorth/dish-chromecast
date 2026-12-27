@@ -50,12 +50,19 @@ export function startVideoFrameLoop(core: WebRtcSessionCore): void {
         return;
     }
 
+    const isStopped = (): boolean => core.state.stopped;
     const onFrame = (now: number, metadata: VideoFrameMetadataLike): void => {
-        if (core.state.stopped) {
+        if (isStopped()) {
             return;
         }
 
+        core.state.rvfcHandle = null;
         notifyRendering(core);
+
+        if (isStopped()) {
+            return;
+        }
+
         recordVideoFrame(core, now, metadata);
         core.state.rvfcHandle = core.video.requestVideoFrameCallback(onFrame);
     };

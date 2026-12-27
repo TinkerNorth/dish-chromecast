@@ -1,10 +1,10 @@
-import { createClockSync, type ClockSyncTracker } from '../domain/dhpp';
+import { createClockSync } from '../domain/dhpp';
 import {
     isWebCodecsRenderRequest,
     type WebCodecsRenderRequest
 } from '../domain/protocol';
-import { describeError, isNotSupportedError } from '../domain/report';
-import { createWebCodecsAudioPipeline } from './audioRenderers';
+import { isNotSupportedError } from '../domain/report';
+import { startOptionalAudioPipeline } from './audioRenderers';
 import {
     isEncodedVideoChunkCtor,
     isPeerConnectionCtor,
@@ -21,7 +21,6 @@ import { createWebCodecsRenderer } from './renderers';
 import { createSessionHealth } from './sessionHealth';
 import {
     closeDecoderSafely,
-    type DcAudio,
     type DcContext,
     type DcDeps
 } from './webcodecsDcContext';
@@ -40,7 +39,6 @@ import {
 import type {
     ActiveStreamSession,
     StreamEncodedVideoChunkCtor,
-    StreamIceInput,
     StreamMetricsSnapshot,
     StreamPeerConnectionCtor,
     StreamPeerConnectionLike,
@@ -51,7 +49,6 @@ import type {
 } from './types';
 import type { StartedStreamSession } from './webrtcMediaSession';
 
-const CLOCK_SYNC_WINDOW = 16;
 const REASSEMBLER_SWEEP_INTERVAL_MS = 40;
 
 interface DcCtors {
@@ -94,43 +91,6 @@ function requireDcCtors(
         renderRequest: request.render,
         VideoDecoderCtor: scope.VideoDecoder
     };
-}
-
-/**
- * Start the optional WebCodecs audio pipeline; an initialization failure keeps
- * video alive and is reported through audio metrics.
- * @param scope - Injected browser scope.
- * @param stage - Stage container port.
- * @param request - Normalized stream start parameters.
- * @param clockSync - Shared DHPP clock sync tracker.
- * @returns Audio pipeline handle and init error.
- */
-function startDcAudio(
-    scope: StreamScope,
-    stage: StreamStagePort,
-    request: StreamStartRequest,
-    clockSync: ClockSyncTracker
-): DcAudio {
-    if (!request.audio) {
-        return { initError: null, pipeline: null };
-    }
-
-    try {
-        return {
-            initError: null,
-            pipeline: createWebCodecsAudioPipeline(
-                request.audioRender,
-                scope,
-                stage,
-                clockSync
-            )
-        };
-    } catch (error) {
-        return {
-            initError: describeError(error),
-            pipeline: null
-        };
-    }
 }
 
 /**
@@ -239,12 +199,8 @@ function createDcSessionHandle(
     stop: () => void
 ): ActiveStreamSession {
     return Object.freeze({
-        addIceCandidate: async (input: StreamIceInput): Promise<void> => {
-            await peerControl.addIceCandidate(input);
-        },
-        applyAnswer: async (answerSdp: string): Promise<void> => {
-            await peerControl.applyAnswer(answerSdp);
-        },
+        addIceCandidate: peerControl.addIceCandidate,
+        applyAnswer: peerControl.applyAnswer,
         getMetrics: async (): Promise<StreamMetricsSnapshot> =>
             Promise.resolve(readDcMetricsSnapshot(ctx, pc)),
         sessionId: ctx.request.sessionId,
@@ -281,9 +237,15 @@ export async function startWebCodecsDcSession(
             );
         }
     );
-    const clockSync = createClockSync(CLOCK_SYNC_WINDOW);
+    const clockSync = createClockSync();
     const deps: DcDeps = {
-        audio: startDcAudio(scope, stage, request, clockSync),
+        audio: startOptionalAudioPipeline(
+            request.audio,
+            request.audioRender,
+            scope,
+            stage,
+            clockSync
+        ),
         clockSync,
         EncodedVideoChunkCtor: ctors.EncodedVideoChunkCtor,
         health,

@@ -286,16 +286,6 @@ export function createInFlightDecodeRing(capacity = 120): InFlightDecodeRing {
         count -= 1;
     };
 
-    const findOffset = (timestampUs: number): number => {
-        for (let offset = 0; offset < count; offset += 1) {
-            if (buf[slotOf(offset)] === timestampUs) {
-                return offset;
-            }
-        }
-
-        return -1;
-    };
-
     return Object.freeze({
         clear: (): void => {
             count = 0;
@@ -328,9 +318,13 @@ export function createInFlightDecodeRing(capacity = 120): InFlightDecodeRing {
                 return null;
             }
 
-            let offset = findOffset(timestampUs);
+            let offset = 0;
 
-            if (offset === -1) {
+            while (offset < count && buf[slotOf(offset)] !== timestampUs) {
+                offset += 1;
+            }
+
+            if (offset === count) {
                 if (!fallbackOldest) {
                     return null;
                 }

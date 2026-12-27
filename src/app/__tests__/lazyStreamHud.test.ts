@@ -90,32 +90,56 @@ describe('createLazyStreamHud', () => {
         expect(recording.stops()).toBe(1);
     });
 
-    test('a later start supersedes one still waiting for the load', async () => {
+    test('concurrent starts share one pending load and only the latest start runs', async () => {
         const recording = createRecordingHud();
-        const hud = createLazyStreamHud(async () =>
-            Promise.resolve(recording.hud)
-        );
+        const deferred: { resolve: ((hud: StreamHudPort) => void) | null } = {
+            resolve: null
+        };
+        let loads = 0;
+        const hud = createLazyStreamHud(async () => {
+            loads += 1;
 
-        hud.start('intro', () => false);
-        hud.start('pinned', () => true);
+            return new Promise<StreamHudPort>((resolve) => {
+                deferred.resolve = resolve;
+            });
+        });
+
+        hud.start('intro', () => false, 'mirror');
+        hud.start('pinned', () => true, 'virtual');
+        expect(loads).toBe(1);
+
+        deferred.resolve?.(recording.hud);
         await flush();
 
+        expect(loads).toBe(1);
         expect(recording.starts.map((start) => start.mode)).toEqual(['pinned']);
+        expect(recording.starts[0]?.captureStrategy).toBe('virtual');
         expect(recording.starts[0]?.isCurrent()).toBe(true);
     });
 
-    test('a failed load leaves the stream without a HUD and the next start tries again', async () => {
+    test('a failed shared load clears pending once and the next start tries again', async () => {
         const recording = createRecordingHud();
+        const deferred: { reject: ((error: Error) => void) | null } = {
+            reject: null
+        };
         let attempts = 0;
         const hud = createLazyStreamHud(async () => {
             attempts += 1;
 
-            return attempts === 1
-                ? Promise.reject(new Error('chunk failed'))
-                : Promise.resolve(recording.hud);
+            if (attempts === 1) {
+                return new Promise<StreamHudPort>((_resolve, reject) => {
+                    deferred.reject = reject;
+                });
+            }
+
+            return Promise.resolve(recording.hud);
         });
 
+        hud.start('intro', () => false);
         hud.start('pinned', () => true);
+        expect(attempts).toBe(1);
+
+        deferred.reject?.(new Error('chunk failed'));
         await flush();
         expect(recording.starts).toEqual([]);
 

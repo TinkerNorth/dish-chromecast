@@ -86,11 +86,12 @@ async function refresh(
     try {
         snapshot = await deps.streamEngine.getMetrics();
     } catch {
-        if (
-            active() &&
-            computeOverlayPhase(run.mode, elapsedMs()) !== 'hidden'
-        ) {
-            scheduleRefresh(deps, state, run);
+        if (active()) {
+            if (computeOverlayPhase(run.mode, elapsedMs()) === 'hidden') {
+                deps.overlay.hide();
+            } else {
+                scheduleRefresh(deps, state, run);
+            }
         }
 
         return;

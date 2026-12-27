@@ -22,36 +22,11 @@ import type {
 
 const GPU_RENDER_ATTACHMENT_FALLBACK = 0x10;
 
-const WEBGL2_METHODS = Object.freeze([
-    'activeTexture',
-    'attachShader',
-    'bindTexture',
-    'bindVertexArray',
-    'compileShader',
-    'createProgram',
-    'createShader',
-    'createTexture',
-    'createVertexArray',
-    'deleteProgram',
-    'deleteShader',
-    'deleteTexture',
-    'deleteVertexArray',
-    'drawArrays',
-    'getExtension',
-    'getProgramInfoLog',
-    'getProgramParameter',
-    'getShaderInfoLog',
-    'getShaderParameter',
-    'getUniformLocation',
-    'isContextLost',
-    'linkProgram',
-    'shaderSource',
-    'texImage2D',
-    'texParameteri',
-    'uniform1i',
-    'useProgram',
-    'viewport'
-] as const);
+const WEBGL2_METHODS = Object.freeze(
+    'activeTexture attachShader bindTexture bindVertexArray compileShader createProgram createShader createTexture createVertexArray deleteProgram deleteShader deleteTexture deleteVertexArray drawArrays getExtension getProgramInfoLog getProgramParameter getShaderInfoLog getShaderParameter getUniformLocation isContextLost linkProgram shaderSource texImage2D texParameteri uniform1i useProgram viewport'.split(
+        ' '
+    )
+);
 
 /**
  * Build the error for something this device cannot do. It carries the
@@ -474,6 +449,59 @@ export function isMstgWriterSaturated(
             Number.isFinite(desiredSize) &&
             desiredSize <= 0)
     );
+}
+
+export interface MstgMediaEl {
+    readonly pause: () => void;
+    readonly setSrcObject: (stream: unknown) => void;
+    readonly unmount: () => void;
+}
+
+export interface PlayableMedia {
+    readonly play: () => Promise<void>;
+}
+
+export interface StoppableTrackGenerator {
+    readonly stop: () => void;
+}
+
+/**
+ * Start playback on a mounted video element, forwarding non-AbortError
+ * rejections while the caller is still active.
+ * @param video - Mounted video element handle.
+ * @param isStopped - Whether the owner has already stopped.
+ * @param onPlayError - Optional callback invoked on playback failure.
+ */
+export async function startVideoPlayback(
+    video: PlayableMedia,
+    isStopped: () => boolean,
+    onPlayError?: (reason: unknown) => void
+): Promise<void> {
+    try {
+        await video.play();
+    } catch (error) {
+        if (!isStopped()) {
+            onPlayError?.(error);
+        }
+    }
+}
+
+/**
+ * Tear down an MSTG writer, track generator and mounted media element.
+ * @param writer - Active MSTG writer.
+ * @param generator - Active MediaStreamTrackGenerator.
+ * @param mediaEl - Mounted video or audio element bound to the generator.
+ */
+export function stopMstgMedia(
+    writer: ClosableMstgWriter,
+    generator: StoppableTrackGenerator,
+    mediaEl: MstgMediaEl
+): void {
+    void closeMstgWriter(writer);
+    generator.stop();
+    mediaEl.pause();
+    mediaEl.setSrcObject(null);
+    mediaEl.unmount();
 }
 
 /**

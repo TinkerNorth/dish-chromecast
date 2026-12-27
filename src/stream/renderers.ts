@@ -3,7 +3,6 @@ import type {
     WebGpuAdapterInfo
 } from '../domain/protocol';
 import {
-    closeMstgWriter,
     isCanvas2dContext,
     isGpuLike,
     isMediaStreamCtor,
@@ -14,6 +13,8 @@ import {
     readRenderAttachmentUsage,
     readWebGpuAdapterInfo,
     releaseWebGl2Context,
+    startVideoPlayback,
+    stopMstgMedia,
     unsupportedError
 } from './guards';
 import type {
@@ -24,7 +25,6 @@ import type {
     StreamScope,
     StreamStagePort,
     StreamVideoFrameLike,
-    StreamVideoHandle,
     StreamWebGl2ContextLike,
     VideoPlaybackQualityLike
 } from './types';
@@ -501,27 +501,6 @@ async function createWebGpuRenderer(
 }
 
 /**
- * Start MSTG video playback, surfacing non-AbortError rejections while the
- * renderer is active so autoplay or playback failures end the stream cleanly.
- * @param video - Mounted video element handle.
- * @param isDestroyed - Whether the renderer has already been destroyed.
- * @param onPlayError - Optional playback failure callback.
- */
-async function startMstgPlayback(
-    video: StreamVideoHandle,
-    isDestroyed: () => boolean,
-    onPlayError?: (error: unknown) => void
-): Promise<void> {
-    try {
-        await video.play();
-    } catch (error) {
-        if (!isDestroyed()) {
-            onPlayError?.(error);
-        }
-    }
-}
-
-/**
  * Create a MediaStreamTrackGenerator renderer feeding a fullscreen video
  * element with bounded in-flight write backpressure, desiredSize gating and
  * playback quality telemetry so slow video sinks never exhaust hardware
@@ -555,7 +534,7 @@ function createMstgRenderer(
     let written = 0;
 
     video.setSrcObject(stream);
-    void startMstgPlayback(video, () => destroyed, onPlayError);
+    void startVideoPlayback(video, () => destroyed, onPlayError);
 
     video.onFirstPicture(() => {
         hasPicture = true;
@@ -582,11 +561,7 @@ function createMstgRenderer(
             }
 
             destroyed = true;
-            void closeMstgWriter(writer);
-            generator.stop();
-            video.pause();
-            video.setSrcObject(null);
-            video.unmount();
+            stopMstgMedia(writer, generator, video);
         },
         drawnCount: (): number => {
             if (!hasPicture || written === 0) {

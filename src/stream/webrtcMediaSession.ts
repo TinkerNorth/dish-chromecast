@@ -1,9 +1,8 @@
 import { isNotSupportedError } from '../domain/report';
-import { applyReceiverLatencyHint } from './guards';
+import { applyReceiverLatencyHint, startVideoPlayback } from './guards';
 import { createPeerIceControl, type PeerIceControl } from './peerControl';
 import type {
     ActiveStreamSession,
-    StreamIceInput,
     StreamMediaTrackLike,
     StreamMetricsSnapshot,
     StreamOfferResult,
@@ -48,19 +47,15 @@ interface WebRtcTrackEvent {
 function addMediaTransceivers(core: WebRtcSessionCore): WebRtcTransceivers {
     const { pc, request } = core;
     const video = pc.addTransceiver('video', { direction: 'recvonly' });
-
-    applyReceiverLatencyHint(video.receiver, effectiveVideoHintMs(core));
-
     const audio =
         request.audio && !core.useDcAudio
             ? pc.addTransceiver('audio', { direction: 'recvonly' })
             : null;
+    const transceivers = { audio, video };
 
-    if (audio !== null) {
-        applyReceiverLatencyHint(audio.receiver, 0);
-    }
+    reapplyLatencyHints(core, transceivers);
 
-    return { audio, video };
+    return transceivers;
 }
 
 /**
@@ -79,23 +74,6 @@ function reapplyLatencyHints(
 
     if (transceivers.audio !== null) {
         applyReceiverLatencyHint(transceivers.audio.receiver, 0);
-    }
-}
-
-/**
- * Start video element playback, surfacing non-AbortError rejections immediately
- * so autoplay or playback failures do not stall into a 12 s start-timeout.
- * @param core - WebRTC session core.
- */
-async function startVideoPlayback(core: WebRtcSessionCore): Promise<void> {
-    try {
-        await core.video.play();
-    } catch (error) {
-        if (!core.state.stopped) {
-            core.health.reportFailed(
-                isNotSupportedError(error) ? 'unsupported' : 'start-failed'
-            );
-        }
     }
 }
 
@@ -130,7 +108,15 @@ function handleRemoteTrack(
         }
     }
 
-    void startVideoPlayback(core);
+    void startVideoPlayback(
+        core.video,
+        () => core.state.stopped,
+        (reason) => {
+            core.health.reportFailed(
+                isNotSupportedError(reason) ? 'unsupported' : 'start-failed'
+            );
+        }
+    );
 }
 
 /**
@@ -146,9 +132,7 @@ function createSessionHandle(
     peerControl: PeerIceControl
 ): ActiveStreamSession {
     return Object.freeze({
-        addIceCandidate: async (input: StreamIceInput): Promise<void> => {
-            await peerControl.addIceCandidate(input);
-        },
+        addIceCandidate: peerControl.addIceCandidate,
         applyAnswer: async (answerSdp: string): Promise<void> => {
             await peerControl.applyAnswer(answerSdp);
             reapplyLatencyHints(core, transceivers);

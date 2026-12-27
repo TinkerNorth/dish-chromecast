@@ -339,7 +339,9 @@ export type OutgoingMessage =
  * @param value - Candidate value.
  * @returns True when value is a non-null, non-array object.
  */
-function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
+export function isRecord(
+    value: unknown
+): value is Readonly<Record<string, unknown>> {
     return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
@@ -349,7 +351,7 @@ function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
  * @param key - Property name to inspect.
  * @returns The own property value, or undefined when absent.
  */
-function readOwn(
+export function readOwn(
     record: Readonly<Record<string, unknown>>,
     key: string
 ): unknown {

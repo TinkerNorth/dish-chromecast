@@ -34,10 +34,8 @@ import type {
     StreamScope
 } from './types';
 
-const AUDIO_METRIC_WINDOW_SIZE = 256;
 const MAX_AUDIO_ARRIVAL_AGE_MS = 120;
 const MAX_AUDIO_DECODER_RECOVERIES = 5;
-const MAX_IN_FLIGHT_AUDIO_DECODE = 120;
 const MAX_PENDING_AUDIO_DURING_CONFIG = 2;
 
 interface PendingAudioPacket {
@@ -154,14 +152,14 @@ export function createAudioPipelineRuntime(
     }
 
     const rt: AudioPipelineRuntime = {
-        arrivalE2eWindow: createSampleWindow(AUDIO_METRIC_WINDOW_SIZE),
+        arrivalE2eWindow: createSampleWindow(),
         chunkCtor,
         clockSync,
         decoder,
         decoderCtor,
         decoderEvents: events,
-        decodeWindow: createSampleWindow(AUDIO_METRIC_WINDOW_SIZE),
-        inFlightDecode: createInFlightDecodeRing(MAX_IN_FLIGHT_AUDIO_DECODE),
+        decodeWindow: createSampleWindow(),
+        inFlightDecode: createInFlightDecodeRing(),
         pendingDuringConfig: [],
         scope,
         sink,
