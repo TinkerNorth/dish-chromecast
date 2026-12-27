@@ -13,20 +13,27 @@ import { decodeChunk, resetVideoPipeline } from './webcodecsDcDecoder';
 import type { StreamVideoDecoderConfigLike } from './types';
 
 /*
- * Frames come in bursts: what a slow keyframe held back follows it all at once,
- * and a decoder that keeps up works that off. One that lags does not: so many
- * frames wait for it, in its own queue or for its configuration, for so long
- * without a break. More than the reassembler can hold back is no burst.
+ * Decode-driven low-latency pacing: a transient 1-frame spike never triggers a
+ * keyframe storm, while >= LAG_FRAMES queued continuously for LAG_AFTER_MS or
+ * an immediate backlog of MAX_WAITING_FRAMES drops stale non-keyframe queues
+ * and recovers on the next keyframe.
  */
-const LAG_AFTER_MS = 1000;
-const LAG_FRAMES = 3;
-const MAX_WAITING_FRAMES = 32;
+const LAG_AFTER_MS = 120;
+const LAG_FRAMES = 2;
+const MAX_WAITING_FRAMES = 6;
 
-const HARDWARE_PREFERENCES = Object.freeze([
+const HDR10_COLOR_SPACE = {
+    fullRange: false,
+    matrix: 'bt2020-ncl',
+    primaries: 'bt2020',
+    transfer: 'pq'
+} as const;
+
+const HARDWARE_PREFERENCES = [
     'prefer-hardware',
     'no-preference',
     'prefer-software'
-] as const);
+] as const;
 
 /** After so many in a row the decoder is taken for one that does not work. */
 const MAX_CONFIG_FAILURES = 3;
@@ -40,15 +47,18 @@ type ConfigOutcome =
  * back to the next preference).
  * @param candidates - Codec strings in preference order.
  * @param description - avcC/hvcC description, or null when not required.
+ * @param hdr10 - Whether to attach PQ/BT.2020 HDR10 colorSpace metadata.
  * @returns Ordered decoder configs to probe.
  */
 function buildDecoderConfigs(
     candidates: readonly string[],
-    description: Uint8Array | null
+    description: Uint8Array | null,
+    hdr10: boolean
 ): readonly StreamVideoDecoderConfigLike[] {
     return HARDWARE_PREFERENCES.flatMap((hardwareAcceleration) =>
         candidates.map((codec): StreamVideoDecoderConfigLike => ({
             codec,
+            ...(hdr10 ? { colorSpace: HDR10_COLOR_SPACE } : {}),
             hardwareAcceleration,
             optimizeForLatency: true,
             ...(description === null ? {} : { description })
@@ -112,8 +122,9 @@ async function ensureDecoderConfigured(
     }
 
     const configs = buildDecoderConfigs(
-        deriveDhwcCodecCandidates(spec, description),
-        needsDescription ? description : null
+        deriveDhwcCodecCandidates(spec, description, ctx.state.hdr10),
+        needsDescription ? description : null,
+        ctx.state.hdr10
     );
     let refusal: ConfigOutcome = 'unsupported';
 

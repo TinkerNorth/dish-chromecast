@@ -40,7 +40,7 @@ describe('createFrameReassembler', () => {
             expect(frame?.frameId).toBe(1);
             expect(frame?.payload).toBe(singleDecoded.payload);
             expect([...(frame?.payload ?? [])]).toEqual([10, 20]);
-            expect(Object.isFrozen(frame)).toBe(true);
+            expect(Object.isFrozen(frame)).toBe(false);
         }
 
         const payload = new Uint8Array([1, 2, 3, 4, 5, 6]);
@@ -362,6 +362,102 @@ describe('createFrameReassembler', () => {
         expect(takeAll(reassembler)).toEqual([13]);
         reassembler.push(chunk(13, [0, 2]), 200);
         expect(reassembler.push(chunk(14), 200)?.frameId).toBe(14);
+    });
+
+    test('reuses scratch buffers across multi-chunk frames, grows geometrically and defers merge on parked frames', () => {
+        const reassembler = createFrameReassembler(8, 30);
+        const makeMulti = (
+            frameId: number,
+            flags: number,
+            first: Uint8Array,
+            second: Uint8Array
+        ): readonly [DhwcChunkMessage, DhwcChunkMessage] => [
+            {
+                chunkCount: 2,
+                chunkIdx: 0,
+                codec: DHWC_CODEC_ID.VP9,
+                flags,
+                frameId,
+                hostDrawMs: frameId,
+                payload: first,
+                payloadLen: first.byteLength
+            },
+            {
+                chunkCount: 2,
+                chunkIdx: 1,
+                codec: DHWC_CODEC_ID.VP9,
+                flags,
+                frameId,
+                hostDrawMs: frameId,
+                payload: second,
+                payloadLen: second.byteLength
+            }
+        ];
+
+        // Emit 9 multi-chunk frames so the 8-slot scratch ring wraps and reuses slot 0's ArrayBuffer.
+        const buffers: ArrayBufferLike[] = [];
+
+        for (let idx = 0; idx < 9; idx += 1) {
+            const [c0, c1] = makeMulti(
+                idx + 1,
+                DHWC_FLAG.KEY,
+                Uint8Array.of(idx, 1),
+                Uint8Array.of(idx, 2)
+            );
+
+            // Deliver chunks out of order (chunk 1 before chunk 0).
+            expect(reassembler.push(c1, 100 + idx)).toBeNull();
+
+            const frame = reassembler.push(c0, 100 + idx);
+
+            expect(frame).not.toBeNull();
+
+            if (frame !== null) {
+                expect([...frame.payload]).toEqual([idx, 1, idx, 2]);
+                buffers.push(frame.payload.buffer);
+            }
+        }
+
+        expect(buffers[8]).toBe(buffers[0]);
+
+        // Larger frame grows the backing scratch buffer geometrically without throwing.
+        const bigA = new Uint8Array(32).fill(7);
+        const bigB = new Uint8Array(32).fill(9);
+        const [b0, b1] = makeMulti(20, DHWC_FLAG.KEY, bigA, bigB);
+
+        expect(reassembler.push(b1, 200)).toBeNull();
+
+        const bigFrame = reassembler.push(b0, 200);
+
+        expect(bigFrame?.payload.byteLength).toBe(64);
+        expect(bigFrame?.payload[0]).toBe(7);
+        expect(bigFrame?.payload[63]).toBe(9);
+
+        // Out-of-order frames on unordered channel: frame 22 completes while frame 21 is missing a chunk;
+        // once frame 21 times out at 30 ms, frame 22 releases cleanly with exact payload.
+        const [d21a] = makeMulti(21, 0, Uint8Array.of(21), Uint8Array.of(22));
+        const [d22a, d22b] = makeMulti(
+            22,
+            0,
+            Uint8Array.of(0xaa, 0xbb),
+            Uint8Array.of(0xcc, 0xdd)
+        );
+
+        expect(reassembler.push(d21a, 300)).toBeNull();
+        expect(reassembler.push(d22b, 305)).toBeNull();
+        expect(reassembler.push(d22a, 306)).toBeNull();
+        expect(reassembler.pruneExpired(329)).toBe(0);
+        expect(reassembler.pruneExpired(330)).toBe(1);
+        expect(reassembler.drainDrops()).toEqual([
+            { frameId: 21, reason: 'reassembly-timeout' }
+        ]);
+
+        const released = reassembler.takeNext();
+
+        expect(released?.frameId).toBe(22);
+        expect([...(released?.payload ?? [])]).toEqual([
+            0xaa, 0xbb, 0xcc, 0xdd
+        ]);
     });
 });
 

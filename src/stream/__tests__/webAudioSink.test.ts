@@ -160,6 +160,8 @@ describe('createWebAudioSink', () => {
 
         capCtx?.setCurrentTime(0);
 
+        // 5 ms packets coalesce into 20 ms pooled buffers once playback cushion > 15 ms,
+        // cutting AudioBufferSourceNode churn by ~3x while still capping active sources at 16.
         for (let idx = 0; idx < 17; idx += 1) {
             capSink.play(
                 createFakeAudioData(idx * 5000, {
@@ -169,12 +171,32 @@ describe('createWebAudioSink', () => {
             );
         }
 
-        expect(capCtx?.sources).toHaveLength(16);
-        expect(capSink.droppedCount()).toBe(1);
+        expect(capCtx?.sources.length).toBeLessThan(8);
+        expect(capSink.droppedCount()).toBe(0);
+
+        // When cushion stays low (advancing currentTime near nextPlayTime), each packet flushes
+        // and the 17th concurrent live source is dropped at WEBAUDIO_MAX_ACTIVE_SOURCES (16).
+        const maxEnv = createFakeStreamEnv();
+        const maxSink = createWebAudioSink(maxEnv.scope);
+        const maxCtx = maxEnv.audioContexts[0];
+
+        for (let idx = 0; idx < 17; idx += 1) {
+            maxCtx?.setCurrentTime(idx * 0.02);
+            maxSink.play(
+                createFakeAudioData(idx * 20_000, {
+                    numberOfFrames: 960,
+                    sampleRate: 48_000
+                })
+            );
+        }
+
+        expect(maxCtx?.sources).toHaveLength(16);
+        expect(maxSink.droppedCount()).toBe(1);
 
         ctx?.sources[0]?.emitEnded();
         sink.destroy();
         capSink.destroy();
+        maxSink.destroy();
         await flush();
 
         expect(ctx?.closeCalls()).toBe(1);
@@ -210,7 +232,9 @@ describe('createWebAudioSink', () => {
         expect(ctx?.sources).toHaveLength(5);
         expect(sink.droppedCount()).toBe(1);
 
-        // Advance currentTime so 0.125 <= 0.01 + 0.12: next packet schedules strictly at 0.125 (zero overlap).
+        // Advance currentTime so nextPlayTime <= 0.01 + 0.12: next packet schedules strictly at
+        // the prior source's end time (no overlap), slightly earlier than 0.125 because the PI
+        // clock-drift servo sped up playbackRate within +0.5% to pull lead back toward 25 ms.
         ctx?.setCurrentTime(0.01);
         sink.play(
             createFakeAudioData(120_000, {
@@ -219,7 +243,13 @@ describe('createWebAudioSink', () => {
             })
         );
         expect(ctx?.sources).toHaveLength(6);
-        expect(ctx?.sources[5]?.startedAt[0]).toBeCloseTo(0.125, 6);
+
+        const sixthStart = ctx?.sources[5]?.startedAt[0] ?? 0;
+
+        expect(sixthStart).toBeGreaterThan(0.124);
+        expect(sixthStart).toBeLessThan(0.125);
+        expect(ctx?.sources[4]?.playbackRate()).toBeGreaterThan(1);
+        expect(ctx?.sources[4]?.playbackRate()).toBeLessThanOrEqual(1.005);
 
         // Now nextPlayTime is 0.145 (> 0.01 + 0.12). End all active sources so active.size === 0.
         for (const source of ctx?.sources ?? []) {
@@ -346,5 +376,146 @@ describe('createWebAudioSink', () => {
         sink.destroy();
         activeSource?.emitEnded();
         expect(ctx?.closeCalls()).toBe(1);
+    });
+
+    test('applies smooth PI fractional playbackRate resampling (+/-0.5%) to eliminate clock-drift creep and underruns', () => {
+        const posEnv = createFakeStreamEnv();
+        const posSink = createWebAudioSink(posEnv.scope);
+        const posCtx = posEnv.audioContexts[0];
+
+        // Simulate +500 ppm sender clock fast relative to AudioContext over 200 x 20 ms packets:
+        // packets arrive every 19.99 ms instead of 20.00 ms. Without drift servo lead would creep
+        // unboundedly; with PI servo playbackRate increases within (1.0, 1.005] and zero packets drop.
+        let maxRate = 1;
+
+        for (let idx = 0; idx < 200; idx += 1) {
+            const now = idx * 0.01999;
+
+            posCtx?.setCurrentTime(now);
+            posSink.play(
+                createFakeAudioData(idx * 20_000, {
+                    numberOfChannels: 2,
+                    numberOfFrames: 960,
+                    sampleRate: 48_000
+                })
+            );
+
+            const src = posCtx?.sources[posCtx.sources.length - 1];
+
+            if (src !== undefined) {
+                maxRate = Math.max(maxRate, src.playbackRate());
+                src.emitEnded();
+            }
+        }
+
+        const lastPosStart =
+            posCtx?.sources[posCtx.sources.length - 1]?.startedAt[0] ?? 0;
+        const lastPosLead = lastPosStart - 199 * 0.01999;
+
+        expect(posSink.droppedCount()).toBe(0);
+        expect(maxRate).toBeGreaterThan(1.0002);
+        expect(maxRate).toBeLessThanOrEqual(1.005);
+        expect(lastPosLead).toBeLessThan(0.035);
+        posSink.destroy();
+
+        // Simulate -500 ppm slow sender clock: packets arrive every 20.01 ms. PI servo slows
+        // playbackRate within [0.995, 1.0) so lead stays above the underrun threshold.
+        const negEnv = createFakeStreamEnv();
+        const negSink = createWebAudioSink(negEnv.scope);
+        const negCtx = negEnv.audioContexts[0];
+        let minRate = 1;
+
+        for (let idx = 0; idx < 200; idx += 1) {
+            const now = idx * 0.02001;
+
+            negCtx?.setCurrentTime(now);
+            negSink.play(
+                createFakeAudioData(idx * 20_000, {
+                    numberOfChannels: 2,
+                    numberOfFrames: 960,
+                    sampleRate: 48_000
+                })
+            );
+
+            const src = negCtx?.sources[negCtx.sources.length - 1];
+
+            if (src !== undefined) {
+                minRate = Math.min(minRate, src.playbackRate());
+                src.emitEnded();
+            }
+        }
+
+        const lastNegStart =
+            negCtx?.sources[negCtx.sources.length - 1]?.startedAt[0] ?? 0;
+        const lastNegLead = lastNegStart - 199 * 0.02001;
+
+        expect(negSink.droppedCount()).toBe(0);
+        expect(minRate).toBeLessThan(0.9998);
+        expect(minRate).toBeGreaterThanOrEqual(0.995);
+        expect(lastNegLead).toBeGreaterThan(0.01);
+        negSink.destroy();
+    });
+
+    test('coalesces 5 ms packets when cushion is healthy and flushes partial buffers on format change or low cushion', () => {
+        const env = createFakeStreamEnv();
+        const sink = createWebAudioSink(env.scope);
+        const ctx = env.audioContexts[0];
+
+        ctx?.setCurrentTime(1.0);
+
+        // First 5 ms packet arrives with zero cushion -> flushes immediately as a partial buffer
+        // with explicit offset=0 and scaled duration so startup adds zero batching latency.
+        sink.play(
+            createFakeAudioData(0, {
+                numberOfChannels: 2,
+                numberOfFrames: 240,
+                sampleRate: 48_000
+            })
+        );
+        expect(ctx?.sources).toHaveLength(1);
+        expect(ctx?.sources[0]?.startArgs[0]?.[1]).toBe(0);
+        expect(ctx?.sources[0]?.startArgs[0]?.[2]).toBeCloseTo(0.005, 6);
+
+        // Now nextPlayTime is 1.030 (cushion 30 ms > 15 ms). Next 5 ms packet stages without
+        // creating a new AudioBufferSourceNode yet; a channel-count change flushes it first.
+        sink.play(
+            createFakeAudioData(5000, {
+                numberOfChannels: 2,
+                numberOfFrames: 240,
+                sampleRate: 48_000
+            })
+        );
+        expect(ctx?.sources).toHaveLength(1);
+
+        sink.play(
+            createFakeAudioData(10_000, {
+                numberOfChannels: 6,
+                numberOfFrames: 240,
+                sampleRate: 48_000
+            })
+        );
+        expect(ctx?.sources).toHaveLength(2);
+
+        // Sample-rate change also flushes the staged 6-channel buffer cleanly.
+        sink.play(
+            createFakeAudioData(15_000, {
+                numberOfChannels: 6,
+                numberOfFrames: 240,
+                sampleRate: 44_100
+            })
+        );
+        expect(ctx?.sources).toHaveLength(3);
+
+        // Oversized frame that does not fit in the remaining staged space flushes before acquiring.
+        sink.play(
+            createFakeAudioData(20_000, {
+                numberOfChannels: 6,
+                numberOfFrames: 960,
+                sampleRate: 44_100
+            })
+        );
+        expect(ctx?.sources).toHaveLength(5);
+
+        sink.destroy();
     });
 });

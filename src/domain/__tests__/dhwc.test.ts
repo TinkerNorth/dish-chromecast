@@ -290,7 +290,7 @@ describe('encodeDhwcChunk, decodeDhwcChunk and chunkDhwcFrame', () => {
         const decodedFromBuffer = decodeDhwcChunk(encoded.buffer);
 
         expect(decodedFromView).not.toBeNull();
-        expect(Object.isFrozen(decodedFromView)).toBe(true);
+        expect(Object.isFrozen(decodedFromView)).toBe(false);
         expect(decodedFromView?.codec).toBe(DHWC_CODEC_ID.H264_ANNEXB);
         expect(decodedFromView?.flags).toBe(DHWC_FLAG.KEY);
         expect(decodedFromView?.chunkIdx).toBe(1);
@@ -413,5 +413,25 @@ describe('encodeDhwcChunk, decodeDhwcChunk and chunkDhwcFrame', () => {
                 1
             )
         ).toThrow('Frame 9 requires 256 chunks (max 255)');
+    });
+
+    test('prepends 10-bit HEVC Main 10 candidates when hdr10 is enabled', () => {
+        const hevcSpec = lookupDhwcCodec(DHWC_CODEC_ID.HEVC_AVCC);
+        const avcSpec = lookupDhwcCodec(DHWC_CODEC_ID.H264_AVCC);
+
+        expect(hevcSpec).not.toBeNull();
+        expect(avcSpec).not.toBeNull();
+
+        if (hevcSpec !== null && avcSpec !== null) {
+            expect(deriveDhwcCodecCandidates(hevcSpec, null, true)).toEqual([
+                'hvc1.2.4.L153.B0',
+                'hvc1.2.4.L120.90',
+                'hvc1.1.6.L153.B0',
+                'hvc1.1.6.L120.90'
+            ]);
+            expect(deriveDhwcCodecCandidates(avcSpec, null, true)).toEqual(
+                deriveDhwcCodecCandidates(avcSpec, null, false)
+            );
+        }
     });
 });

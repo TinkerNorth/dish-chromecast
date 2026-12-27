@@ -37,6 +37,7 @@ describe('createReceiver streaming', () => {
                                 framesDropped: 0,
                                 framesReceived: 120,
                                 frameWidth: 1920,
+                                hdr10: false,
                                 jbDelayMs: 4.2,
                                 playbackDropped: 0,
                                 playbackTotal: 120,

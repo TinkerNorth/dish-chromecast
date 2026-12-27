@@ -1,4 +1,6 @@
-import type { CapabilityReport } from './report';
+import { isRecord, readOwn, type CapabilityReport } from './report';
+
+export { isRecord, readOwn };
 
 export const DISH_NAMESPACE = 'urn:x-cast:com.tinkernorth.dish';
 
@@ -88,14 +90,16 @@ export type ErrorCode =
     | 'start-failed'
     | 'unsupported';
 
-/** The screen in physical pixels. */
+/** The screen in physical pixels, plus HDR10 support when reported. */
 export interface DisplaySize {
+    readonly hdr10?: true;
     readonly height: number;
     readonly width: number;
 }
 
 export interface StreamStatus {
     readonly captureStrategy: CaptureStrategy | null;
+    readonly hdr10?: true;
     readonly mode: StreamMode;
     readonly overlayMode: StreamOverlayMode;
     readonly sessionId: string;
@@ -132,6 +136,7 @@ export interface StreamStartCommand {
     readonly captureStrategy: CaptureStrategy | null;
     readonly dcAudio: boolean;
     readonly frameKeepalive: boolean;
+    readonly hdr10: boolean;
     readonly hintMs: number | null;
     readonly mode: StreamMode;
     readonly overlay: StreamOverlayMode;
@@ -222,6 +227,7 @@ export interface WebRtcMediaMetrics {
     readonly framesDropped: number | null;
     readonly framesReceived: number | null;
     readonly frameWidth: number | null;
+    readonly hdr10: boolean;
     readonly jbDelayMs: number | null;
     readonly playbackDropped: number | null;
     readonly playbackTotal: number | null;
@@ -255,6 +261,7 @@ export interface WebCodecsDcMetrics {
     readonly framesDecoded: number;
     readonly framesDropped: number;
     readonly frameWidth: number | null;
+    readonly hdr10: boolean;
     readonly keyframeRequests: number;
     readonly present: StreamPresentMode;
     readonly presentE2eP50Ms: number | null;
@@ -333,32 +340,6 @@ export type OutgoingMessage =
           readonly state: StreamState;
           readonly type: 'STREAM_METRICS';
       };
-
-/**
- * Narrow an unknown value to a plain object record.
- * @param value - Candidate value.
- * @returns True when value is a non-null, non-array object.
- */
-export function isRecord(
-    value: unknown
-): value is Readonly<Record<string, unknown>> {
-    return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-/**
- * Read an own property from a record without walking its prototype chain.
- * @param record - Plain object record.
- * @param key - Property name to inspect.
- * @returns The own property value, or undefined when absent.
- */
-export function readOwn(
-    record: Readonly<Record<string, unknown>>,
-    key: string
-): unknown {
-    return Object.prototype.hasOwnProperty.call(record, key)
-        ? record[key]
-        : undefined;
-}
 
 /**
  * Build a frozen refusal result for parseCommand.
@@ -487,17 +468,27 @@ function isStreamPresentMode(value: unknown): value is StreamPresentMode {
 }
 
 /**
+ * Tell whether a value is a non-negative integer bounded by max.
+ * @param value - Candidate field value.
+ * @param max - Inclusive upper bound.
+ * @returns True for integers between 0 and max inclusive.
+ */
+function isIntInRange(value: unknown, max: number): value is number {
+    return (
+        typeof value === 'number' &&
+        Number.isInteger(value) &&
+        value >= 0 &&
+        value <= max
+    );
+}
+
+/**
  * Tell whether a value is a valid video sync delay integer in [0, 500].
  * @param value - Candidate videoSyncDelayMs field.
  * @returns True for finite integers between 0 and 500 inclusive.
  */
 function isValidVideoSyncDelayMs(value: unknown): value is number {
-    return (
-        typeof value === 'number' &&
-        Number.isInteger(value) &&
-        value >= 0 &&
-        value <= MAX_VIDEO_SYNC_DELAY_MS
-    );
+    return isIntInRange(value, MAX_VIDEO_SYNC_DELAY_MS);
 }
 
 /**
@@ -538,12 +529,7 @@ function isValidSdpMid(value: unknown): value is string {
  * @returns True for integers between 0 and 65535 inclusive.
  */
 function isValidSdpMLineIndex(value: unknown): value is number {
-    return (
-        typeof value === 'number' &&
-        Number.isInteger(value) &&
-        value >= 0 &&
-        value <= MAX_SDP_MLINE_INDEX
-    );
+    return isIntInRange(value, MAX_SDP_MLINE_INDEX);
 }
 
 /**
@@ -599,7 +585,6 @@ const PRESENT_FIELD = optionalField<StreamPresentMode>(
     isStreamPresentMode,
     'present must be immediate or raf'
 );
-const AUDIO_FIELD = boolField('audio');
 const AUDIO_RENDER_FIELD = optionalField<WebCodecsAudioRenderMode>(
     'audioRender',
     'auto',
@@ -618,12 +603,9 @@ const CAPTURE_STRATEGY_FIELD = optionalField<CaptureStrategy | null>(
     isCaptureStrategy,
     'captureStrategy must be virtual or mirror'
 );
-const UNORDERED_VIDEO_FIELD = boolField('unorderedVideo');
-const DC_AUDIO_FIELD = boolField('dcAudio');
-const FRAME_KEEPALIVE_FIELD = boolField('frameKeepalive');
-const HINT_MS_FIELD = optionalField<number | null>(
+const HINT_MS_FIELD = optionalField<number>(
     'hintMs',
-    null,
+    0,
     isValidHintMs,
     'hintMs must be a finite number between 0 and 4000'
 );
@@ -646,11 +628,11 @@ const SDP_MLINE_INDEX_FIELD = optionalField<number | null>(
     'sdpMLineIndex must be an integer between 0 and 65535'
 );
 
-const RENDER_ERRORS: Readonly<Record<StreamMode, string>> = Object.freeze({
+const RENDER_ERRORS: Readonly<Record<StreamMode, string>> = {
     'webcodecs-dc':
         'render must be auto, 2d, webgl2, webgpu or mstg for webcodecs-dc',
     'webrtc-media': 'render must be auto or video for webrtc-media'
-});
+};
 
 /**
  * Read an optional command field through its validation rule.
@@ -706,78 +688,45 @@ type StreamStartOptions = Omit<
 function readStreamStartOptions(
     data: Readonly<Record<string, unknown>>
 ): StreamStartOptions | string {
-    const present = readOptional(data, PRESENT_FIELD);
+    const failed: { message: string | null } = { message: null };
+    const pick = <T>(field: OptionalField<T>): T => {
+        const value = readOptional(data, field);
 
-    if (present === undefined) {
-        return PRESENT_FIELD.error;
-    }
+        if (value === undefined) {
+            failed.message ??= field.error;
 
-    const audio = readOptional(data, AUDIO_FIELD);
+            return field.fallback;
+        }
 
-    if (audio === undefined) {
-        return AUDIO_FIELD.error;
-    }
-
-    const audioRender = readOptional(data, AUDIO_RENDER_FIELD);
-
-    if (audioRender === undefined) {
-        return AUDIO_RENDER_FIELD.error;
-    }
-
-    const overlay = readOptional(data, OVERLAY_FIELD);
-
-    if (overlay === undefined) {
-        return OVERLAY_FIELD.error;
-    }
-
-    const unorderedVideo = readOptional(data, UNORDERED_VIDEO_FIELD);
-
-    if (unorderedVideo === undefined) {
-        return UNORDERED_VIDEO_FIELD.error;
-    }
-
-    const dcAudio = readOptional(data, DC_AUDIO_FIELD);
-
-    if (dcAudio === undefined) {
-        return DC_AUDIO_FIELD.error;
-    }
-
-    const hintMs = readOptional(data, HINT_MS_FIELD);
-
-    if (hintMs === undefined) {
-        return HINT_MS_FIELD.error;
-    }
-
-    const videoSyncDelayMs = readOptional(data, VIDEO_SYNC_DELAY_FIELD);
-
-    if (videoSyncDelayMs === undefined) {
-        return VIDEO_SYNC_DELAY_FIELD.error;
-    }
-
-    const frameKeepalive = readOptional(data, FRAME_KEEPALIVE_FIELD);
-
-    if (frameKeepalive === undefined) {
-        return FRAME_KEEPALIVE_FIELD.error;
-    }
-
-    const captureStrategy = readOptional(data, CAPTURE_STRATEGY_FIELD);
-
-    if (captureStrategy === undefined) {
-        return CAPTURE_STRATEGY_FIELD.error;
-    }
-
-    return {
-        audio,
-        audioRender,
-        captureStrategy,
-        dcAudio,
-        frameKeepalive,
-        hintMs,
-        overlay,
-        present,
-        unorderedVideo,
-        videoSyncDelayMs
+        return value;
     };
+    const present = pick(PRESENT_FIELD);
+    const audio = pick(boolField('audio'));
+    const audioRender = pick(AUDIO_RENDER_FIELD);
+    const overlay = pick(OVERLAY_FIELD);
+    const unorderedVideo = pick(boolField('unorderedVideo'));
+    const dcAudio = pick(boolField('dcAudio'));
+    const hintMs = pick(HINT_MS_FIELD);
+    const videoSyncDelayMs = pick(VIDEO_SYNC_DELAY_FIELD);
+    const frameKeepalive = pick(boolField('frameKeepalive'));
+    const captureStrategy = pick(CAPTURE_STRATEGY_FIELD);
+    const hdr10 = pick(boolField('hdr10'));
+
+    return (
+        failed.message ?? {
+            audio,
+            audioRender,
+            captureStrategy,
+            dcAudio,
+            frameKeepalive,
+            hdr10,
+            hintMs,
+            overlay,
+            present,
+            unorderedVideo,
+            videoSyncDelayMs
+        }
+    );
 }
 
 /**

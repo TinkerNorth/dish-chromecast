@@ -90,4 +90,51 @@ describe('display size', () => {
             )
         ).toEqual({ height: 2160, width: 1920 });
     });
+
+    test('reports hdr10 only when CAF or PQ/BT.2020 media queries indicate HDR10 support', () => {
+        const hdrFromCaf = measureDisplay(
+            { devicePixelRatio: 1, screen: { height: 1080, width: 1920 } },
+            true,
+            true
+        );
+
+        expect(hdrFromCaf).toEqual({ hdr10: true, height: 2160, width: 3840 });
+        expect(Object.isFrozen(hdrFromCaf)).toBe(true);
+
+        const hdrFromMedia = measureDisplay({
+            devicePixelRatio: 1,
+            matchMedia: (query) => ({
+                matches:
+                    query === '(video-dynamic-range: high)' ||
+                    query === '(color-gamut: rec2020)'
+            }),
+            screen: { height: 2160, width: 3840 }
+        });
+
+        expect(hdrFromMedia).toEqual({
+            hdr10: true,
+            height: 2160,
+            width: 3840
+        });
+
+        // High dynamic range without BT.2020 gamut does not advertise HDR10.
+        expect(
+            measureDisplay({
+                devicePixelRatio: 1,
+                matchMedia: (query) => ({
+                    matches: query === '(video-dynamic-range: high)'
+                }),
+                screen: { height: 1080, width: 1920 }
+            })
+        ).toEqual({ height: 1080, width: 1920 });
+
+        // SDR display with matchMedia returning false omits hdr10.
+        expect(
+            measureDisplay({
+                devicePixelRatio: 1,
+                matchMedia: () => ({ matches: false }),
+                screen: { height: 1080, width: 1920 }
+            })
+        ).toEqual({ height: 1080, width: 1920 });
+    });
 });

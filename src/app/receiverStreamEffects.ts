@@ -51,12 +51,7 @@ function buildStartRequest(
     const { command, generation } = effect;
 
     return {
-        audio: command.audio,
-        audioRender: command.audioRender,
-        dcAudio: command.dcAudio,
-        frameKeepalive: command.frameKeepalive,
-        hintMs: command.hintMs,
-        mode: command.mode,
+        ...command,
         onHealth: (health): void => {
             rt.dispatch({ generation, health, type: 'StreamHealthChanged' });
         },
@@ -69,11 +64,7 @@ function buildStartRequest(
         onRendering: (): void => {
             rt.dispatch({ generation, type: 'StreamRendering' });
         },
-        present: command.present,
-        render: command.render,
-        sessionId: effect.sessionId,
-        unorderedVideo: command.unorderedVideo,
-        videoSyncDelayMs: command.videoSyncDelayMs
+        sessionId: effect.sessionId
     };
 }
 
@@ -278,7 +269,8 @@ export function executeStreamEffect(
             rt.hud.start(
                 effect.mode,
                 () => isCurrentGeneration(rt, effect.generation),
-                effect.captureStrategy
+                effect.captureStrategy,
+                effect.hdr10
             );
             break;
         case 'StartStream':

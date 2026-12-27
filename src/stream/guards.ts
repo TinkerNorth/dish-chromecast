@@ -22,11 +22,10 @@ import type {
 
 const GPU_RENDER_ATTACHMENT_FALLBACK = 0x10;
 
-const WEBGL2_METHODS = Object.freeze(
+const WEBGL2_METHODS =
     'activeTexture attachShader bindTexture bindVertexArray compileShader createProgram createShader createTexture createVertexArray deleteProgram deleteShader deleteTexture deleteVertexArray drawArrays getExtension getProgramInfoLog getProgramParameter getShaderInfoLog getShaderParameter getUniformLocation isContextLost linkProgram shaderSource texImage2D texParameteri uniform1i useProgram viewport'.split(
         ' '
-    )
-);
+    );
 
 /**
  * Build the error for something this device cannot do. It carries the
@@ -334,6 +333,26 @@ export async function probeWebGpuAdapter(
 }
 
 /**
+ * Best-effort property assignment on an RTCRtpReceiver when the property exists.
+ * @param receiver - Audio or video RTCRtpReceiver.
+ * @param property - Latency hint property name.
+ * @param value - Value to assign.
+ */
+function trySetReceiverHint(
+    receiver: StreamRtpReceiverLike,
+    property: string,
+    value: number
+): void {
+    if (property in receiver) {
+        try {
+            Reflect.set(receiver, property, value);
+        } catch {
+            // Ignore unsupported value ranges on older WebRTC stacks.
+        }
+    }
+}
+
+/**
  * Apply optional playoutDelayHint (seconds) and jitterBufferTarget (ms) to an
  * audio or video RTCRtpReceiver when those properties exist on the runtime.
  * @param receiver - Audio or video RTCRtpReceiver.
@@ -347,21 +366,8 @@ export function applyReceiverLatencyHint(
         return;
     }
 
-    if ('playoutDelayHint' in receiver) {
-        try {
-            Reflect.set(receiver, 'playoutDelayHint', hintMs / 1000);
-        } catch {
-            // Ignore unsupported value ranges on older WebRTC stacks.
-        }
-    }
-
-    if ('jitterBufferTarget' in receiver) {
-        try {
-            Reflect.set(receiver, 'jitterBufferTarget', hintMs);
-        } catch {
-            // Ignore unsupported value ranges on older WebRTC stacks.
-        }
-    }
+    trySetReceiverHint(receiver, 'playoutDelayHint', hintMs / 1000);
+    trySetReceiverHint(receiver, 'jitterBufferTarget', hintMs);
 }
 
 /**

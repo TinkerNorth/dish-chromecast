@@ -28,12 +28,12 @@ export interface VideoElementLike {
     readonly canPlayType: (type: string) => string;
 }
 
-const GL_CONSTANTS = Object.freeze([
+const GL_CONSTANTS = [
     'MAX_TEXTURE_SIZE',
     'RENDERER',
     'VENDOR',
     'VERSION'
-] as const);
+] as const;
 
 /**
  * Tell whether a value is a non-null object.

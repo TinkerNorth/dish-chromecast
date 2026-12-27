@@ -151,6 +151,7 @@ export function deriveStatus(state: ReceiverState): StatusSnapshot {
                 ? null
                 : Object.freeze({
                       captureStrategy: session.captureStrategy,
+                      ...(session.hdr10 ? { hdr10: true } : {}),
                       mode: session.mode,
                       overlayMode: session.overlay,
                       sessionId: session.sessionId,
@@ -158,6 +159,22 @@ export function deriveStatus(state: ReceiverState): StatusSnapshot {
                   }),
         streamFailure: state.streamFailure
     });
+}
+
+/**
+ * Tell whether two nullable StreamStatus snapshots carry the same fields.
+ * @param a - First stream status, or null.
+ * @param b - Second stream status, or null.
+ * @returns True when both are null or all fields match.
+ */
+function sameStream(a: StreamStatus | null, b: StreamStatus | null): boolean {
+    return (
+        a?.sessionId === b?.sessionId &&
+        a?.stage === b?.stage &&
+        a?.overlayMode === b?.overlayMode &&
+        a?.captureStrategy === b?.captureStrategy &&
+        a?.hdr10 === b?.hdr10
+    );
 }
 
 /**
@@ -174,10 +191,7 @@ export function sameStatus(
     return (
         a?.phase === b.phase &&
         a.streamFailure === b.streamFailure &&
-        a.stream?.sessionId === b.stream?.sessionId &&
-        a.stream?.stage === b.stream?.stage &&
-        a.stream?.overlayMode === b.stream?.overlayMode &&
-        a.stream?.captureStrategy === b.stream?.captureStrategy
+        sameStream(a.stream, b.stream)
     );
 }
 

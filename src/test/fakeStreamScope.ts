@@ -337,6 +337,12 @@ export function createFakeAudioData(
 export interface FakeVideoFrameOptions {
     readonly codedHeight?: number | undefined;
     readonly codedWidth?: number | undefined;
+    readonly colorSpace?:
+        | {
+              readonly primaries?: string | null;
+              readonly transfer?: string | null;
+          }
+        | undefined;
 }
 
 /**
@@ -379,6 +385,9 @@ export function createFakeVideoFrame(
             : {}),
         ...(options.codedWidth !== undefined
             ? { codedWidth: options.codedWidth }
+            : {}),
+        ...(options.colorSpace !== undefined
+            ? { colorSpace: options.colorSpace }
             : {}),
         displayHeight,
         displayWidth,
@@ -847,6 +856,12 @@ export interface FakeAudioBufferSourceInstance {
     readonly disconnectCalls: () => number;
     readonly emitEnded: () => void;
     readonly onended: () => StreamAudioBufferSourceNodeLike['onended'];
+    readonly playbackRate: () => number;
+    readonly startArgs: readonly (readonly [
+        number,
+        number | undefined,
+        number | undefined
+    ])[];
     readonly startedAt: number[];
     readonly stopCalls: () => number;
 }
@@ -1030,11 +1045,13 @@ class FakeEncodedVideoChunk {
             readonly type: 'delta' | 'key';
         }
     ) {
-        this.data = init.data;
+        const copied = new Uint8Array(init.data);
+
+        this.data = copied;
         this.timestamp = init.timestamp;
         this.type = init.type;
         ctx.encodedVideoChunks.push({
-            data: init.data,
+            data: copied,
             timestamp: init.timestamp,
             type: init.type
         });
@@ -1354,6 +1371,12 @@ class FakeAudioContext implements StreamAudioContextLike {
 
     public createBufferSource(): StreamAudioBufferSourceNodeLike {
         const connectedTo: unknown[] = [];
+        const playbackRate = { value: 1 };
+        const startArgs: (readonly [
+            number,
+            number | undefined,
+            number | undefined
+        ])[] = [];
         const startedAt: number[] = [];
         let disconnectCount = 0;
         let stopCount = 0;
@@ -1371,8 +1394,14 @@ class FakeAudioContext implements StreamAudioContextLike {
                 }
             },
             onended: null,
-            start: (when?: number): void => {
+            playbackRate,
+            start: (
+                when?: number,
+                offset?: number,
+                duration?: number
+            ): void => {
                 startedAt.push(when ?? 0);
+                startArgs.push([when ?? 0, offset, duration]);
             },
             stop: (): void => {
                 stopCount += 1;
@@ -1391,6 +1420,8 @@ class FakeAudioContext implements StreamAudioContextLike {
             },
             onended: (): StreamAudioBufferSourceNodeLike['onended'] =>
                 node.onended,
+            playbackRate: (): number => playbackRate.value,
+            startArgs,
             startedAt,
             stopCalls: (): number => stopCount
         });

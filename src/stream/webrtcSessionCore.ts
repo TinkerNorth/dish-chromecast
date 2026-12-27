@@ -142,14 +142,15 @@ export function createWebRtcSessionCore(
 
 /**
  * Resolve the video receiver latency hint: a positive sync delay overrides
- * the requested hint.
+ * the requested hint, and absent hints default to 0 ms to disable Chrome's
+ * adaptive video jitter buffer bloat.
  * @param core - WebRTC session core.
- * @returns Latency hint in milliseconds, or null for the browser default.
+ * @returns Latency hint in milliseconds.
  */
-export function effectiveVideoHintMs(core: WebRtcSessionCore): number | null {
+export function effectiveVideoHintMs(core: WebRtcSessionCore): number {
     const { videoSyncDelayMs } = core.state;
 
-    return videoSyncDelayMs > 0 ? videoSyncDelayMs : core.request.hintMs;
+    return videoSyncDelayMs > 0 ? videoSyncDelayMs : (core.request.hintMs ?? 0);
 }
 
 /**

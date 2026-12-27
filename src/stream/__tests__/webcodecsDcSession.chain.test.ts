@@ -507,26 +507,26 @@ describe('webcodecs-dc: a frame that is still arriving', () => {
 
         for (let part = 0; part < 6; part += 1) {
             rig.lossy(2, { part: [part, 6] });
-            rig.wait(70);
+            rig.wait(20);
         }
 
         expect(rig.decoded()).toEqual([1, 2]);
         expect(rig.requests).toEqual([]);
     });
 
-    test('is given up 80 ms after its last chunk came', async () => {
+    test('is given up 30 ms after its last chunk came', async () => {
         const rig = await startDecoding();
 
         rig.lossy(2, { part: [0, 3] });
-        rig.wait(70);
+        rig.wait(20);
         rig.lossy(2, { part: [1, 3] });
-        rig.env.advanceTime(79);
+        rig.env.advanceTime(29);
         rig.env.fireIntervals();
         expect(rig.requests).toEqual([]);
         rig.env.advanceTime(1);
         rig.env.fireIntervals();
         expect(rig.requests).toEqual([
-            { atMs: 1150, frameId: 2, reason: 'reassembly-timeout' }
+            { atMs: 1050, frameId: 2, reason: 'reassembly-timeout' }
         ]);
     });
 });
@@ -547,7 +547,7 @@ describe('webcodecs-dc: no request while its answer is arriving', () => {
 
             for (let part = 0; part < 30; part += 1) {
                 rig[channel](id(3), { flags: KEY, part: [part, 30] });
-                rig.wait(70);
+                rig.wait(20);
             }
 
             rig.lossy(id(4));
@@ -607,7 +607,9 @@ describe('webcodecs-dc: no request while its answer is arriving', () => {
                 rig.reliable(id(1), { flags: KEY, part: [part, 9] });
             }
 
-            expect(rig.requests.map(({ atMs }) => atMs)).toEqual([1080, 1330]);
+            expect(rig.requests.map(({ atMs }) => atMs)).toEqual([
+                1030, 1280, 1530
+            ]);
         }
     );
 
@@ -633,57 +635,70 @@ describe('webcodecs-dc: no request while its answer is arriving', () => {
 
 describe('webcodecs-dc: a decoder that lags', () => {
     /**
-     * Send a delta every 100 ms while a number of frames wait for the decoder.
+     * Send a delta every stepMs while a number of frames wait for the decoder.
      * @param rig - The rig.
      * @param first - Id of the first delta.
      * @param waiting - How many wait each time.
+     * @param stepMs - Milliseconds between deltas.
      * @returns The id after the last one.
      */
     function sendWhile(
         rig: Rig,
         first: number,
-        waiting: readonly number[]
+        waiting: readonly number[],
+        stepMs = 20
     ): number {
         waiting.forEach((size, index) => {
             rig.env.decoders[0]?.setDecodeQueueSize(size);
             rig.lossy(first + index);
-            rig.env.advanceTime(100);
+            rig.env.advanceTime(stepMs);
         });
 
         return first + waiting.length;
     }
 
-    test('is one for which three frames wait for a whole second', async () => {
+    test('is one for which two frames wait for 120 ms, while transient 1-frame spikes never trigger a keyframe storm', async () => {
         const rig = await startDecoding();
-        const next = sendWhile(rig, 2, [3, 4, 9, 3, 3, 3, 5, 3, 3, 3]);
 
-        expect(rig.decoded()).toHaveLength(11);
+        // A sustained 1-frame queue spike for 600 ms must never trigger a keyframe request.
+        const afterSpike = sendWhile(
+            rig,
+            2,
+            [1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
+            60
+        );
+
+        expect(rig.requests).toEqual([]);
+
+        const next = sendWhile(rig, afterSpike, [2, 3, 4, 2, 2, 2], 20);
+
+        expect(rig.decoded()).toHaveLength(17);
         expect(rig.requests).toEqual([]);
         rig.lossy(next);
-        expect(rig.decoded()).toHaveLength(11);
+        expect(rig.decoded()).toHaveLength(17);
         expect(rig.requests).toEqual([
-            { atMs: 2000, frameId: next, reason: 'decoder-backlog' }
+            { atMs: 1720, frameId: next, reason: 'decoder-backlog' }
         ]);
     });
 
     test('is none when fewer wait in between, also when a keyframe finds that', async () => {
         const rig = await startDecoding();
-        const next = sendWhile(rig, 2, [3, 3, 3, 3, 3, 3, 3, 3, 3]);
+        const next = sendWhile(rig, 2, [2, 2, 2, 2, 2], 20);
 
-        rig.env.decoders[0]?.setDecodeQueueSize(2);
+        rig.env.decoders[0]?.setDecodeQueueSize(1);
         rig.reliable(next, { flags: KEY });
-        rig.env.advanceTime(100);
-        sendWhile(rig, next + 1, [3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 2, 3, 3, 3]);
+        rig.env.advanceTime(20);
+        sendWhile(rig, next + 1, [2, 2, 2, 2, 2, 1, 2, 2, 2], 20);
         expect(rig.requests).toEqual([]);
-        expect(rig.decoded()).toHaveLength(25);
+        expect(rig.decoded()).toHaveLength(16);
     });
 
-    test('is one for which 32 wait at once, and 31 are a burst', async () => {
+    test('is one for which 6 wait at once, and 5 are a burst', async () => {
         const rig = await startDecoding();
 
-        sendWhile(rig, 2, [31]);
+        sendWhile(rig, 2, [5]);
         expect(rig.requests).toEqual([]);
-        sendWhile(rig, 3, [32]);
+        sendWhile(rig, 3, [6]);
         expect(rig.requests).toMatchObject([
             { frameId: 3, reason: 'decoder-backlog' }
         ]);
@@ -694,13 +709,13 @@ describe('webcodecs-dc: a decoder that lags', () => {
         const rig = await startDecoding();
         const [decoder] = rig.env.decoders;
 
-        sendWhile(rig, 2, [32]);
+        sendWhile(rig, 2, [6]);
         rig.reliable(3, { flags: KEY });
         expect(decoder?.resetCount()).toBe(1);
         expect(decoder?.configs).toHaveLength(2);
         expect(decoder?.configs[1]).toEqual(decoder?.configs[0]);
         rig.lossy(4);
-        decoder?.setDecodeQueueSize(9);
+        decoder?.setDecodeQueueSize(5);
         rig.reliable(5, { flags: KEY });
         rig.lossy(6);
         expect(decoder?.resetCount()).toBe(1);
@@ -722,10 +737,10 @@ describe('webcodecs-dc: a decoder that lags', () => {
         const rig = await startDecoding();
         const [decoder] = rig.env.decoders;
 
-        sendWhile(rig, 2, [32]);
+        sendWhile(rig, 2, [6]);
         decoder?.setDecodeQueueSize(0);
         rig.reliable(3, { flags: KEY });
-        decoder?.setDecodeQueueSize(9);
+        decoder?.setDecodeQueueSize(5);
         rig.reliable(4, { flags: KEY });
         expect(decoder?.resetCount()).toBe(0);
         expect(rig.decoded()).toEqual([1, 3, 4]);
@@ -735,7 +750,7 @@ describe('webcodecs-dc: a decoder that lags', () => {
         const rig = await startDecoding();
         const [decoder] = rig.env.decoders;
 
-        sendWhile(rig, 2, [32]);
+        sendWhile(rig, 2, [6]);
         decoder?.setResetThrows(true);
         rig.reliable(3, { flags: KEY });
         rig.wait(260);
@@ -752,12 +767,12 @@ describe('webcodecs-dc: a decoder that lags', () => {
     test('counts what it gave up as dropped', async () => {
         const rig = await startDecoding();
 
-        sendWhile(rig, 2, [32]);
+        sendWhile(rig, 2, [6]);
         rig.reliable(3, { flags: KEY });
 
         const { metrics } = await rig.metrics();
 
-        expect(metrics).toMatchObject({ framesDropped: 33 });
+        expect(metrics).toMatchObject({ framesDropped: 7 });
     });
 
     test('clears in-flight decode metadata when emptying the decoder so discarded timestamps do not pollute decode latency', async () => {
@@ -766,7 +781,7 @@ describe('webcodecs-dc: a decoder that lags', () => {
 
         // Frame 1 was submitted at t=1000 with timestamp 0 and never emitted.
         rig.env.advanceTime(1000);
-        sendWhile(rig, 2, [32]);
+        sendWhile(rig, 2, [6]);
         rig.reliable(3, { flags: KEY });
 
         // A stale/late output carrying the discarded frame 1 timestamp must not match old inFlightDecode metadata.
@@ -874,80 +889,79 @@ describe('webcodecs-dc: while the decoder is configured', () => {
         return { answers, rig };
     }
 
-    test('up to 31 frames wait behind the keyframe; the next one breaks the chain, and what waited is shown', async () => {
+    test('up to 5 frames wait behind the keyframe; the next one breaks the chain, and what waited is shown', async () => {
         const { answers, rig } = await startConfiguring();
 
-        for (let frameId = 2; frameId <= 32; frameId += 1) {
+        for (let frameId = 2; frameId <= 6; frameId += 1) {
             rig.lossy(frameId);
         }
 
         expect(rig.requests).toEqual([]);
-        rig.lossy(33);
+        rig.lossy(7);
         expect(rig.requests).toEqual([
-            { atMs: 1000, frameId: 33, reason: 'missing-keyframe' }
+            { atMs: 1000, frameId: 7, reason: 'missing-keyframe' }
         ]);
         answers[0]?.(true);
         await flush();
-        rig.lossy(34);
-        expect(rig.decoded()).toHaveLength(32);
-        rig.env.decoders[0]?.setDecodeQueueSize(9);
-        rig.reliable(35, { flags: KEY });
-        rig.lossy(36);
-        expect(rig.decoded().slice(-3)).toEqual([32, 35, 36]);
+        rig.lossy(8);
+        expect(rig.decoded()).toHaveLength(6);
+        rig.env.decoders[0]?.setDecodeQueueSize(5);
+        rig.reliable(9, { flags: KEY });
+        rig.lossy(10);
+        expect(rig.decoded().slice(-3)).toEqual([6, 9, 10]);
         expect(rig.env.decoders[0]?.resetCount()).toBe(0);
     });
 
-    test('three frames that have waited for a whole second break it, too', async () => {
+    test('two frames that have waited for 120 ms break it, too', async () => {
         const { rig } = await startConfiguring();
 
         rig.lossy(2);
         rig.lossy(3);
+        rig.env.advanceTime(119);
         rig.lossy(4);
-        rig.env.advanceTime(999);
-        rig.lossy(5);
         expect(rig.requests).toEqual([]);
         rig.env.advanceTime(1);
-        rig.lossy(6);
+        rig.lossy(5);
         expect(rig.requests).toEqual([
-            { atMs: 2000, frameId: 6, reason: 'missing-keyframe' }
+            { atMs: 1120, frameId: 5, reason: 'missing-keyframe' }
         ]);
     });
 
-    test('the decoder has a second of its own to catch up with what waited', async () => {
+    test('the decoder has a lag window of its own to catch up with what waited', async () => {
         const { answers, rig } = await startConfiguring();
 
-        for (const frameId of [2, 3, 4]) {
+        for (const frameId of [2, 3]) {
             rig.lossy(frameId);
         }
 
-        rig.env.advanceTime(900);
+        rig.env.advanceTime(100);
         answers[0]?.(true);
         await flush();
-        rig.env.decoders[0]?.setDecodeQueueSize(4);
+        rig.env.decoders[0]?.setDecodeQueueSize(3);
+        rig.lossy(4);
+        rig.env.advanceTime(119);
         rig.lossy(5);
-        rig.env.advanceTime(999);
-        rig.lossy(6);
         expect(rig.requests).toEqual([]);
         rig.env.advanceTime(1);
-        rig.lossy(7);
+        rig.lossy(6);
         expect(rig.requests).toEqual([
-            { atMs: 2900, frameId: 7, reason: 'decoder-backlog' }
+            { atMs: 1220, frameId: 6, reason: 'decoder-backlog' }
         ]);
     });
 
     test('a keyframe is never the frame that finds it full', async () => {
         const { answers, rig } = await startConfiguring();
 
-        for (let frameId = 2; frameId <= 32; frameId += 1) {
+        for (let frameId = 2; frameId <= 6; frameId += 1) {
             rig.lossy(frameId);
         }
 
-        rig.reliable(33, { flags: KEY });
-        rig.lossy(34);
+        rig.reliable(7, { flags: KEY });
+        rig.lossy(8);
         answers[0]?.(true);
         await flush();
-        rig.lossy(35);
-        expect(rig.decoded()).toEqual([33, 34, 35]);
+        rig.lossy(9);
+        expect(rig.decoded()).toEqual([7, 8, 9]);
         expect(rig.requests).toEqual([]);
     });
 

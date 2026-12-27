@@ -3,6 +3,7 @@ import type { OutgoingMessage } from '../../domain/protocol';
 import {
     createCafRuntime,
     readCaf4kSupport,
+    readCafHdr10Support,
     readDisconnectKind
 } from '../cafRuntime';
 import type {
@@ -653,5 +654,86 @@ describe('readCaf4kSupport', () => {
         };
 
         expect(readCaf4kSupport(throwingCaf)).toBe(false);
+    });
+});
+
+describe('readCafHdr10Support', () => {
+    test('reads IS_HDR_SUPPORTED capability flags and falls back to native PQ HEVC Main 10 canDisplayType', () => {
+        const base = createFakeCaf();
+
+        expect(readCafHdr10Support(base.caf)).toBe(false);
+
+        const withEnumTrue: CafGlobal = {
+            framework: {
+                ...base.caf.framework,
+                CastReceiverContext: {
+                    getInstance: () => ({
+                        ...base.caf.framework.CastReceiverContext.getInstance(),
+                        getDeviceCapabilities: () => ({
+                            custom_hdr_key: true
+                        })
+                    })
+                },
+                system: {
+                    ...base.caf.framework.system,
+                    DeviceCapabilities: { IS_HDR_SUPPORTED: 'custom_hdr_key' }
+                }
+            }
+        };
+
+        expect(readCafHdr10Support(withEnumTrue)).toBe(true);
+
+        const withDefaultKeyFalse: CafGlobal = {
+            framework: {
+                ...base.caf.framework,
+                CastReceiverContext: {
+                    getInstance: () => ({
+                        ...base.caf.framework.CastReceiverContext.getInstance(),
+                        canDisplayType: () => true,
+                        getDeviceCapabilities: () => ({
+                            is_hdr_supported: false
+                        })
+                    })
+                }
+            }
+        };
+
+        Reflect.set(withDefaultKeyFalse, '__platform__', {
+            canDisplayType: (): boolean => true
+        });
+        expect(readCafHdr10Support(withDefaultKeyFalse)).toBe(false);
+
+        const calls: unknown[][] = [];
+        const nativeHdr10: CafGlobal = {
+            framework: {
+                ...base.caf.framework,
+                CastReceiverContext: {
+                    getInstance: () => ({
+                        ...base.caf.framework.CastReceiverContext.getInstance(),
+                        canDisplayType: (
+                            mime: string,
+                            codec?: string
+                        ): boolean => {
+                            calls.push([mime, codec]);
+
+                            return (
+                                mime === 'video/mp4; eotf=smpte2084' &&
+                                codec === 'hvc1.2.4.L153.B0'
+                            );
+                        },
+                        getDeviceCapabilities: () => ({})
+                    })
+                }
+            }
+        };
+
+        Reflect.set(nativeHdr10, '__platform__', {
+            canDisplayType: (): boolean => true
+        });
+        expect(readCafHdr10Support(nativeHdr10)).toBe(true);
+        expect(calls).toEqual([
+            ['video/mp4; eotf=smpte2084', 'hev1.2.4.L153.B0'],
+            ['video/mp4; eotf=smpte2084', 'hvc1.2.4.L153.B0']
+        ]);
     });
 });

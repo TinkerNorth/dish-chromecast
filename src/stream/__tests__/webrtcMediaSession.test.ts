@@ -903,4 +903,36 @@ describe('startWebRtcMediaSession', () => {
         stage.emitRvfc(1000, { presentationTime: 1000 });
         expect(stage.rvfcCallbacks).toHaveLength(1);
     });
+
+    test('defaults video playoutDelayHint and jitterBufferTarget to 0 ms when hintMs is null, and reports hdr10 in metrics', async () => {
+        const env = createFakeStreamEnv();
+        const stage = createFakeStage();
+        const started = await startWebRtcMediaSession(env.scope, stage.port, {
+            audio: false,
+            audioRender: 'auto',
+            dcAudio: false,
+            frameKeepalive: false,
+            hdr10: true,
+            hintMs: null,
+            mode: 'webrtc-media',
+            onHealth: () => undefined,
+            onIceCandidate: () => undefined,
+            onKeyframeRequest: () => undefined,
+            onRendering: () => undefined,
+            present: 'immediate',
+            render: 'video',
+            sessionId: 's-default-zero-hint',
+            unorderedVideo: false,
+            videoSyncDelayMs: 0
+        });
+        const pc = env.pcs[0];
+
+        expect(pc?.transceivers[0]?.receiver.playoutDelayHint).toBe(0);
+        expect(pc?.transceivers[0]?.receiver.jitterBufferTarget).toBe(0);
+
+        const snap = await started.session.getMetrics();
+
+        expect(snap.metrics).toMatchObject({ hdr10: true });
+        started.session.stop();
+    });
 });

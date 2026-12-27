@@ -5,7 +5,11 @@ import { createLazyStreamHud } from './app/lazyStreamHud';
 import { createReceiver, type ProbeRunner } from './app/receiver';
 import { showScreen } from './app/receiverProjection';
 import type { StreamHudPort } from './app/streamHud';
-import { createCafRuntime, readCaf4kSupport } from './cast/cafRuntime';
+import {
+    createCafRuntime,
+    readCaf4kSupport,
+    readCafHdr10Support
+} from './cast/cafRuntime';
 import './css/dish-tokens.css';
 import './css/screen.css';
 import { measureDisplay } from './domain/display';
@@ -87,7 +91,11 @@ try {
     );
     const receiver = createReceiver({
         castRuntime: createCafRuntime(cast),
-        display: measureDisplay(window, readCaf4kSupport(cast)),
+        display: measureDisplay(
+            window,
+            readCaf4kSupport(cast),
+            readCafHdr10Support(cast)
+        ),
         hud: createLazyStreamHud(async () => loadStreamHud(streamEngine)),
         renderer,
         runProbe: createLazyProbeRunner(loadProbeRunner),

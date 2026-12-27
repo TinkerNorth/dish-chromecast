@@ -101,7 +101,7 @@ describe('DHWA audio framing, ADTS detection and AAC-LC AudioSpecificConfig', ()
             const fromBuffer = decodeDhwaPacket(encoded.buffer);
 
             expect(fromView).not.toBeNull();
-            expect(Object.isFrozen(fromView)).toBe(true);
+            expect(Object.isFrozen(fromView)).toBe(false);
             expect(fromView?.codec).toBe(item.codec);
             expect(fromView?.flags).toBe(item.flags);
             expect(fromView?.channels).toBe(item.channels);

@@ -4,15 +4,15 @@ import {
     DHPP_KIND_PONG,
     encodeClockPacket
 } from '../domain/dhpp';
-import { decodeDhwaPacket } from '../domain/dhwa';
 import { decodeDhwcChunk, type DhwcFrame } from '../domain/dhwc';
 import { serialDistance } from '../domain/serialNumber';
+import { dispatchDhwaAudioData } from './audioRenderers';
 import { toBinaryBytes } from './guards';
 import { takeRemoteChannels } from './peerControl';
 import { FRAME_CHECK_INTERVAL_MS } from './sessionHealth';
 import { breakChain, sendOwedKeyframeRequest } from './webcodecsDcChain';
 import { onCompleteFrame } from './webcodecsDcConfig';
-import { FRAME_WANTED_MS, type DcContext } from './webcodecsDcContext';
+import type { DcContext } from './webcodecsDcContext';
 import type { StreamDataChannelLike, StreamPeerConnectionLike } from './types';
 
 const CLOCK_BURST_COUNT = 16;
@@ -233,27 +233,6 @@ function handleClockMessage(ctx: DcContext, data: unknown): void {
 }
 
 /**
- * Handle one DHWA audio message, forwarding it to the audio pipeline.
- * @param ctx - Session context.
- * @param data - Raw DataChannel payload.
- */
-function handleAudioMessage(ctx: DcContext, data: unknown): void {
-    const pipeline = ctx.audio.pipeline;
-
-    if (ctx.state.stopped || pipeline === null) {
-        return;
-    }
-
-    const arrivalMs = ctx.scope.performance.now();
-    const bytes = toBinaryBytes(data);
-    const packet = bytes === null ? null : decodeDhwaPacket(bytes);
-
-    if (packet !== null) {
-        pipeline.pushPacket(packet, arrivalMs);
-    }
-}
-
-/**
  * Attach a DHWC video DataChannel ('video' or 'video-u').
  * @param ctx - Session context.
  * @param channel - Video DataChannel.
@@ -307,7 +286,12 @@ function attachAudioChannel(
 ): void {
     trackChannel(ctx, channel);
     channel.onmessage = (event): void => {
-        handleAudioMessage(ctx, event.data);
+        dispatchDhwaAudioData(
+            ctx.state.stopped,
+            ctx.audio.pipeline,
+            () => ctx.scope.performance.now(),
+            event.data
+        );
     };
 }
 
@@ -339,14 +323,10 @@ export function openDcChannels(
 
     attachVideo(pc.createDataChannel('video', { ordered: true }));
 
-    // In order: a delta is decoded after the one before it in any case.
+    // Unordered, zero-retransmit avoids SCTP head-of-line stalls on packet loss;
+    // wire frame and chunk numbers handle ordering and reassembly.
     if (ctx.request.unorderedVideo) {
-        attachVideo(
-            pc.createDataChannel('video-u', {
-                maxPacketLifeTime: FRAME_WANTED_MS,
-                ordered: true
-            })
-        );
+        attachVideo(pc.createDataChannel('video-u', unordered));
     }
 
     attachClock(pc.createDataChannel('clock', unordered));

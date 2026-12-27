@@ -33,7 +33,7 @@ function isAbortError(error: unknown): boolean {
     );
 }
 
-const EMPTY_ARGS: readonly unknown[] = Object.freeze([]);
+const EMPTY_ARGS: readonly unknown[] = [];
 
 /**
  * Wrap an HTMLVideoElement in a Chrome 90 safe StreamVideoHandle that

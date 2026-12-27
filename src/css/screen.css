@@ -44,7 +44,7 @@ body {
 }
 
 .streamStage {
-    background: #000;
+    background: var(--dish-picture-ground);
     inset: 0;
     position: fixed;
     z-index: 1;

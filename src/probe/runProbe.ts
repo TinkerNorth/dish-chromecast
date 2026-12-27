@@ -61,10 +61,10 @@ export type ProbeRunner = (
 
 type Collector = (signal: ProbeCancelSignal) => JsonValue | Promise<JsonValue>;
 
-const PROBE_PHASES: readonly (readonly SectionName[])[] = Object.freeze([
-    Object.freeze(['identity', 'screen'] as const),
-    Object.freeze(['frameRate'] as const),
-    Object.freeze([
+const PROBE_PHASES: readonly (readonly SectionName[])[] = [
+    ['identity', 'screen'],
+    ['frameRate'],
+    [
         'webCodecs',
         'mediaSource',
         'decodingInfo',
@@ -73,8 +73,8 @@ const PROBE_PHASES: readonly (readonly SectionName[])[] = Object.freeze([
         'audio',
         'video',
         'apis'
-    ] as const)
-]);
+    ]
+];
 
 /**
  * Map every section name to its collector so TypeScript enforces exhaustiveness

@@ -12,9 +12,9 @@ export const OPUS_SURROUND_5_1: OpusChannelLayout = Object.freeze({
     streams: 4
 });
 
-const OPUS_HEAD_MAGIC = Object.freeze([
+const OPUS_HEAD_MAGIC = [
     0x4f, 0x70, 0x75, 0x73, 0x48, 0x65, 0x61, 0x64
-] as const);
+] as const;
 const OPUS_PRE_SKIP = 312;
 const OPUS_SAMPLE_RATE = 48_000;
 const VORBIS_CHANNEL_ORDER = 1;

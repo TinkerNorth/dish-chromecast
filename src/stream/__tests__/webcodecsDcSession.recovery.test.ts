@@ -12,7 +12,7 @@ import { startWebCodecsDcSession } from '../webcodecsDcSession';
 import { flush } from './webcodecsDcSession.helpers';
 
 describe('startWebCodecsDcSession', () => {
-    test('creates a video-u DC that resends for 80 ms, emits rate-limited STREAM_KEYFRAME on timeout/error, resolves auto render to mstg and handles DESC switches cleanly', async () => {
+    test('creates an unordered video-u DC with maxRetransmits 0, emits rate-limited STREAM_KEYFRAME on timeout/error, resolves auto render to mstg and handles DESC switches cleanly', async () => {
         const stage = createFakeStage();
         const keyframeRequests: StreamKeyframeOutgoing[] = [];
         const env = createFakeStreamEnv();
@@ -41,8 +41,8 @@ describe('startWebCodecsDcSession', () => {
 
         expect(videoDc?.init).toEqual({ ordered: true });
         expect(videoUDc?.init).toEqual({
-            maxPacketLifeTime: 80,
-            ordered: true
+            maxRetransmits: 0,
+            ordered: false
         });
 
         // Accept remote 'video-u' channel as well.
@@ -50,7 +50,7 @@ describe('startWebCodecsDcSession', () => {
 
         pc?.emitDataChannel(remoteVideoUDc);
 
-        // Send incomplete 2-chunk frame on 'video-u', advance >= 80 ms, sweep -> STREAM_KEYFRAME.
+        // Send incomplete 2-chunk frame on 'video-u', advance >= 30 ms, sweep -> STREAM_KEYFRAME.
         videoUDc?.emitMessage(
             encodeDhwcChunk(
                 {
@@ -64,7 +64,7 @@ describe('startWebCodecsDcSession', () => {
                 new Uint8Array([1, 2])
             )
         );
-        env.advanceTime(90);
+        env.advanceTime(35);
         env.fireIntervals();
 
         expect(keyframeRequests).toEqual([

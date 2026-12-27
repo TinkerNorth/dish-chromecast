@@ -1,5 +1,5 @@
 import type { ClockSyncTracker } from '../domain/dhpp';
-import type { DhwaPacket } from '../domain/dhwa';
+import { decodeDhwaPacket, type DhwaPacket } from '../domain/dhwa';
 import type {
     ResolvedAudioRenderMode,
     WebCodecsAudioRenderMode
@@ -12,7 +12,11 @@ import {
     type AudioPipelineRuntime
 } from './audioDecodePipeline';
 import { createAudioSink } from './audioSinks';
-import { isAudioDecoderStatic, isEncodedAudioChunkCtor } from './guards';
+import {
+    isAudioDecoderStatic,
+    isEncodedAudioChunkCtor,
+    toBinaryBytes
+} from './guards';
 import type { StreamAudioSink, StreamScope, StreamStagePort } from './types';
 
 export type { StreamAudioSink };
@@ -137,6 +141,33 @@ export function startOptionalAudioPipeline(
         };
     } catch (error) {
         return { initError: describeError(error), pipeline: null };
+    }
+}
+
+/**
+ * Decode a binary DataChannel payload as a DHWA packet and forward it to an
+ * active audio pipeline when the session is still live.
+ * @param stopped - Whether the owning session has stopped.
+ * @param pipeline - Active audio pipeline, or null when inactive.
+ * @param now - Monotonic clock returning arrival time in milliseconds.
+ * @param data - Raw RTCDataChannel message payload.
+ */
+export function dispatchDhwaAudioData(
+    stopped: boolean,
+    pipeline: WebCodecsAudioPipeline | null,
+    now: () => number,
+    data: unknown
+): void {
+    if (stopped || pipeline === null) {
+        return;
+    }
+
+    const arrivalMs = now();
+    const bytes = toBinaryBytes(data);
+    const packet = bytes === null ? null : decodeDhwaPacket(bytes);
+
+    if (packet !== null) {
+        pipeline.pushPacket(packet, arrivalMs);
     }
 }
 

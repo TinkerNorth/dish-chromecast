@@ -40,7 +40,7 @@ describe('DHPP clock packets and createClockSync', () => {
             kind: DHPP_KIND_PONG,
             seq: 7
         });
-        expect(Object.isFrozen(decodedPong)).toBe(true);
+        expect(Object.isFrozen(decodedPong)).toBe(false);
 
         expect(
             decodeClockPacket(new Uint8Array(DHPP_PACKET_BYTES - 1))

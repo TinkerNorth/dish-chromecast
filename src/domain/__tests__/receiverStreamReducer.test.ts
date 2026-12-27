@@ -82,6 +82,7 @@ describe('receiver machine: starting a stream', () => {
         expect(result.state.session).toEqual({
             captureStrategy: null,
             generation: 1,
+            hdr10: false,
             mode: 'webcodecs-dc',
             overlay: 'off',
             ownerId: 's1',
@@ -450,6 +451,7 @@ describe('receiver machine: a running stream', () => {
             {
                 captureStrategy: null,
                 generation: 1,
+                hdr10: false,
                 mode: 'pinned',
                 type: 'StartOverlay'
             }
@@ -477,6 +479,7 @@ describe('receiver machine: a running stream', () => {
         expect(pinned.state.session).toEqual({
             captureStrategy: 'virtual',
             generation: 1,
+            hdr10: false,
             mode: 'webcodecs-dc',
             overlay: 'pinned',
             ownerId: 's1',
@@ -487,6 +490,7 @@ describe('receiver machine: a running stream', () => {
             {
                 captureStrategy: 'virtual',
                 generation: 1,
+                hdr10: false,
                 mode: 'pinned',
                 type: 'StartOverlay'
             },
@@ -580,6 +584,7 @@ describe('receiver machine: a running stream', () => {
         expect(rendered.effects).toContainEqual({
             captureStrategy: 'mirror',
             generation: 1,
+            hdr10: false,
             mode: 'pinned',
             type: 'StartOverlay'
         });

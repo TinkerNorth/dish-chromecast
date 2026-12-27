@@ -19,8 +19,9 @@ Send `STREAM_START` with `mode` `webcodecs-dc`. A field left out has its default
 | `videoSyncDelayMs` | `0`         | Shows each picture this many milliseconds after its `hostDrawMs`, for sound that takes longer                               |
 | `overlay`          | `off`       | Shows figures over the picture: `intro` for a few seconds, `pinned` all the time                                            |
 | `captureStrategy`  | `null`      | Optional sender capture mode (`virtual` or `mirror`) surfaced in `STATUS` and the HUD                                       |
+| `hdr10`            | `false`     | `true` requests 10-bit HDR10 (PQ / BT.2020) decoder config and HUD badge                                                    |
 | `dcAudio`          | `false`     | Nothing: it belongs to `webrtc-media`                                                                                       |
-| `hintMs`           | `null`      | Nothing: it belongs to `webrtc-media`                                                                                       |
+| `hintMs`           | `0`         | Nothing: it belongs to `webrtc-media`                                                                                       |
 
 The SDP of `STREAM_OFFER` has one `m=application` section and nothing else. Answer it with `STREAM_ANSWER`, exchange `STREAM_ICE`, and wait until the channels are open and the first ping has come on `clock`. The first frame is a keyframe, and it has to be on the screen within 12 seconds of `STREAM_START`.
 
@@ -30,21 +31,21 @@ Do wait for that ping. What a sender sends in the moment a channel opens arrives
 
 The receiver opens the channels before it makes its offer, so nothing is negotiated twice. A sender gets each in a `datachannel` event and tells them apart by their label.
 
-| Label     | Opened                | Options                                  | Carries                                        |
-| --------- | --------------------- | ---------------------------------------- | ---------------------------------------------- |
-| `video`   | Always                | `ordered: true`                          | DHWC: descriptions, keyframes and deltas       |
-| `video-u` | With `unorderedVideo` | `ordered: true`, `maxPacketLifeTime: 80` | DHWC: deltas only                              |
-| `clock`   | Always                | `ordered: false`, `maxRetransmits: 0`    | DHPP: the receiver's pings, the sender's pongs |
-| `audio`   | With `audio`          | `ordered: false`, `maxRetransmits: 0`    | DHWA: sound, and descriptions of it            |
+| Label     | Opened                | Options                               | Carries                                        |
+| --------- | --------------------- | ------------------------------------- | ---------------------------------------------- |
+| `video`   | Always                | `ordered: true`                       | DHWC: descriptions, keyframes and deltas       |
+| `video-u` | With `unorderedVideo` | `ordered: false`, `maxRetransmits: 0` | DHWC: deltas only                              |
+| `clock`   | Always                | `ordered: false`, `maxRetransmits: 0` | DHPP: the receiver's pings, the sender's pongs |
+| `audio`   | With `audio`          | `ordered: false`, `maxRetransmits: 0` | DHWA: sound, and descriptions of it            |
 
 - **`video` loses nothing.** What gets lost on the way is sent again until it arrives, and all that comes after it waits. A sender can do with this channel alone.
-- **`video-u` gives up after 80 ms.** A delta that is later than that is of no use, and here it does not hold up the ones after it. The channel keeps their order, because a delta is decoded against the one before it and would have to wait for it in any case. The `u` and the name `unorderedVideo` are history: they date from when this channel kept no order and sent nothing twice, and a name on the wire stays.
+- **`video-u` sends nothing twice and keeps no SCTP order.** Dropping SCTP ordering removes head-of-line stalls when a packet is lost; wire `frameId` and `chunkIdx` handle ordering and reassembly, and incomplete frames expire after 30 ms.
 - **`clock` and `audio` send nothing twice.** A ping that was held up measures the wrong time, and sound that comes late is not played.
 
 What goes where `[wire-coordinated]`:
 
-- **Descriptions and keyframes go on `video`. `video-u` carries deltas only.** `video-u` throws away whatever has not left after 80 ms, and that includes what still waits in the sender's own queue. A keyframe that the link needs longer for would never arrive whole, however often the receiver asks for it.
-- **A delta that the link needs longer than 80 ms for goes on `video`, too.** That is 300 kB at 30 Mbit/s and 1 MB at 100 Mbit/s: a change of scene. On `video-u` its end is thrown away, and the picture stands still until the next keyframe. A frame of which something still waits in the `bufferedAmount` of `video-u` after 80 ms is lost: send a keyframe next, without waiting to be asked.
+- **Descriptions and keyframes go on `video`. `video-u` carries deltas only.** `video-u` does not retransmit lost chunks, and incomplete frames expire after 30 ms. A keyframe sent on `video-u` could fail to arrive whole after any single packet drop.
+- **A delta that the link needs longer than 30 ms for goes on `video`, too.** On `video-u` any dropped chunk is not retransmitted and leaves the frame incomplete until the next keyframe. A frame of which something still waits in the `bufferedAmount` of `video-u` after 30 ms is lost: send a keyframe next, without waiting to be asked.
 
 Nothing keeps the order between the two channels. The receiver holds a delta back while an older frame is still arriving, but it does not wait for a frame of which nothing has come yet: the picture then stands still until the next keyframe. A sender that keeps the first of its [duties](#duties) begins a frame only when the one before it has left, so this takes a lost packet at that very moment.
 
@@ -177,10 +178,10 @@ The receiver sees that a frame is lost by the gap before the next one. When the 
 | `reason`             | What happened                                                                                               | What it says about the sender                                                |
 | -------------------- | ----------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
 | `missing-keyframe`   | There is a gap in the numbers, a delta came before any keyframe, or the decoder could not be set up in time | As a rule nothing: packets get lost                                          |
-| `reassembly-timeout` | A part of a frame came on a channel that can lose messages, and no more of it for 80 ms                     | Nothing, unless it comes with every change of scene: those go on `video`     |
+| `reassembly-timeout` | A part of a frame came on a channel that can lose messages, and no more of it for 30 ms                     | Nothing, unless it comes with every change of scene: those go on `video`     |
 | `incomplete-frame`   | 32 frames waited for one that did not come whole                                                            | It does not wait for older frames to leave, or did not finish one on `video` |
 | `decoder-error`      | The decoder failed, or refused a frame                                                                      | If it comes again and again, a frame, a description or a number is wrong     |
-| `decoder-backlog`    | Three or more frames waited for the decoder for a whole second, or 32 at once                               | It sends more frames a second than this TV decodes                           |
+| `decoder-backlog`    | Two or more frames waited for the decoder for 120 ms, or 6 at once                                          | It sends more frames a second than this TV decodes                           |
 
 - **How often:** at once, and then about every 250 ms until a keyframe begins to arrive. While its chunks keep coming nothing is asked for. If none comes for 250 ms, the receiver asks again.
 - **`frameId`** is the newest frame that could not be shown, or `null` when it is no single one.
@@ -190,27 +191,27 @@ The receiver sees that a frame is lost by the gap before the next one. When the 
 
 `STREAM_METRICS` answers `STREAM_STATS`. In this mode its `metrics` are these. Times are in milliseconds, P50 is the median and P95 the 95th percentile of the last 256 frames or packets. A figure that is not known is `null`, and without an answered ping none that begins at the sender is.
 
-| Figure                                       | What it is                                                                             |
-| -------------------------------------------- | -------------------------------------------------------------------------------------- |
-| `arrivalE2eP50Ms`                            | From `hostDrawMs` until the frame has arrived whole                                    |
-| `decodeP50Ms`, `decodeP95Ms`                 | From when the decoder gets it until it is decoded, its wait there included             |
-| `drawP50Ms`, `drawP95Ms`                     | How long drawing it takes                                                              |
-| `presentE2eP50Ms`, `presentE2eP95Ms`         | From `hostDrawMs` until it is drawn                                                    |
-| `rttMs`                                      | The quickest of the last 16 pings, there and back                                      |
-| `fps`, `rafFps`                              | Pictures decoded a second, and refreshes of the screen a second                        |
-| `framesDecoded`, `framesDropped`             | Pictures decoded, and frames that came, whole or in part, and were not shown           |
-| `keyframeRequests`                           | How many times `STREAM_KEYFRAME` was sent                                              |
-| `qMax`                                       | The most frames that ever waited in the decoder                                        |
-| `codec`, `frameWidth`, `frameHeight`         | What is decoded, with the name from [Picture codecs](#picture-codecs)                  |
-| `render`, `present`, `unorderedVideo`        | How it is drawn, and what `STREAM_START` asked for                                     |
-| `webgpuAdapter`                              | The device's WebGPU adapter                                                            |
-| `videoPlaybackTotal`, `videoPlaybackDropped` | What the video element counts with `render` `mstg`                                     |
-| `channelsRefused`                            | Channels of the sender's that were closed, because there was one of that label already |
-| `audioCodec`, `audioChannels`, `audioRender` | What is played, and how                                                                |
-| `audioFramesDecoded`, `audioFramesDropped`   | Packets decoded, and packets that came and were not played                             |
-| `audioArrivalE2eP50Ms`, `audioDecodeP50Ms`   | From `hostCaptureMs` until the packet has arrived, and how long decoding it takes      |
-| `audioOutputLatencyMs`                       | What the device says its sound output adds                                             |
-| `audioError`                                 | Why there is no sound, or `null`                                                       |
+| Figure                                        | What it is                                                                             |
+| --------------------------------------------- | -------------------------------------------------------------------------------------- |
+| `arrivalE2eP50Ms`                             | From `hostDrawMs` until the frame has arrived whole                                    |
+| `decodeP50Ms`, `decodeP95Ms`                  | From when the decoder gets it until it is decoded, its wait there included             |
+| `drawP50Ms`, `drawP95Ms`                      | How long drawing it takes                                                              |
+| `presentE2eP50Ms`, `presentE2eP95Ms`          | From `hostDrawMs` until it is drawn                                                    |
+| `rttMs`                                       | The quickest of the last 16 pings, there and back                                      |
+| `fps`, `rafFps`                               | Pictures decoded a second, and refreshes of the screen a second                        |
+| `framesDecoded`, `framesDropped`              | Pictures decoded, and frames that came, whole or in part, and were not shown           |
+| `keyframeRequests`                            | How many times `STREAM_KEYFRAME` was sent                                              |
+| `qMax`                                        | The most frames that ever waited in the decoder                                        |
+| `codec`, `frameWidth`, `frameHeight`, `hdr10` | What is decoded, with the name from [Picture codecs](#picture-codecs) and HDR10 status |
+| `render`, `present`, `unorderedVideo`         | How it is drawn, and what `STREAM_START` asked for                                     |
+| `webgpuAdapter`                               | The device's WebGPU adapter                                                            |
+| `videoPlaybackTotal`, `videoPlaybackDropped`  | What the video element counts with `render` `mstg`                                     |
+| `channelsRefused`                             | Channels of the sender's that were closed, because there was one of that label already |
+| `audioCodec`, `audioChannels`, `audioRender`  | What is played, and how                                                                |
+| `audioFramesDecoded`, `audioFramesDropped`    | Packets decoded, and packets that came and were not played                             |
+| `audioArrivalE2eP50Ms`, `audioDecodeP50Ms`    | From `hostCaptureMs` until the packet has arrived, and how long decoding it takes      |
+| `audioOutputLatencyMs`                        | What the device says its sound output adds                                             |
+| `audioError`                                  | Why there is no sound, or `null`                                                       |
 
 A `decodeP95Ms` that keeps growing is a decoder that falls behind.
 

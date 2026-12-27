@@ -1,8 +1,5 @@
 import { createClockSync } from '../domain/dhpp';
-import {
-    isWebCodecsRenderRequest,
-    type WebCodecsRenderRequest
-} from '../domain/protocol';
+import type { WebCodecsRenderRequest } from '../domain/protocol';
 import { isNotSupportedError } from '../domain/report';
 import { startOptionalAudioPipeline } from './audioRenderers';
 import {
@@ -49,7 +46,7 @@ import type {
 } from './types';
 import type { StartedStreamSession } from './webrtcMediaSession';
 
-const REASSEMBLER_SWEEP_INTERVAL_MS = 40;
+const REASSEMBLER_SWEEP_INTERVAL_MS = 20;
 
 interface DcCtors {
     readonly EncodedVideoChunkCtor: StreamEncodedVideoChunkCtor;
@@ -79,7 +76,7 @@ function requireDcCtors(
         throw unsupportedError('VideoDecoder is not supported on this device');
     }
 
-    if (!isWebCodecsRenderRequest(request.render)) {
+    if (request.render === 'video') {
         throw unsupportedError(
             `Unsupported WebCodecs renderer: ${request.render}`
         );

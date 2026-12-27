@@ -1,6 +1,5 @@
-import { decodeDhwaPacket } from '../domain/dhwa';
 import { parseMetaChannelMessage } from '../domain/webrtcStats';
-import { toBinaryBytes } from './guards';
+import { dispatchDhwaAudioData } from './audioRenderers';
 import { takeRemoteChannels } from './peerControl';
 import { FRAME_CHECK_INTERVAL_MS } from './sessionHealth';
 import type { StreamDataChannelLike } from './types';
@@ -160,32 +159,6 @@ function attachMetaChannel(
 }
 
 /**
- * Feed one binary DHWA message into the DataChannel audio pipeline.
- * @param core - WebRTC session core.
- * @param data - Raw message payload.
- */
-function handleAudioMessage(core: WebRtcSessionCore, data: unknown): void {
-    const { audioPipeline } = core.state;
-
-    if (core.state.stopped || audioPipeline === null) {
-        return;
-    }
-
-    const arrivalMs = core.scope.performance.now();
-    const bytes = toBinaryBytes(data);
-
-    if (bytes === null) {
-        return;
-    }
-
-    const packet = decodeDhwaPacket(bytes);
-
-    if (packet !== null) {
-        audioPipeline.pushPacket(packet, arrivalMs);
-    }
-}
-
-/**
  * Track a binary audio channel and route its messages to the audio pipeline.
  * @param core - WebRTC session core.
  * @param channel - Local or remote audio DataChannel.
@@ -197,7 +170,12 @@ function attachAudioChannel(
     core.channels.add(channel);
     channel.binaryType = 'arraybuffer';
     channel.onmessage = (event): void => {
-        handleAudioMessage(core, event.data);
+        dispatchDhwaAudioData(
+            core.state.stopped,
+            core.state.audioPipeline,
+            () => core.scope.performance.now(),
+            event.data
+        );
     };
 }
 

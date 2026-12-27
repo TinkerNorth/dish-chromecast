@@ -28,10 +28,10 @@ import type {
 } from './types';
 
 /**
- * How long a video frame that is not complete is wanted. The lossy channel
- * resends what is lost for as long, and the reassembler waits for as long.
+ * How long an incomplete video frame on the unordered channel is wanted before
+ * the reassembler drops it and requests a keyframe.
  */
-export const FRAME_WANTED_MS = 80;
+export const FRAME_WANTED_MS = 30;
 
 export const MAX_DELAYED_VIDEO_FRAMES = 32;
 
@@ -80,6 +80,8 @@ export interface DcState {
     framesDecoded: number;
     framesDropped: number;
     frameWidth: number | null;
+    /** Whether 10-bit HDR10 (PQ/BT.2020) was negotiated or detected on frames. */
+    hdr10: boolean;
     /** The frame the next delta follows, while the chain holds. */
     lastFrameId: number;
     /** The latest frame lost since the last keyframe. */
@@ -142,11 +144,13 @@ export interface DcContext extends DcDeps {
  * Create the initial mutable state record for a WebCodecs DC session.
  * @param videoSyncDelayMs - Initial A/V sync delay applied to decoded video.
  * @param decoder - First VideoDecoder instance.
+ * @param hdr10 - Whether 10-bit HDR10 was requested on STREAM_START.
  * @returns Fresh DcState.
  */
 export function createDcState(
     videoSyncDelayMs: number,
-    decoder: StreamVideoDecoderLike
+    decoder: StreamVideoDecoderLike,
+    hdr10 = false
 ): DcState {
     return {
         chainBroken: true,
@@ -166,6 +170,7 @@ export function createDcState(
         framesDecoded: 0,
         framesDropped: 0,
         frameWidth: null,
+        hdr10,
         lastFrameId: 0,
         lostFrameId: null,
         observedFrameId: 0,

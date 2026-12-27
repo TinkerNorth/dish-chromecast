@@ -39,8 +39,6 @@ interface PendingFrameEntry {
     readonly chunks: (Uint8Array | undefined)[];
     readonly codec: number;
     readonly flags: number;
-    /** The whole frame, once it is complete and waits for an older one. */
-    frame: DhwcFrame | null;
     readonly frameId: number;
     readonly hostDrawMs: number;
     /** Whether its channel loses nothing: then it is late, but never lost. */
@@ -64,12 +62,17 @@ interface ReassemblerState {
     lastFrameId: number | null;
     readonly limit: number;
     readonly pending: Map<number, PendingFrameEntry>;
+    readonly scratch: (Uint8Array | undefined)[];
+    scratchCursor: number;
 }
 
 const EMPTY_DROPS: readonly DhwcDroppedFrame[] = Object.freeze([]);
 
 /** A keyframe of which no chunk came for longer than this stands still. */
 const ARRIVING_WITHIN_MS = 250;
+
+/** Reusable scratch slots cycling across released multi-chunk frames. */
+const SCRATCH_SLOTS = 8;
 
 /**
  * Tell whether a frame comes after the last one handed on, so that deltas
@@ -152,7 +155,7 @@ function dropPending(
     state.incompleteDropped += 1;
 
     if (isAwaited(state, entry.frameId)) {
-        state.drops.push(Object.freeze({ frameId: entry.frameId, reason }));
+        state.drops.push({ frameId: entry.frameId, reason });
     }
 }
 
@@ -179,7 +182,7 @@ function pruneExpiredFrames(state: ReassemblerState, nowMs: number): number {
 
     for (const entry of state.pending.values()) {
         if (
-            entry.frame === null &&
+            entry.receivedChunks < entry.chunkCount &&
             !entry.isReliable &&
             nowMs - entry.lastSeenMs >= state.ageLimitMs
         ) {
@@ -255,7 +258,6 @@ function findOrCreateEntry(
         chunks: new Array<Uint8Array | undefined>(message.chunkCount),
         codec: message.codec,
         flags: message.flags,
-        frame: null,
         frameId: message.frameId,
         hostDrawMs: message.hostDrawMs,
         isReliable,
@@ -289,28 +291,63 @@ function storeChunk(entry: PendingFrameEntry, message: DhwcChunkMessage): void {
 }
 
 /**
- * Concatenate a complete pending frame's chunks into one frozen frame.
- * @param entry - Pending frame entry with every chunk received.
- * @returns Frozen reassembled frame.
+ * Acquire a reusable scratch slice of at least size bytes from the bounded
+ * ring, growing the backing buffer geometrically when a larger frame arrives.
+ * @param state - Reassembler state owning the scratch ring.
+ * @param size - Payload byte length required.
+ * @returns Reusable Uint8Array view of exact byteLength size.
  */
-function mergeChunks(entry: PendingFrameEntry): DhwcFrame {
-    const merged = new Uint8Array(entry.totalBytes);
-    let offset = 0;
+function acquireScratch(state: ReassemblerState, size: number): Uint8Array {
+    const slot = state.scratchCursor;
 
-    for (let idx = 0; idx < entry.chunkCount; idx += 1) {
-        const chunk = expectDefined(entry.chunks[idx], `chunk ${idx}`);
+    state.scratchCursor = (slot + 1) % SCRATCH_SLOTS;
 
-        merged.set(chunk, offset);
-        offset += chunk.byteLength;
+    let buffer = state.scratch[slot];
+
+    if (buffer === undefined || buffer.byteLength < size) {
+        buffer = new Uint8Array(Math.max(size, (buffer?.byteLength ?? 0) * 2));
+        state.scratch[slot] = buffer;
     }
 
-    return Object.freeze({
+    return buffer.subarray(0, size);
+}
+
+/**
+ * Materialize a complete pending entry into a DhwcFrame, returning the single
+ * chunk zero-copy or concatenating multi-chunk payloads into a reusable
+ * scratch buffer without per-frame Object.freeze overhead.
+ * @param state - Reassembler state owning the scratch ring.
+ * @param entry - Pending frame entry with every chunk received.
+ * @returns Reassembled frame.
+ */
+function mergeChunks(
+    state: ReassemblerState,
+    entry: PendingFrameEntry
+): DhwcFrame {
+    let payload: Uint8Array;
+
+    if (entry.chunkCount === 1) {
+        payload = expectDefined(entry.chunks[0], 'chunk 0');
+    } else {
+        payload = acquireScratch(state, entry.totalBytes);
+
+        let offset = 0;
+
+        for (let idx = 0; idx < entry.chunkCount; idx += 1) {
+            const chunk = expectDefined(entry.chunks[idx], `chunk ${idx}`);
+
+            payload.set(chunk, offset);
+            offset += chunk.byteLength;
+        }
+    }
+
+    return {
         codec: entry.codec,
         flags: entry.flags,
         frameId: entry.frameId,
         hostDrawMs: entry.hostDrawMs,
-        payload: merged
-    });
+        payload
+    };
 }
 
 /**
@@ -318,22 +355,27 @@ function mergeChunks(entry: PendingFrameEntry): DhwcFrame {
  * does a keyframe, which outdates everything older. A delta waits while an
  * older frame is still arriving: it would be decoded against a missing one.
  * @param state - Reassembler state.
- * @param frame - Complete frame.
+ * @param flags - Frame flags.
+ * @param frameId - Frame id.
  * @returns True when it goes on, false when it waits.
  */
-function releases(state: ReassemblerState, frame: DhwcFrame): boolean {
-    if ((frame.flags & DHWC_FLAG.DESC) !== 0) {
+function releases(
+    state: ReassemblerState,
+    flags: number,
+    frameId: number
+): boolean {
+    if ((flags & DHWC_FLAG.DESC) !== 0) {
         return true;
     }
 
-    if ((frame.flags & DHWC_FLAG.KEY) !== 0) {
-        purgeOlderPending(state, frame.frameId);
+    if ((flags & DHWC_FLAG.KEY) !== 0) {
+        purgeOlderPending(state, frameId);
     } else if (state.pending.size > 0) {
         const oldest = findOldest(state, isAwaitedEntry);
 
         if (
             oldest !== undefined &&
-            serialDistance(oldest.frameId, frame.frameId) > 0
+            serialDistance(oldest.frameId, frameId) > 0
         ) {
             return false;
         }
@@ -342,9 +384,9 @@ function releases(state: ReassemblerState, frame: DhwcFrame): boolean {
     // One that was overtaken makes nothing older due again.
     if (
         state.lastFrameId === null ||
-        !isOvertaken(frame.frameId, state.lastFrameId)
+        !isOvertaken(frameId, state.lastFrameId)
     ) {
-        state.lastFrameId = frame.frameId;
+        state.lastFrameId = frameId;
     }
 
     return true;
@@ -352,12 +394,14 @@ function releases(state: ReassemblerState, frame: DhwcFrame): boolean {
 
 /**
  * Add one chunk, returning its frame once complete and due. Chunks whose count
- * disagrees with the frame's first chunk are ignored.
+ * disagrees with the frame's first chunk are ignored. Multi-chunk merges wait
+ * until the frame is actually released so parked frames never alias scratch
+ * buffers or waste copies when purged.
  * @param state - Reassembler state.
  * @param message - Decoded chunk message.
  * @param nowMs - Arrival time in milliseconds.
  * @param isReliable - Whether its channel loses nothing.
- * @returns Frozen frame, or null when it is incomplete or has to wait.
+ * @returns Reassembled frame, or null when it is incomplete or has to wait.
  */
 function pushChunk(
     state: ReassemblerState,
@@ -371,44 +415,41 @@ function pushChunk(
     }
 
     const key = message.frameId * 256 + message.flags;
-    let entry: PendingFrameEntry | null = null;
-    let frame: DhwcFrame;
 
-    if (message.chunkCount === 1) {
-        frame = Object.freeze({
+    if (
+        message.chunkCount === 1 &&
+        releases(state, message.flags, message.frameId)
+    ) {
+        state.pending.delete(key);
+
+        return {
             codec: message.codec,
             flags: message.flags,
             frameId: message.frameId,
             hostDrawMs: message.hostDrawMs,
             payload: message.payload
-        });
-    } else {
-        entry = findOrCreateEntry(state, key, message, isReliable);
-
-        if (entry.chunkCount !== message.chunkCount) {
-            return null;
-        }
-
-        entry.lastSeenMs = nowMs;
-        storeChunk(entry, message);
-
-        if (entry.receivedChunks < entry.chunkCount) {
-            return null;
-        }
-
-        frame = mergeChunks(entry);
+        };
     }
 
-    if (releases(state, frame)) {
-        state.pending.delete(key);
+    const entry = findOrCreateEntry(state, key, message, isReliable);
 
-        return frame;
+    if (entry.chunkCount !== message.chunkCount) {
+        return null;
     }
 
-    entry ??= findOrCreateEntry(state, key, message, isReliable);
-    entry.frame = frame;
+    entry.lastSeenMs = nowMs;
+    storeChunk(entry, message);
 
-    return null;
+    if (
+        entry.receivedChunks < entry.chunkCount ||
+        !releases(state, entry.flags, entry.frameId)
+    ) {
+        return null;
+    }
+
+    state.pending.delete(key);
+
+    return mergeChunks(state, entry);
 }
 
 /**
@@ -423,14 +464,14 @@ function takeNextFrame(state: ReassemblerState): DhwcFrame | null {
 
     const next = findOldest(state, isAwaitedEntry);
 
-    if (next === undefined || next.frame === null) {
+    if (next === undefined || next.receivedChunks < next.chunkCount) {
         return null;
     }
 
     state.pending.delete(next.key);
     state.lastFrameId = next.frameId;
 
-    return next.frame;
+    return mergeChunks(state, next);
 }
 
 /**
@@ -470,7 +511,7 @@ function hasArrivingKeyframe(
  */
 export function createFrameReassembler(
     maxPending = 32,
-    maxAgeMs = 80
+    maxAgeMs = 30
 ): DhwcFrameReassembler {
     const state: ReassemblerState = {
         ageLimitMs: Math.max(0, maxAgeMs),
@@ -478,14 +519,14 @@ export function createFrameReassembler(
         incompleteDropped: 0,
         lastFrameId: null,
         limit: Math.max(1, Math.floor(maxPending)),
-        pending: new Map<number, PendingFrameEntry>()
+        pending: new Map<number, PendingFrameEntry>(),
+        scratch: new Array<Uint8Array | undefined>(SCRATCH_SLOTS),
+        scratchCursor: 0
     };
 
     return Object.freeze({
         drainDrops: (): readonly DhwcDroppedFrame[] =>
-            state.drops.length === 0
-                ? EMPTY_DROPS
-                : Object.freeze(state.drops.splice(0)),
+            state.drops.length === 0 ? EMPTY_DROPS : state.drops.splice(0),
         droppedIncomplete: (): number => state.incompleteDropped,
         isKeyframeArriving: (lostId: number | null, nowMs: number): boolean =>
             hasArrivingKeyframe(state, lostId, nowMs),

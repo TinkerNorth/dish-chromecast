@@ -1,6 +1,5 @@
-import { isRecord, readOwn } from './protocol';
+import { expectDefined, isRecord, readOwn } from './report';
 import { roundOrNull } from './rollingStats';
-import { expectDefined } from './report';
 
 export interface StatsReportLike {
     readonly forEach: (callback: (value: unknown) => void) => void;
@@ -173,16 +172,18 @@ interface CumulativeRateStep {
  * Resets cleanly to null when either counter is missing or moves backwards.
  * @param currTotal - Current cumulative numerator.
  * @param currCount - Current cumulative denominator.
- * @param previous - Previous counter pair and rate from the cursor.
+ * @param prevTotal - Previous cumulative numerator, or null.
+ * @param prevCount - Previous cumulative denominator, or null.
+ * @param prevRate - Last computed per-unit rate, or null.
  * @returns Updated counter pair and rounded rate.
  */
 function stepCumulativeRate(
     currTotal: number | null,
     currCount: number | null,
-    previous: CumulativeRateStep
+    prevTotal: number | null,
+    prevCount: number | null,
+    prevRate: number | null
 ): CumulativeRateStep {
-    const { count: prevCount, rate: prevRate, total: prevTotal } = previous;
-
     if (
         currTotal === null ||
         currCount === null ||
@@ -211,12 +212,6 @@ function stepCumulativeRate(
         total: currTotal
     };
 }
-
-const NO_PREVIOUS_STEP: CumulativeRateStep = Object.freeze({
-    count: null,
-    rate: null,
-    total: null
-});
 
 type StatsRecord = Readonly<Record<string, unknown>>;
 
@@ -249,48 +244,6 @@ function recordInboundRtp(found: FoundReports, raw: StatsRecord): void {
 }
 
 /**
- * Record a Chrome 90 legacy remote video track report.
- * @param found - Scratch record being filled.
- * @param raw - Track stats report.
- */
-function recordLegacyTrack(found: FoundReports, raw: StatsRecord): void {
-    if (raw['kind'] === 'video' && raw['remoteSource'] === true) {
-        found.legacyTrack = raw;
-    }
-}
-
-/**
- * Record the transport's selected candidate pair id when present.
- * @param found - Scratch record being filled.
- * @param raw - Transport stats report.
- */
-function recordTransport(found: FoundReports, raw: StatsRecord): void {
-    const pairId = readString(raw, 'selectedCandidatePairId');
-
-    if (pairId !== null) {
-        found.selectedPairId = pairId;
-    }
-}
-
-/**
- * Record a nominated or succeeded candidate pair, preferring nominated pairs
- * over the first succeeded one.
- * @param found - Scratch record being filled.
- * @param raw - Candidate-pair stats report.
- */
-function recordCandidatePair(found: FoundReports, raw: StatsRecord): void {
-    const nominated = raw['nominated'] === true;
-
-    if (!nominated && raw['state'] !== 'succeeded') {
-        return;
-    }
-
-    if (found.activePair === null || nominated) {
-        found.activePair = raw;
-    }
-}
-
-/**
  * Classify one RTCStatsReport entry into the scratch record.
  * @param found - Scratch record being filled.
  * @param raw - Stats report entry of unknown shape.
@@ -305,13 +258,26 @@ function classifyStatsEntry(found: FoundReports, raw: unknown): void {
     if (type === 'inbound-rtp') {
         recordInboundRtp(found, raw);
     } else if (type === 'track') {
-        recordLegacyTrack(found, raw);
+        if (raw['kind'] === 'video' && raw['remoteSource'] === true) {
+            found.legacyTrack = raw;
+        }
     } else if (type === 'media-playout') {
         found.mediaPlayout = raw;
     } else if (type === 'transport') {
-        recordTransport(found, raw);
+        const pairId = readString(raw, 'selectedCandidatePairId');
+
+        if (pairId !== null) {
+            found.selectedPairId = pairId;
+        }
     } else if (type === 'candidate-pair') {
-        recordCandidatePair(found, raw);
+        const nominated = raw['nominated'] === true;
+
+        if (
+            (nominated || raw['state'] === 'succeeded') &&
+            (found.activePair === null || nominated)
+        ) {
+            found.activePair = raw;
+        }
     }
 }
 
@@ -396,68 +362,45 @@ interface AudioExtraction {
     readonly cursor: WebRtcAudioCursor | null;
 }
 
-const NO_AUDIO: AudioExtraction = Object.freeze({
+const NO_AUDIO: AudioExtraction = {
     audioJbDelayMs: null,
     audioJbMinDelayMs: null,
     audioPlayoutDelayMs: null,
     cursor: null
-});
-
-interface AudioPreviousSteps {
-    readonly jb: CumulativeRateStep;
-    readonly jbMin: CumulativeRateStep;
-    readonly playout: CumulativeRateStep;
-}
+};
 
 /**
- * Build a cumulative counter step record from nullable fields.
- * @param total - Cumulative numerator.
- * @param count - Cumulative denominator.
- * @param rate - Last computed per-unit rate.
- * @returns CumulativeRateStep.
+ * Advance one cumulative counter pair reading previous fields from a cursor
+ * record (or null on the first stats sample).
+ * @param currTotal - Current cumulative numerator.
+ * @param currCount - Current cumulative denominator.
+ * @param prev - Previous cursor record, or null.
+ * @param totalKey - Previous numerator key on prev.
+ * @param countKey - Previous denominator key on prev.
+ * @param rateKey - Previous rate key on prev.
+ * @returns Updated counter pair and rounded rate.
  */
-function makeStep(
-    total: number | null,
-    count: number | null,
-    rate: number | null
+function stepFromCursor<
+    K1 extends string,
+    K2 extends string,
+    K3 extends string
+>(
+    currTotal: number | null,
+    currCount: number | null,
+    prev: Readonly<Record<K1 | K2 | K3, number | null>> | null,
+    totalKey: K1,
+    countKey: K2,
+    rateKey: K3
 ): CumulativeRateStep {
-    return { count, rate, total };
-}
-
-/**
- * Unpack the previous audio cursor into its three counter steps. Both jitter
- * buffer counters share the emitted-count denominator.
- * @param prevAudio - Previous audio cursor, or null.
- * @returns Previous jitter-buffer, minimum-delay and playout steps.
- */
-function previousAudioSteps(
-    prevAudio: WebRtcAudioCursor | null
-): AudioPreviousSteps {
-    if (prevAudio === null) {
-        return {
-            jb: NO_PREVIOUS_STEP,
-            jbMin: NO_PREVIOUS_STEP,
-            playout: NO_PREVIOUS_STEP
-        };
-    }
-
-    return {
-        jb: makeStep(
-            prevAudio.jbDelay,
-            prevAudio.jbEmitted,
-            prevAudio.lastAudioJbDelayMs
-        ),
-        jbMin: makeStep(
-            prevAudio.jbMinDelay,
-            prevAudio.jbEmitted,
-            prevAudio.lastAudioJbMinDelayMs
-        ),
-        playout: makeStep(
-            prevAudio.playoutDelay,
-            prevAudio.playoutSamples,
-            prevAudio.lastAudioPlayoutDelayMs
-        )
-    };
+    return prev === null
+        ? { count: currCount, rate: null, total: currTotal }
+        : stepCumulativeRate(
+              currTotal,
+              currCount,
+              prev[totalKey],
+              prev[countKey],
+              prev[rateKey]
+          );
 }
 
 /**
@@ -476,22 +419,30 @@ function extractAudio(
         return NO_AUDIO;
     }
 
-    const previous = previousAudioSteps(prevAudio);
     const audioEmitted = readNumber(inboundAudio, 'jitterBufferEmittedCount');
-    const jbStep = stepCumulativeRate(
+    const jbStep = stepFromCursor(
         readNumber(inboundAudio, 'jitterBufferDelay'),
         audioEmitted,
-        previous.jb
+        prevAudio,
+        'jbDelay',
+        'jbEmitted',
+        'lastAudioJbDelayMs'
     );
-    const jbMinStep = stepCumulativeRate(
+    const jbMinStep = stepFromCursor(
         readNumber(inboundAudio, 'jitterBufferMinimumDelay'),
         audioEmitted,
-        previous.jbMin
+        prevAudio,
+        'jbMinDelay',
+        'jbEmitted',
+        'lastAudioJbMinDelayMs'
     );
-    const playoutStep = stepCumulativeRate(
+    const playoutStep = stepFromCursor(
         readNumber(mediaPlayout, 'totalPlayoutDelay'),
         readNumber(mediaPlayout, 'totalSamplesCount'),
-        previous.playout
+        prevAudio,
+        'playoutDelay',
+        'playoutSamples',
+        'lastAudioPlayoutDelayMs'
     );
 
     return {
@@ -518,36 +469,6 @@ interface VideoSteps {
 }
 
 /**
- * Unpack the previous stats cursor into its three video counter steps. Decode
- * and processing counters share the decoded-frame denominator.
- * @param prev - Previous stats cursor, or null.
- * @returns Previous decode, jitter-buffer and processing steps.
- */
-function previousVideoSteps(prev: WebRtcStatsCursor | null): VideoSteps {
-    if (prev === null) {
-        return {
-            decode: NO_PREVIOUS_STEP,
-            jb: NO_PREVIOUS_STEP,
-            proc: NO_PREVIOUS_STEP
-        };
-    }
-
-    return {
-        decode: makeStep(
-            prev.totalDecode,
-            prev.framesDecoded,
-            prev.lastDecodeMs
-        ),
-        jb: makeStep(prev.jbDelay, prev.jbEmitted, prev.lastJbDelayMs),
-        proc: makeStep(
-            prev.totalProc,
-            prev.framesDecoded,
-            prev.lastProcessingDelayMs
-        )
-    };
-}
-
-/**
  * Advance the video jitter-buffer, decode and processing-delay counters.
  * @param inboundVideo - Inbound video stats report, or null.
  * @param legacyTrack - Legacy remote track stats report, or null.
@@ -559,24 +480,32 @@ function stepVideoCounters(
     legacyTrack: StatsRecord | null,
     prev: WebRtcStatsCursor | null
 ): VideoSteps {
-    const previous = previousVideoSteps(prev);
     const framesDecoded = pickNum(inboundVideo, legacyTrack, 'framesDecoded');
 
     return {
-        decode: stepCumulativeRate(
+        decode: stepFromCursor(
             pickNum(inboundVideo, legacyTrack, 'totalDecodeTime'),
             framesDecoded,
-            previous.decode
+            prev,
+            'totalDecode',
+            'framesDecoded',
+            'lastDecodeMs'
         ),
-        jb: stepCumulativeRate(
+        jb: stepFromCursor(
             pickNum(inboundVideo, legacyTrack, 'jitterBufferDelay'),
             pickNum(inboundVideo, legacyTrack, 'jitterBufferEmittedCount'),
-            previous.jb
+            prev,
+            'jbDelay',
+            'jbEmitted',
+            'lastJbDelayMs'
         ),
-        proc: stepCumulativeRate(
+        proc: stepFromCursor(
             pickNum(inboundVideo, legacyTrack, 'totalProcessingDelay'),
             framesDecoded,
-            previous.proc
+            prev,
+            'totalProc',
+            'framesDecoded',
+            'lastProcessingDelayMs'
         )
     };
 }
@@ -688,11 +617,11 @@ export function parseMetaChannelMessage(
             return null;
         }
 
-        return Object.freeze({
+        return {
             senderNowMs,
             t: 'pong',
             t0
-        });
+        };
     }
 
     if (kind === 'frame') {
@@ -708,11 +637,11 @@ export function parseMetaChannelMessage(
                 ? rtpTsRaw >>> 0
                 : null;
 
-        return Object.freeze({
+        return {
             drawMs,
             rtpTs,
             t: 'frame'
-        });
+        };
     }
 
     return null;

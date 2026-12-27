@@ -26,12 +26,12 @@ import {
 const INACTIVE_SESSION = 'unknown or inactive stream session';
 const NOT_OWNER = 'stream is owned by another sender';
 
-const STOP_STREAM_EFFECTS: readonly ReceiverEffect[] = Object.freeze([
+const STOP_STREAM_EFFECTS: readonly ReceiverEffect[] = [
     { type: 'StopOverlay' },
     clearTimer('stall'),
     clearTimer('start'),
     { type: 'StopStream' }
-]);
+];
 
 /**
  * Build the refusal for a command from a sender other than the owner of the
@@ -190,6 +190,7 @@ export function reduceStreamStart(
             session: Object.freeze({
                 captureStrategy: command.captureStrategy,
                 generation,
+                hdr10: command.hdr10,
                 mode: command.mode,
                 overlay: command.overlay,
                 ownerId: senderId,
@@ -309,6 +310,7 @@ function startOverlayEffect(
     return {
         captureStrategy: session.captureStrategy,
         generation: session.generation,
+        hdr10: session.hdr10,
         mode,
         type: 'StartOverlay'
     };

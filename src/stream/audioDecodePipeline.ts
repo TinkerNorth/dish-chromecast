@@ -504,29 +504,21 @@ function recordExplicitDescription(
     packet: DhwaPacket
 ): void {
     const configured = state.configuredDescription;
-
-    if (
+    const same =
         configured !== null &&
         matchesConfigured(state, packet) &&
-        bytesEqual(configured, packet.payload)
-    ) {
-        state.explicitDescription = {
-            channels: packet.channels,
-            codec: packet.codec,
-            description: configured,
-            sampleRate: packet.sampleRate
-        };
-
-        return;
-    }
+        bytesEqual(configured, packet.payload);
 
     state.explicitDescription = {
         channels: packet.channels,
         codec: packet.codec,
-        description: new Uint8Array(packet.payload),
+        description: same ? configured : new Uint8Array(packet.payload),
         sampleRate: packet.sampleRate
     };
-    state.configuredCodec = 0;
+
+    if (!same) {
+        state.configuredCodec = 0;
+    }
 }
 
 /**

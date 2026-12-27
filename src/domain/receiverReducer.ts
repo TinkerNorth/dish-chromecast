@@ -9,6 +9,7 @@ import {
     armLeaveTimer,
     clearTimer,
     isWorkEvent,
+    NO_WAITERS,
     reduction,
     withState,
     type ReceiverEffect,
@@ -57,7 +58,7 @@ function shutDown(
             cachedReport: null,
             lifecycle: 'stopped',
             probe: 'idle',
-            probeWaiters: Object.freeze([])
+            probeWaiters: NO_WAITERS
         }),
         null
     );

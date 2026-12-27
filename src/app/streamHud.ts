@@ -18,7 +18,8 @@ export interface StreamHudPort {
     readonly start: (
         mode: HudMode,
         isCurrent: () => boolean,
-        captureStrategy?: CaptureStrategy | null
+        captureStrategy?: CaptureStrategy | null,
+        hdr10?: boolean
     ) => void;
     readonly stop: () => void;
 }
@@ -37,6 +38,7 @@ export interface StreamHudDependencies {
 
 interface HudRun {
     readonly captureStrategy: CaptureStrategy | null;
+    readonly hdr10: boolean;
     readonly id: number;
     readonly isCurrent: () => boolean;
     readonly mode: HudMode;
@@ -105,7 +107,8 @@ async function refresh(
         run.mode,
         snapshot,
         elapsedMs(),
-        run.captureStrategy
+        run.captureStrategy,
+        run.hdr10
     );
 
     deps.overlay.render(model);
@@ -138,11 +141,13 @@ export function createStreamHud(deps: StreamHudDependencies): StreamHudPort {
         start: (
             mode: HudMode,
             isCurrent: () => boolean,
-            captureStrategy: CaptureStrategy | null = null
+            captureStrategy: CaptureStrategy | null = null,
+            hdr10 = false
         ): void => {
             stop();
             void refresh(deps, state, {
                 captureStrategy,
+                hdr10,
                 id: state.runId,
                 isCurrent,
                 mode,

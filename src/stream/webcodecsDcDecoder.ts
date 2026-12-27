@@ -90,6 +90,13 @@ function handleDecoderOutput(
         ctx.state.frameHeight = frame.displayHeight;
     }
 
+    if (
+        frame.colorSpace?.transfer === 'pq' ||
+        frame.colorSpace?.primaries === 'bt2020'
+    ) {
+        ctx.state.hdr10 = true;
+    }
+
     ctx.decodeFpsWindow.push(decodeDoneMs);
     ctx.state.framesDecoded += 1;
     ctx.state.configFailures = 0;
@@ -206,7 +213,8 @@ export function createDcContext(deps: DcDeps): DcContext {
         ),
         state: createDcState(
             deps.request.videoSyncDelayMs,
-            spawnDecoder(deps.VideoDecoderCtor, decoderEvents)
+            spawnDecoder(deps.VideoDecoderCtor, decoderEvents),
+            deps.request.hdr10 === true
         ),
         videoTimestampAnchor: createMonotonicTimestampAnchor()
     };
