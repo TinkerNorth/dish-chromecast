@@ -15,8 +15,6 @@ const WEBAUDIO_MAX_ACTIVE_SOURCES = 16;
 const WEBAUDIO_MAX_LEAD_SEC = 0.12;
 const WEBAUDIO_MIN_LEAD_SEC = 0.005;
 const WEBAUDIO_TARGET_LEAD_SEC = 0.025;
-const WEBAUDIO_BATCH_SEC = 0.02;
-const WEBAUDIO_FLUSH_CUSHION_SEC = 0.015;
 const DRIFT_MAX_ADJ = 0.005;
 const DRIFT_KP = 0.1;
 const DRIFT_KI = 0.02;
@@ -128,84 +126,6 @@ async function resumeContext(
     }
 }
 
-/**
- * Copy all planes of an AudioData frame into a pooled AudioBuffer at offset.
- * @param audioData - Source decoded AudioData.
- * @param buffer - Target pooled AudioBuffer.
- * @param offset - Starting sample frame offset inside buffer.
- * @param copyOptions - Cached per-channel f32-planar copy options.
- */
-function copyIntoBuffer(
-    audioData: StreamAudioDataLike,
-    buffer: StreamAudioBufferLike,
-    offset: number,
-    copyOptions: readonly StreamAudioDataCopyOptionsLike[]
-): void {
-    const { numberOfChannels, numberOfFrames } = audioData;
-
-    for (let ch = 0; ch < numberOfChannels; ch += 1) {
-        audioData.copyTo(
-            buffer.getChannelData(ch).subarray(offset, offset + numberOfFrames),
-            expectDefined(copyOptions[ch], 'copy')
-        );
-    }
-}
-
-/**
- * Create, wire and start one AudioBufferSourceNode with fractional
- * playbackRate, scheduling a partial-buffer duration when staged frames do not
- * fill the entire pooled AudioBuffer.
- * @param ctx - Owning AudioContext.
- * @param buffer - AudioBuffer containing PCM frames.
- * @param frames - Valid sample frames staged at the start of buffer.
- * @param when - Scheduled AudioContext start time in seconds.
- * @param rate - Fractional playbackRate multiplier.
- * @param onEnded - Shared source onended handler.
- * @returns Started AudioBufferSourceNode.
- */
-function startBufferSource(
-    ctx: StreamAudioContextLike,
-    buffer: StreamAudioBufferLike,
-    frames: number,
-    when: number,
-    rate: number,
-    onEnded: (this: StreamAudioBufferSourceNodeLike) => void
-): StreamAudioBufferSourceNodeLike {
-    const source = ctx.createBufferSource();
-
-    source.buffer = buffer;
-    source.playbackRate.value = rate;
-    source.connect(ctx.destination);
-    source.onended = onEnded;
-
-    if (frames < buffer.length) {
-        source.start(when, 0, frames / (buffer.sampleRate * rate));
-    } else {
-        source.start(when);
-    }
-
-    return source;
-}
-
-/**
- * Check whether an AudioData frame fits into the currently staged buffer.
- * @param buffer - Active staged buffer.
- * @param stagedFrames - Frames already written into buffer.
- * @param audioData - Incoming decoded AudioData frame.
- * @returns True when channel count, sample rate and remaining capacity match.
- */
-function fitsStagedBuffer(
-    buffer: StreamAudioBufferLike,
-    stagedFrames: number,
-    audioData: StreamAudioDataLike
-): boolean {
-    return (
-        buffer.numberOfChannels === audioData.numberOfChannels &&
-        buffer.sampleRate === audioData.sampleRate &&
-        stagedFrames + audioData.numberOfFrames <= buffer.length
-    );
-}
-
 interface AudioBufferPool {
     readonly acquire: (
         channels: number,
@@ -217,8 +137,9 @@ interface AudioBufferPool {
 }
 
 /**
- * Create a bounded single-format AudioBuffer free-list so steady-state Web
- * Audio playback reuses buffers instead of allocating on every audio packet.
+ * Create a bounded exact-format AudioBuffer free-list so steady-state Web
+ * Audio playback reuses exact-length buffers without allocating per packet or
+ * introducing partial-buffer batching latency.
  * @param ctx - Owning AudioContext.
  * @returns Acquire, clear and release operations.
  */
@@ -234,26 +155,18 @@ function createBufferPool(ctx: StreamAudioContextLike): AudioBufferPool {
             frames: number,
             sampleRate: number
         ): StreamAudioBufferLike => {
-            const batchFrames = Math.max(
-                frames,
-                Math.round(sampleRate * WEBAUDIO_BATCH_SEC)
-            );
-
             if (
                 poolChannels !== channels ||
-                poolFrames !== batchFrames ||
+                poolFrames !== frames ||
                 poolRate !== sampleRate
             ) {
                 free.length = 0;
                 poolChannels = channels;
-                poolFrames = batchFrames;
+                poolFrames = frames;
                 poolRate = sampleRate;
             }
 
-            return (
-                free.pop() ??
-                ctx.createBuffer(channels, batchFrames, sampleRate)
-            );
+            return free.pop() ?? ctx.createBuffer(channels, frames, sampleRate);
         },
         clear: (): void => {
             free.length = 0;
@@ -271,52 +184,91 @@ function createBufferPool(ctx: StreamAudioContextLike): AudioBufferPool {
     };
 }
 
-interface AudioBatchScheduler {
-    readonly clear: () => void;
-    readonly enqueue: (audioData: StreamAudioDataLike, now: number) => void;
+/**
+ * Copy PCM frames into an exact-sized pooled buffer and schedule a
+ * BufferSourceNode with fractional playbackRate.
+ * @param ctx - Owning AudioContext.
+ * @param audioData - Source decoded AudioData.
+ * @param buffer - Exact-length pooled AudioBuffer.
+ * @param copyOptions - Cached per-channel f32-planar copy options.
+ * @param when - Scheduled AudioContext start time in seconds.
+ * @param rate - Fractional playbackRate multiplier.
+ * @returns Started AudioBufferSourceNode.
+ */
+function scheduleSource(
+    ctx: StreamAudioContextLike,
+    audioData: StreamAudioDataLike,
+    buffer: StreamAudioBufferLike,
+    copyOptions: readonly StreamAudioDataCopyOptionsLike[],
+    when: number,
+    rate: number
+): StreamAudioBufferSourceNodeLike {
+    for (let ch = 0; ch < audioData.numberOfChannels; ch += 1) {
+        audioData.copyTo(
+            buffer.getChannelData(ch),
+            expectDefined(copyOptions[ch], 'copy')
+        );
+    }
+
+    const source = ctx.createBufferSource();
+
+    source.buffer = buffer;
+    source.playbackRate.value = rate;
+    source.connect(ctx.destination);
+    source.start(when);
+
+    return source;
 }
 
 /**
- * Create the drift-controlled packet batcher that coalesces sub-20 ms packets
- * when playback cushion is healthy and smoothly servos playbackRate within
- * +/-0.5% to prevent clock-drift creep.
+ * Create the PI clock-drift packet scheduler that enforces lead/source bounds,
+ * copies PCM directly into exact-sized pooled buffers and servos playbackRate
+ * within +/-0.5%.
  * @param ctx - Owning AudioContext.
  * @param active - Live source set.
- * @param pool - Single-format AudioBuffer pool.
- * @param copyOptions - Cached f32-planar copy option table.
+ * @param pool - Exact-sized AudioBuffer pool.
+ * @param copyOptions - Cached per-channel f32-planar copy options.
  * @param onEnded - Shared source onended handler.
- * @param onDrop - Callback recording a backpressure drop.
- * @returns AudioBatchScheduler.
+ * @returns Returns false when backpressure dropped the packet.
  */
-function createAudioBatchScheduler(
+function createAudioScheduler(
     ctx: StreamAudioContextLike,
     active: Set<StreamAudioBufferSourceNodeLike>,
     pool: AudioBufferPool,
     copyOptions: readonly StreamAudioDataCopyOptionsLike[],
-    onEnded: (this: StreamAudioBufferSourceNodeLike) => void,
-    onDrop: () => void
-): AudioBatchScheduler {
+    onEnded: (this: StreamAudioBufferSourceNodeLike) => void
+): (audioData: StreamAudioDataLike, now: number) => boolean {
     let driftIntegral = 0;
     let nextPlayTime = 0;
-    let stagedBuffer: StreamAudioBufferLike | null = null;
-    let stagedFrames = 0;
 
-    const flush = (now: number, buffer: StreamAudioBufferLike): void => {
-        const frames = stagedFrames;
+    return (audioData: StreamAudioDataLike, now: number): boolean => {
+        if (
+            active.size >= WEBAUDIO_MAX_ACTIVE_SOURCES ||
+            nextPlayTime > now + WEBAUDIO_MAX_LEAD_SEC
+        ) {
+            if (active.size === 0) {
+                nextPlayTime = now + WEBAUDIO_TARGET_LEAD_SEC;
+                driftIntegral = 0;
+            }
 
-        stagedBuffer = null;
-        stagedFrames = 0;
+            return false;
+        }
 
         if (nextPlayTime < now + WEBAUDIO_MIN_LEAD_SEC) {
             nextPlayTime = now + WEBAUDIO_TARGET_LEAD_SEC;
             driftIntegral = 0;
         }
 
-        const playDuration = frames / buffer.sampleRate;
+        const { numberOfChannels, numberOfFrames, sampleRate } = audioData;
+        const buffer = pool.acquire(
+            numberOfChannels,
+            numberOfFrames,
+            sampleRate
+        );
         const error = nextPlayTime - now - WEBAUDIO_TARGET_LEAD_SEC;
 
         driftIntegral = clampSym(
-            driftIntegral + error * playDuration,
+            driftIntegral + error * buffer.duration,
             DRIFT_INTEGRAL_MAX
         );
 
@@ -326,67 +278,28 @@ function createAudioBatchScheduler(
                 DRIFT_KP * error + DRIFT_KI * driftIntegral,
                 DRIFT_MAX_ADJ
             );
-
-        active.add(
-            startBufferSource(ctx, buffer, frames, nextPlayTime, rate, onEnded)
+        const source = scheduleSource(
+            ctx,
+            audioData,
+            buffer,
+            copyOptions,
+            nextPlayTime,
+            rate
         );
-        nextPlayTime += playDuration / rate;
-    };
 
-    return {
-        clear: (): void => {
-            stagedBuffer = null;
-            stagedFrames = 0;
-        },
-        enqueue: (audioData: StreamAudioDataLike, now: number): void => {
-            if (
-                stagedBuffer !== null &&
-                !fitsStagedBuffer(stagedBuffer, stagedFrames, audioData)
-            ) {
-                flush(now, stagedBuffer);
-            }
+        source.onended = onEnded;
+        active.add(source);
+        nextPlayTime += buffer.duration / rate;
 
-            if (stagedBuffer === null) {
-                if (
-                    active.size >= WEBAUDIO_MAX_ACTIVE_SOURCES ||
-                    nextPlayTime > now + WEBAUDIO_MAX_LEAD_SEC
-                ) {
-                    onDrop();
-
-                    if (active.size === 0) {
-                        nextPlayTime = now + WEBAUDIO_TARGET_LEAD_SEC;
-                        driftIntegral = 0;
-                    }
-
-                    return;
-                }
-
-                stagedBuffer = pool.acquire(
-                    audioData.numberOfChannels,
-                    audioData.numberOfFrames,
-                    audioData.sampleRate
-                );
-                stagedFrames = 0;
-            }
-
-            copyIntoBuffer(audioData, stagedBuffer, stagedFrames, copyOptions);
-            stagedFrames += audioData.numberOfFrames;
-
-            if (
-                stagedFrames >= stagedBuffer.length ||
-                nextPlayTime - now <= WEBAUDIO_FLUSH_CUSHION_SEC
-            ) {
-                flush(now, stagedBuffer);
-            }
-        }
+        return true;
     };
 }
 
 /**
- * Create a Web Audio API AudioContext audio sink with smooth PI clock-drift
- * playbackRate resampling (+/-0.5%), sub-20 ms packet coalescing to reduce
- * AudioBufferSourceNode churn, pooled AudioBuffers and safe maxChannelCount
- * clamping.
+ * Create a Web Audio API AudioContext audio sink with exact-sized pooled
+ * AudioBuffers (zero batching delay, zero per-channel subarray allocation),
+ * smooth PI clock-drift playbackRate resampling (+/-0.5%) and safe
+ * maxChannelCount clamping.
  * @param scope - Injected browser scope.
  * @returns Frozen StreamAudioSink backed by AudioContext.
  */
@@ -403,9 +316,12 @@ export function createWebAudioSink(scope: StreamScope): StreamAudioSink {
     let destroyed = false;
     let dropped = 0;
     let resuming = false;
+    const clearResuming = (): void => {
+        resuming = false;
+    };
 
     /**
-     * Shared onended handler returning buffers to the free-list.
+     * Shared onended handler returning exact-sized buffers to the free-list.
      */
     function onSourceEnded(this: StreamAudioBufferSourceNodeLike): void {
         active.delete(this);
@@ -419,15 +335,12 @@ export function createWebAudioSink(scope: StreamScope): StreamAudioSink {
         }
     }
 
-    const scheduler = createAudioBatchScheduler(
+    const schedule = createAudioScheduler(
         ctx,
         active,
         pool,
         copyOptions,
-        onSourceEnded,
-        () => {
-            dropped += 1;
-        }
+        onSourceEnded
     );
 
     const play = (audioData: StreamAudioDataLike): void => {
@@ -438,9 +351,7 @@ export function createWebAudioSink(scope: StreamScope): StreamAudioSink {
         if (ctx.state === 'suspended') {
             if (!resuming) {
                 resuming = true;
-                void resumeContext(ctx, () => {
-                    resuming = false;
-                });
+                void resumeContext(ctx, clearResuming);
             }
 
             dropped += 1;
@@ -448,22 +359,22 @@ export function createWebAudioSink(scope: StreamScope): StreamAudioSink {
             return;
         }
 
-        if (
-            audioData.numberOfChannels <= 0 ||
-            audioData.numberOfFrames <= 0 ||
-            audioData.sampleRate <= 0
-        ) {
+        const { numberOfChannels, numberOfFrames, sampleRate } = audioData;
+
+        if (numberOfChannels <= 0 || numberOfFrames <= 0 || sampleRate <= 0) {
             dropped += 1;
 
             return;
         }
 
-        if (audioData.numberOfChannels !== configuredChannels) {
-            configuredChannels = audioData.numberOfChannels;
+        if (numberOfChannels !== configuredChannels) {
+            configuredChannels = numberOfChannels;
             syncDestinationChannels(ctx, copyOptions, configuredChannels);
         }
 
-        scheduler.enqueue(audioData, ctx.currentTime);
+        if (!schedule(audioData, ctx.currentTime)) {
+            dropped += 1;
+        }
     };
 
     return Object.freeze({
@@ -473,13 +384,8 @@ export function createWebAudioSink(scope: StreamScope): StreamAudioSink {
             }
 
             destroyed = true;
-            scheduler.clear();
             pool.clear();
-
-            for (const source of active) {
-                releaseSource(source);
-            }
-
+            active.forEach(releaseSource);
             active.clear();
             void closeContext(ctx);
         },

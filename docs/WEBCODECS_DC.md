@@ -181,7 +181,7 @@ The receiver sees that a frame is lost by the gap before the next one. When the 
 | `reassembly-timeout` | A part of a frame came on a channel that can lose messages, and no more of it for 30 ms                     | Nothing, unless it comes with every change of scene: those go on `video`     |
 | `incomplete-frame`   | 32 frames waited for one that did not come whole                                                            | It does not wait for older frames to leave, or did not finish one on `video` |
 | `decoder-error`      | The decoder failed, or refused a frame                                                                      | If it comes again and again, a frame, a description or a number is wrong     |
-| `decoder-backlog`    | Two or more frames waited for the decoder for 120 ms, or 6 at once                                          | It sends more frames a second than this TV decodes                           |
+| `decoder-backlog`    | Four or more frames waited for the decoder for 350 ms, or 28 at once                                        | It sends more frames a second than this TV decodes                           |
 
 - **How often:** at once, and then about every 250 ms until a keyframe begins to arrive. While its chunks keep coming nothing is asked for. If none comes for 250 ms, the receiver asks again.
 - **`frameId`** is the newest frame that could not be shown, or `null` when it is no single one.

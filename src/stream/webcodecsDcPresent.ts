@@ -8,6 +8,25 @@ import {
 import type { StreamVideoFrameLike } from './types';
 
 /**
+ * Start or stop the rAF loop so immediate mode with zero sync delay never
+ * burns 60/120 Hz JS wakeups once presentation no longer needs rAF.
+ * @param ctx - Session context.
+ */
+export function syncRafLoop(ctx: DcContext): void {
+    if (
+        ctx.request.present === 'raf' ||
+        ctx.state.videoSyncDelayMs > 0 ||
+        (ctx.renderer.kind === 'mstg' && !ctx.state.rendered)
+    ) {
+        ctx.rafTracker.start(() => {
+            presentOnAnimationFrame(ctx);
+        });
+    } else {
+        ctx.rafTracker.stop();
+    }
+}
+
+/**
  * Report the first picture once it is on the screen.
  * @param ctx - Session context.
  */
@@ -17,6 +36,7 @@ function reportFirstPicture(ctx: DcContext): void {
     }
 
     ctx.state.rendered = true;
+    syncRafLoop(ctx);
     ctx.request.onRendering();
     ctx.health.repeatStall();
 }
@@ -249,4 +269,6 @@ export function applySyncDelay(ctx: DcContext, nextDelayMs: number): void {
             Number.POSITIVE_INFINITY
         );
     }
+
+    syncRafLoop(ctx);
 }

@@ -160,8 +160,8 @@ describe('createWebAudioSink', () => {
 
         capCtx?.setCurrentTime(0);
 
-        // 5 ms packets coalesce into 20 ms pooled buffers once playback cushion > 15 ms,
-        // cutting AudioBufferSourceNode churn by ~3x while still capping active sources at 16.
+        // Every 5 ms packet plays immediately without batching delay, and the 17th concurrent
+        // live source is dropped at WEBAUDIO_MAX_ACTIVE_SOURCES (16) before acquiring a buffer.
         for (let idx = 0; idx < 17; idx += 1) {
             capSink.play(
                 createFakeAudioData(idx * 5000, {
@@ -171,8 +171,9 @@ describe('createWebAudioSink', () => {
             );
         }
 
-        expect(capCtx?.sources.length).toBeLessThan(8);
-        expect(capSink.droppedCount()).toBe(0);
+        expect(capCtx?.sources).toHaveLength(16);
+        expect(capCtx?.createdBuffers).toHaveLength(16);
+        expect(capSink.droppedCount()).toBe(1);
 
         // When cushion stays low (advancing currentTime near nextPlayTime), each packet flushes
         // and the 17th concurrent live source is dropped at WEBAUDIO_MAX_ACTIVE_SOURCES (16).
@@ -456,15 +457,14 @@ describe('createWebAudioSink', () => {
         negSink.destroy();
     });
 
-    test('coalesces 5 ms packets when cushion is healthy and flushes partial buffers on format change or low cushion', () => {
+    test('plays 5 ms and 10 ms packets immediately with exact-sized buffers, direct channel copies and rate-accurate scheduling without double-dividing duration', () => {
         const env = createFakeStreamEnv();
         const sink = createWebAudioSink(env.scope);
         const ctx = env.audioContexts[0];
 
         ctx?.setCurrentTime(1.0);
 
-        // First 5 ms packet arrives with zero cushion -> flushes immediately as a partial buffer
-        // with explicit offset=0 and scaled duration so startup adds zero batching latency.
+        // Single 5 ms packet plays immediately with zero batching delay and zero trapped tail across silence.
         sink.play(
             createFakeAudioData(0, {
                 numberOfChannels: 2,
@@ -473,11 +473,15 @@ describe('createWebAudioSink', () => {
             })
         );
         expect(ctx?.sources).toHaveLength(1);
-        expect(ctx?.sources[0]?.startArgs[0]?.[1]).toBe(0);
-        expect(ctx?.sources[0]?.startArgs[0]?.[2]).toBeCloseTo(0.005, 6);
+        expect(ctx?.createdBuffers[0]?.length).toBe(240);
+        // Full exact-sized buffer uses single-arg start(when), never double-dividing duration by playbackRate.
+        expect(ctx?.sources[0]?.startArgs[0]).toEqual([
+            1.025,
+            undefined,
+            undefined
+        ]);
 
-        // Now nextPlayTime is 1.030 (cushion 30 ms > 15 ms). Next 5 ms packet stages without
-        // creating a new AudioBufferSourceNode yet; a channel-count change flushes it first.
+        // Second 5 ms packet schedules immediately at 1.030 with PI rate > 1 and nextPlayTime += duration / rate.
         sink.play(
             createFakeAudioData(5000, {
                 numberOfChannels: 2,
@@ -485,36 +489,62 @@ describe('createWebAudioSink', () => {
                 sampleRate: 48_000
             })
         );
-        expect(ctx?.sources).toHaveLength(1);
+        expect(ctx?.sources).toHaveLength(2);
 
+        const secondRate = ctx?.sources[1]?.playbackRate() ?? 1;
+
+        expect(secondRate).toBeGreaterThan(1);
+        expect(ctx?.sources[1]?.startArgs[0]?.[0]).toBeCloseTo(1.03, 9);
+        expect(ctx?.sources[1]?.startArgs[0]?.[1]).toBeUndefined();
+        expect(ctx?.sources[1]?.startArgs[0]?.[2]).toBeUndefined();
+
+        // Third packet starts at exact 1.030 + 0.005 / secondRate (never 0.005 / secondRate^2).
         sink.play(
             createFakeAudioData(10_000, {
-                numberOfChannels: 6,
+                numberOfChannels: 2,
                 numberOfFrames: 240,
                 sampleRate: 48_000
             })
         );
-        expect(ctx?.sources).toHaveLength(2);
-
-        // Sample-rate change also flushes the staged 6-channel buffer cleanly.
-        sink.play(
-            createFakeAudioData(15_000, {
-                numberOfChannels: 6,
-                numberOfFrames: 240,
-                sampleRate: 44_100
-            })
+        expect(ctx?.sources[2]?.startedAt[0]).toBeCloseTo(
+            1.03 + 0.005 / secondRate,
+            9
         );
-        expect(ctx?.sources).toHaveLength(3);
 
-        // Oversized frame that does not fit in the remaining staged space flushes before acquiring.
+        // Switching to 10 ms (480-frame) Opus packets reallocates exact 480-frame pooled buffers immediately.
+        ctx?.setCurrentTime(2.0);
         sink.play(
             createFakeAudioData(20_000, {
-                numberOfChannels: 6,
-                numberOfFrames: 960,
-                sampleRate: 44_100
+                numberOfChannels: 2,
+                numberOfFrames: 480,
+                sampleRate: 48_000
             })
         );
-        expect(ctx?.sources).toHaveLength(5);
+        expect(ctx?.createdBuffers[ctx.createdBuffers.length - 1]?.length).toBe(
+            480
+        );
+        expect(ctx?.sources[3]?.startedAt[0]).toBeCloseTo(2.025, 6);
+
+        // Verify copyTo writes directly into the channel Float32Array without allocating a subarray.
+        const targets: Float32Array[] = [];
+
+        ctx?.sources[3]?.emitEnded();
+        sink.play({
+            ...createFakeAudioData(30_000, {
+                numberOfChannels: 2,
+                numberOfFrames: 480,
+                sampleRate: 48_000
+            }),
+            copyTo: (dest): void => {
+                targets.push(dest);
+            }
+        });
+        expect(targets[0]).toBe(
+            ctx?.createdBuffers[ctx.createdBuffers.length - 1]?.data[0]
+        );
+        expect(targets[1]).toBe(
+            ctx?.createdBuffers[ctx.createdBuffers.length - 1]?.data[1]
+        );
 
         sink.destroy();
     });

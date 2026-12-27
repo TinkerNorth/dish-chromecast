@@ -31,7 +31,7 @@ import { readDcMetricsSnapshot } from './webcodecsDcMetrics';
 import {
     applySyncDelay,
     closePendingRaf,
-    presentOnAnimationFrame
+    syncRafLoop
 } from './webcodecsDcPresent';
 import type {
     ActiveStreamSession,
@@ -169,9 +169,7 @@ function wireDcSession(
         }, REASSEMBLER_SWEEP_INTERVAL_MS)
     );
     startLinkCheck(ctx);
-    ctx.rafTracker.start(() => {
-        presentOnAnimationFrame(ctx);
-    });
+    syncRafLoop(ctx);
 
     return createPeerIceControl(
         pc,

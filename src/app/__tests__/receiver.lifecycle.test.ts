@@ -251,4 +251,51 @@ describe('createReceiver lifecycle', () => {
         expect(shutdownCase.systemCleaned()).toBe(1);
         expect(shutdownCase.stopCalls()).toBe(0);
     });
+
+    test('re-queries display capabilities via readDisplay on CastReady before broadcasting STATUS', () => {
+        const { cast, screen, stream, timers } = setup({ autoStart: false });
+        const overlay = createFakeOverlayRenderer();
+        let readyCaps = false;
+        const receiver = createReceiver({
+            castRuntime: cast.port,
+            display: { height: 1080, width: 1920 },
+            hud: createStreamHud({
+                now: () => 1000,
+                overlay: overlay.overlay,
+                streamEngine: stream.port,
+                timers: timers.port
+            }),
+            readDisplay: () =>
+                readyCaps
+                    ? { hdr10: true, height: 2160, width: 3840 }
+                    : { height: 1080, width: 1920 },
+            renderer: screen.renderer,
+            runProbe: async () => Promise.resolve(REPORT),
+            streamEngine: stream.port,
+            timers: timers.port,
+            version: '0.1.0',
+            words: chooseScreenWords(['en'])
+        });
+
+        receiver.start();
+        readyCaps = true;
+        cast.emitReady(1);
+
+        expect(cast.broadcasts).toEqual([
+            {
+                message: {
+                    display: { hdr10: true, height: 2160, width: 3840 },
+                    phase: 'ready',
+                    protocol: 1,
+                    requestId: null,
+                    stream: null,
+                    streamFailure: null,
+                    type: 'STATUS',
+                    version: '0.1.0'
+                },
+                namespace: DISH_NAMESPACE
+            }
+        ]);
+        receiver.shutdown();
+    });
 });

@@ -62,22 +62,14 @@ export function hasMethod(value: unknown, name: string): boolean {
 }
 
 /**
- * Tell whether an unknown value is a callable function.
- * @param value - Candidate value.
- * @returns True when typeof value === 'function'.
- */
-function isFunction(value: unknown): value is (...args: never[]) => unknown {
-    return typeof value === 'function';
-}
-
-/**
  * Tell whether a value is a WebCodecs decoder static constructor.
  * @param value - Candidate value.
  * @returns True when callable and exposes isConfigSupported.
  */
 function isDecoderStatic(value: unknown): boolean {
     return (
-        isFunction(value) && isFunction(Reflect.get(value, 'isConfigSupported'))
+        typeof value === 'function' &&
+        typeof Reflect.get(value, 'isConfigSupported') === 'function'
     );
 }
 
@@ -89,7 +81,7 @@ function isDecoderStatic(value: unknown): boolean {
 export function isPeerConnectionCtor(
     value: unknown
 ): value is StreamPeerConnectionCtor {
-    return isFunction(value);
+    return typeof value === 'function';
 }
 
 /**
@@ -100,7 +92,7 @@ export function isPeerConnectionCtor(
 export function isMediaStreamCtor(
     value: unknown
 ): value is StreamMediaStreamCtor {
-    return isFunction(value);
+    return typeof value === 'function';
 }
 
 /**
@@ -122,7 +114,7 @@ export function isVideoDecoderStatic(
 export function isEncodedVideoChunkCtor(
     value: unknown
 ): value is StreamEncodedVideoChunkCtor {
-    return isFunction(value);
+    return typeof value === 'function';
 }
 
 /**
@@ -131,7 +123,7 @@ export function isEncodedVideoChunkCtor(
  * @returns True when callable.
  */
 export function isMstgCtor(value: unknown): value is StreamMstgCtor {
-    return isFunction(value);
+    return typeof value === 'function';
 }
 
 /**
@@ -153,7 +145,7 @@ export function isAudioDecoderStatic(
 export function isEncodedAudioChunkCtor(
     value: unknown
 ): value is StreamEncodedAudioChunkCtor {
-    return isFunction(value);
+    return typeof value === 'function';
 }
 
 /**
@@ -164,7 +156,7 @@ export function isEncodedAudioChunkCtor(
 export function isAudioContextCtor(
     value: unknown
 ): value is StreamAudioContextCtor {
-    return isFunction(value);
+    return typeof value === 'function';
 }
 
 /**
@@ -173,7 +165,7 @@ export function isAudioContextCtor(
  * @returns True when callable.
  */
 export function isAudioMstgCtor(value: unknown): value is StreamAudioMstgCtor {
-    return isFunction(value);
+    return typeof value === 'function';
 }
 
 /**

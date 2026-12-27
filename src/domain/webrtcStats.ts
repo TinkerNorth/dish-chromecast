@@ -581,7 +581,7 @@ export function extractWebRtcStats(
 /**
  * Parse a JSON message received over the WebRTC media 'meta' DataChannel.
  * @param raw - Event payload received from RTCDataChannel.
- * @returns Frozen MetaChannelMessage, or null when malformed or irrelevant.
+ * @returns Parsed MetaChannelMessage, or null when malformed or irrelevant.
  */
 export function parseMetaChannelMessage(
     raw: unknown

@@ -13,14 +13,14 @@ import { decodeChunk, resetVideoPipeline } from './webcodecsDcDecoder';
 import type { StreamVideoDecoderConfigLike } from './types';
 
 /*
- * Decode-driven low-latency pacing: a transient 1-frame spike never triggers a
- * keyframe storm, while >= LAG_FRAMES queued continuously for LAG_AFTER_MS or
- * an immediate backlog of MAX_WAITING_FRAMES drops stale non-keyframe queues
- * and recovers on the next keyframe.
+ * Decode-driven low-latency pacing: healthy hardware decoders commonly hold a
+ * flat 2-3 frame pipeline (decodeQueueSize <= 3) with zero backlog growth.
+ * Shed stale non-keyframe queues once >= LAG_FRAMES wait continuously for
+ * LAG_AFTER_MS or MAX_WAITING_FRAMES pile up at once.
  */
-const LAG_AFTER_MS = 120;
-const LAG_FRAMES = 2;
-const MAX_WAITING_FRAMES = 6;
+const LAG_AFTER_MS = 350;
+const LAG_FRAMES = 4;
+const MAX_WAITING_FRAMES = 28;
 
 const HDR10_COLOR_SPACE = {
     fullRange: false,
@@ -149,6 +149,19 @@ async function ensureDecoderConfigured(
 }
 
 /**
+ * Copy a frame's payload off the reassembler's reusable scratch ring before
+ * parking it across an async VideoDecoder.isConfigSupported() boundary.
+ * @param frame - Complete DHWC frame whose payload may alias scratch memory.
+ * @returns Detached frame with an owned payload copy.
+ */
+function detachFrame(frame: DhwcFrame): DhwcFrame {
+    return {
+        ...frame,
+        payload: new Uint8Array(frame.payload)
+    };
+}
+
+/**
  * Configure the decoder for a keyframe, then decode the frames queued
  * meanwhile. Whether they follow each other was settled when they were queued.
  * @param ctx - Session context.
@@ -166,7 +179,7 @@ async function configureAndDrain(
     const generation = state.configGeneration;
 
     state.configuringCodec = spec.id;
-    pendingDuringConfig.push({ arrivalMs, frame: key });
+    pendingDuringConfig.push({ arrivalMs, frame: detachFrame(key) });
 
     const outcome = await ensureDecoderConfigured(ctx, spec, generation);
 
@@ -259,7 +272,7 @@ function acceptKeyframe(
     pendingDuringConfig.length = 0;
 
     if (state.configuringCodec === spec?.id) {
-        pendingDuringConfig.push({ arrivalMs, frame });
+        pendingDuringConfig.push({ arrivalMs, frame: detachFrame(frame) });
 
         return;
     }
@@ -319,7 +332,7 @@ function acceptDelta(
     }
 
     if (isTooMuch || (spec !== null && state.configuringCodec !== spec.id)) {
-        state.decoderLags = isTooMuch;
+        state.decoderLags = isTooMuch && spec === null;
         state.framesDropped += 1;
         breakChain(
             ctx,
@@ -336,7 +349,7 @@ function acceptDelta(
     if (spec === null) {
         decodeChunk(ctx, frame, arrivalMs);
     } else {
-        pendingDuringConfig.push({ arrivalMs, frame });
+        pendingDuringConfig.push({ arrivalMs, frame: detachFrame(frame) });
     }
 }
 

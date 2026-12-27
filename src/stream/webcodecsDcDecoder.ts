@@ -1,3 +1,4 @@
+import { EMPTY_BYTES } from '../domain/bytes';
 import { DHWC_FLAG, type DhwcFrame } from '../domain/dhwc';
 import {
     createKeyframeRequestGate,
@@ -19,7 +20,6 @@ import {
     FRAME_WANTED_MS,
     recordDecodeTiming,
     type DcContext,
-    type DcDecoderEvents,
     type DcDeps
 } from './webcodecsDcContext';
 import {
@@ -31,7 +31,6 @@ import {
 import type {
     StreamDataChannelLike,
     StreamVideoDecoderLike,
-    StreamVideoDecoderStatic,
     StreamVideoFrameLike
 } from './types';
 
@@ -40,23 +39,29 @@ const KEYFRAME_MIN_INTERVAL_MS = 250;
 const MAX_DECODER_RECOVERIES = 5;
 const REASSEMBLER_MAX_PENDING = 32;
 
+const VIDEO_CHUNK_INIT: {
+    data: Uint8Array;
+    timestamp: number;
+    type: 'delta' | 'key';
+} = { data: EMPTY_BYTES, timestamp: 0, type: 'key' };
+
 /**
- * Construct a VideoDecoder whose callbacks report back with their own
- * instance so stale decoders can be told apart from the active one.
- * @param VideoDecoderCtor - WebCodecs VideoDecoder constructor.
- * @param events - Decoder error and output sinks.
+ * Construct a VideoDecoder bound to this session context so stale decoders
+ * can be distinguished from the active one.
+ * @param getCtx - Lazy context accessor (resolved before any async callback).
+ * @param deps - Decoder constructor dependency.
  * @returns Fresh unconfigured decoder.
  */
 function spawnDecoder(
-    VideoDecoderCtor: StreamVideoDecoderStatic,
-    events: DcDecoderEvents
+    getCtx: () => DcContext,
+    deps: Pick<DcDeps, 'VideoDecoderCtor'>
 ): StreamVideoDecoderLike {
-    const instance = new VideoDecoderCtor({
+    const instance = new deps.VideoDecoderCtor({
         error: (): void => {
-            events.onError(instance);
+            handleDecoderError(getCtx(), instance);
         },
         output: (frame: StreamVideoFrameLike): void => {
-            events.onOutput(instance, frame);
+            handleDecoderOutput(getCtx(), instance, frame);
         }
     });
 
@@ -91,8 +96,9 @@ function handleDecoderOutput(
     }
 
     if (
-        frame.colorSpace?.transfer === 'pq' ||
-        frame.colorSpace?.primaries === 'bt2020'
+        !ctx.state.hdr10 &&
+        (frame.colorSpace?.transfer === 'pq' ||
+            frame.colorSpace?.primaries === 'bt2020')
     ) {
         ctx.state.hdr10 = true;
     }
@@ -152,7 +158,7 @@ function recoverDecoder(ctx: DcContext, nowMs: number): void {
         return;
     }
 
-    ctx.state.decoder = spawnDecoder(ctx.VideoDecoderCtor, ctx.decoderEvents);
+    ctx.state.decoder = spawnDecoder(() => ctx, ctx);
     breakChain(ctx, 'decoder-error', null, nowMs);
 }
 
@@ -179,23 +185,11 @@ function handleDecoderError(
  * @returns Session context.
  */
 export function createDcContext(deps: DcDeps): DcContext {
-    const decoderEvents: DcDecoderEvents = {
-        onError: (instance: StreamVideoDecoderLike): void => {
-            handleDecoderError(ctx, instance);
-        },
-        onOutput: (
-            instance: StreamVideoDecoderLike,
-            frame: StreamVideoFrameLike
-        ): void => {
-            handleDecoderOutput(ctx, instance, frame);
-        }
-    };
     const ctx: DcContext = {
         ...deps,
         arrivalE2eWindow: createSampleWindow(),
         channels: new Set<StreamDataChannelLike>(),
         decodeFpsWindow: createFpsWindow(),
-        decoderEvents,
         decodeWindow: createSampleWindow(),
         delayedFrames: createDelayedFrameRing((frame, hostDrawMs) => {
             presentFrame(ctx, frame, hostDrawMs);
@@ -213,7 +207,7 @@ export function createDcContext(deps: DcDeps): DcContext {
         ),
         state: createDcState(
             deps.request.videoSyncDelayMs,
-            spawnDecoder(deps.VideoDecoderCtor, decoderEvents),
+            spawnDecoder(() => ctx, deps),
             deps.request.hdr10 === true
         ),
         videoTimestampAnchor: createMonotonicTimestampAnchor()
@@ -273,13 +267,12 @@ export function decodeChunk(
             ctx.scope.performance.now(),
             frame.hostDrawMs
         );
-        state.decoder.decode(
-            new ctx.EncodedVideoChunkCtor({
-                data: frame.payload,
-                timestamp: timestampUs,
-                type: (frame.flags & DHWC_FLAG.KEY) !== 0 ? 'key' : 'delta'
-            })
-        );
+
+        VIDEO_CHUNK_INIT.data = frame.payload;
+        VIDEO_CHUNK_INIT.timestamp = timestampUs;
+        VIDEO_CHUNK_INIT.type =
+            (frame.flags & DHWC_FLAG.KEY) !== 0 ? 'key' : 'delta';
+        state.decoder.decode(new ctx.EncodedVideoChunkCtor(VIDEO_CHUNK_INIT));
         state.qMax = Math.max(state.qMax, state.decoder.decodeQueueSize);
 
         return true;
@@ -294,5 +287,7 @@ export function decodeChunk(
         );
 
         return false;
+    } finally {
+        VIDEO_CHUNK_INIT.data = EMPTY_BYTES;
     }
 }

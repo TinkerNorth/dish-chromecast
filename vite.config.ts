@@ -21,7 +21,7 @@ const LICENSE_TEXTS = Object.entries({
  */
 const BOTH_PAGES_CHUNK = {
     name: 'screen',
-    test: /\/(?:package\.json|src\/(?:domain\/(?:opusHead|report)|probe\/(?:cancel|summary)|ui\/screen)\.ts)$/u
+    test: /\/(?:package\.json|src\/(?:domain\/(?:opusHead|report)|probe\/cancel|ui\/screen)\.ts)$/u
 };
 const CSP_META_RE =
     /(<meta\b[^>]*http-equiv="Content-Security-Policy"[^>]*content=")([^"]*)(")/i;

@@ -77,6 +77,10 @@ function handleMessage(rt: ReceiverRuntime, message: CastCustomMessage): void {
 function createSystemCallbacks(rt: ReceiverRuntime): CastSystemCallbacks {
     return {
         onReady: (senders): void => {
+            if (rt.readDisplay !== undefined) {
+                rt.display = rt.readDisplay();
+            }
+
             rt.dispatch({ senders, type: 'CastReady' });
         },
         onSenderConnected: (): void => {

@@ -364,8 +364,8 @@ describe('createFrameReassembler', () => {
         expect(reassembler.push(chunk(14), 200)?.frameId).toBe(14);
     });
 
-    test('reuses scratch buffers across multi-chunk frames, grows geometrically and defers merge on parked frames', () => {
-        const reassembler = createFrameReassembler(8, 30);
+    test('reuses double-buffered scratch slots, caps growth above 256 KiB, pools entries and skips merge on broken-chain takeNext', () => {
+        const reassembler = createFrameReassembler(2, 30);
         const makeMulti = (
             frameId: number,
             flags: number,
@@ -394,10 +394,10 @@ describe('createFrameReassembler', () => {
             }
         ];
 
-        // Emit 9 multi-chunk frames so the 8-slot scratch ring wraps and reuses slot 0's ArrayBuffer.
+        // Emit 3 multi-chunk frames so the 2-slot scratch ring wraps and reuses slot 0's ArrayBuffer.
         const buffers: ArrayBufferLike[] = [];
 
-        for (let idx = 0; idx < 9; idx += 1) {
+        for (let idx = 0; idx < 3; idx += 1) {
             const [c0, c1] = makeMulti(
                 idx + 1,
                 DHWC_FLAG.KEY,
@@ -418,20 +418,21 @@ describe('createFrameReassembler', () => {
             }
         }
 
-        expect(buffers[8]).toBe(buffers[0]);
+        expect(buffers[2]).toBe(buffers[0]);
 
-        // Larger frame grows the backing scratch buffer geometrically without throwing.
-        const bigA = new Uint8Array(32).fill(7);
-        const bigB = new Uint8Array(32).fill(9);
+        // Larger frame <= 256 KiB grows geometrically; > 256 KiB allocates exact size without doubling.
+        const bigA = new Uint8Array(153_600).fill(7);
+        const bigB = new Uint8Array(153_600).fill(9);
         const [b0, b1] = makeMulti(20, DHWC_FLAG.KEY, bigA, bigB);
 
         expect(reassembler.push(b1, 200)).toBeNull();
 
         const bigFrame = reassembler.push(b0, 200);
 
-        expect(bigFrame?.payload.byteLength).toBe(64);
+        expect(bigFrame?.payload.byteLength).toBe(307_200);
+        expect(bigFrame?.payload.buffer.byteLength).toBe(307_200);
         expect(bigFrame?.payload[0]).toBe(7);
-        expect(bigFrame?.payload[63]).toBe(9);
+        expect(bigFrame?.payload[307_199]).toBe(9);
 
         // Out-of-order frames on unordered channel: frame 22 completes while frame 21 is missing a chunk;
         // once frame 21 times out at 30 ms, frame 22 releases cleanly with exact payload.
@@ -458,6 +459,27 @@ describe('createFrameReassembler', () => {
         expect([...(released?.payload ?? [])]).toEqual([
             0xaa, 0xbb, 0xcc, 0xdd
         ]);
+
+        // Exercising entryPool cap (limit=2) and skipPayload=true on takeNext after a drop.
+        const [p30a] = makeMulti(30, 0, Uint8Array.of(1), Uint8Array.of(2));
+        const [p31a, p31b] = makeMulti(
+            31,
+            0,
+            Uint8Array.of(3),
+            Uint8Array.of(4)
+        );
+        const [p32a] = makeMulti(32, 0, Uint8Array.of(5), Uint8Array.of(6));
+
+        reassembler.push(p30a, 400);
+        reassembler.push(p31a, 401);
+        reassembler.push(p31b, 402);
+        reassembler.push(p32a, 403);
+        expect(reassembler.pruneExpired(440)).toBe(1);
+
+        const skipped = reassembler.takeNext(true);
+
+        expect(skipped?.frameId).toBe(31);
+        expect(skipped?.payload.byteLength).toBe(0);
     });
 });
 

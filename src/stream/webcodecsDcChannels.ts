@@ -1,10 +1,15 @@
+import { EMPTY_BYTES } from '../domain/bytes';
 import {
     decodeClockPacket,
     DHPP_KIND_PING,
     DHPP_KIND_PONG,
     encodeClockPacket
 } from '../domain/dhpp';
-import { decodeDhwcChunk, type DhwcFrame } from '../domain/dhwc';
+import {
+    decodeDhwcChunkInto,
+    type DhwcFrame,
+    type MutableDhwcChunkMessage
+} from '../domain/dhwc';
 import { serialDistance } from '../domain/serialNumber';
 import { dispatchDhwaAudioData } from './audioRenderers';
 import { toBinaryBytes } from './guards';
@@ -18,6 +23,17 @@ import type { StreamDataChannelLike, StreamPeerConnectionLike } from './types';
 const CLOCK_BURST_COUNT = 16;
 const CLOCK_BURST_INTERVAL_MS = 25;
 const CLOCK_REFRESH_INTERVAL_MS = 1000;
+
+const CHUNK_SCRATCH: MutableDhwcChunkMessage = {
+    chunkCount: 0,
+    chunkIdx: 0,
+    codec: 0,
+    flags: 0,
+    frameId: 0,
+    hostDrawMs: 0,
+    payload: EMPTY_BYTES,
+    payloadLen: 0
+};
 
 /**
  * Break the chain for what the reassembler gave up, then hand on the frames
@@ -43,9 +59,9 @@ function settleReassembly(
     }
 
     for (
-        let frame = complete ?? ctx.reassembler.takeNext();
+        let frame = complete ?? ctx.reassembler.takeNext(ctx.state.chainBroken);
         frame !== null;
-        frame = ctx.reassembler.takeNext()
+        frame = ctx.reassembler.takeNext(ctx.state.chainBroken)
     ) {
         onCompleteFrame(ctx, frame, nowMs);
     }
@@ -153,7 +169,9 @@ function startClockPings(ctx: DcContext, channel: StreamDataChannelLike): void {
         return;
     }
 
-    let burstSent = 0;
+    sendClockPing(ctx, channel);
+
+    let burstSent = 1;
     const burstId = ctx.scope.setInterval(() => {
         sendClockPing(ctx, channel);
         burstSent += 1;
@@ -198,14 +216,14 @@ function handleVideoMessage(
 
     const arrivalMs = ctx.scope.performance.now();
     const bytes = toBinaryBytes(data);
-    const chunk = bytes === null ? null : decodeDhwcChunk(bytes);
 
-    if (chunk === null) {
+    if (bytes === null || !decodeDhwcChunkInto(bytes, CHUNK_SCRATCH)) {
         return;
     }
 
-    const complete = ctx.reassembler.push(chunk, arrivalMs, isReliable);
+    const complete = ctx.reassembler.push(CHUNK_SCRATCH, arrivalMs, isReliable);
 
+    CHUNK_SCRATCH.payload = EMPTY_BYTES;
     settleReassembly(ctx, complete, arrivalMs);
 }
 
@@ -289,7 +307,7 @@ function attachAudioChannel(
         dispatchDhwaAudioData(
             ctx.state.stopped,
             ctx.audio.pipeline,
-            () => ctx.scope.performance.now(),
+            ctx.scope.performance,
             event.data
         );
     };
@@ -305,15 +323,16 @@ export function openDcChannels(
     ctx: DcContext,
     pc: StreamPeerConnectionLike
 ): void {
-    const attachVideo = (channel: StreamDataChannelLike): void => {
-        attachVideoChannel(ctx, channel);
-    };
-    const attachClock = (channel: StreamDataChannelLike): void => {
-        attachClockChannel(ctx, channel);
-    };
-    const attachAudio = (channel: StreamDataChannelLike): void => {
-        attachAudioChannel(ctx, channel);
-    };
+    const bind =
+        (
+            attach: (ctx: DcContext, channel: StreamDataChannelLike) => void
+        ): ((channel: StreamDataChannelLike) => void) =>
+        (channel) => {
+            attach(ctx, channel);
+        };
+    const attachVideo = bind(attachVideoChannel);
+    const attachClock = bind(attachClockChannel);
+    const attachAudio = bind(attachAudioChannel);
     const remote = new Map([
         ['video', attachVideo],
         ['video-u', attachVideo],

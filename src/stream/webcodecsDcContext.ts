@@ -113,19 +113,10 @@ export interface DcDeps {
     readonly VideoDecoderCtor: StreamVideoDecoderStatic;
 }
 
-export interface DcDecoderEvents {
-    readonly onError: (instance: StreamVideoDecoderLike) => void;
-    readonly onOutput: (
-        instance: StreamVideoDecoderLike,
-        frame: StreamVideoFrameLike
-    ) => void;
-}
-
 export interface DcContext extends DcDeps {
     readonly arrivalE2eWindow: SampleWindow;
     readonly channels: Set<StreamDataChannelLike>;
     readonly decodeFpsWindow: FpsWindow;
-    readonly decoderEvents: DcDecoderEvents;
     readonly decodeWindow: SampleWindow;
     readonly delayedFrames: DelayedFrameRing;
     readonly drawWindow: SampleWindow;

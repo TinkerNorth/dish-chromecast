@@ -27,6 +27,7 @@ export interface ReceiverDependencies {
     readonly castRuntime: CastRuntimePort;
     readonly display: DisplaySize | null;
     readonly hud: StreamHudPort;
+    readonly readDisplay?: () => DisplaySize | null;
     readonly renderer: ScreenRenderer;
     readonly runProbe: ProbeRunner;
     readonly streamEngine: StreamEnginePort;
@@ -45,6 +46,7 @@ export interface ReceiverRuntime extends ReceiverDependencies {
     broadcastStatus: StatusSnapshot | null;
     readonly cleanups: (() => void)[];
     readonly dispatch: (event: ReceiverEvent) => void;
+    display: DisplaySize | null;
     probeCancel: ProbeCancelController | null;
     screenView: ScreenView | null;
     state: ReceiverState;

@@ -143,6 +143,47 @@ function onCanvas(
 }
 
 /**
+ * Shrink and remove a mounted canvas from the stage on teardown.
+ * @param canvas - Mounted canvas handle.
+ */
+function unmountCanvas(canvas: StreamCanvasHandle): void {
+    canvas.resize(0, 0);
+    canvas.unmount();
+}
+
+/**
+ * Create a size-tracking canvas updater shared by 2D, WebGL2 and WebGPU
+ * renderers: ignores zero-sized frames and resizes only when dimensions change.
+ * @param canvas - Mounted canvas handle.
+ * @param onResize - Optional backend callback invoked after canvas.resize.
+ * @returns Returns false when the frame has non-positive dimensions.
+ */
+function createCanvasSizer(
+    canvas: StreamCanvasHandle,
+    onResize?: (width: number, height: number) => void
+): (frame: StreamVideoFrameLike) => boolean {
+    let lastHeight = 0;
+    let lastWidth = 0;
+
+    return (frame: StreamVideoFrameLike): boolean => {
+        const { displayHeight, displayWidth } = frame;
+
+        if (displayWidth <= 0 || displayHeight <= 0) {
+            return false;
+        }
+
+        if (lastWidth !== displayWidth || lastHeight !== displayHeight) {
+            lastWidth = displayWidth;
+            lastHeight = displayHeight;
+            canvas.resize(displayWidth, displayHeight);
+            onResize?.(displayWidth, displayHeight);
+        }
+
+        return true;
+    };
+}
+
+/**
  * Create a desynchronized 2D canvas VideoFrame renderer.
  * @param canvas - Mounted canvas.
  * @returns Frozen StreamFrameRenderer.
@@ -157,29 +198,18 @@ function create2dRenderer(canvas: StreamCanvasHandle): StreamFrameRenderer {
         throw unsupportedError('2D canvas context unavailable');
     }
 
+    const sizeCanvas = createCanvasSizer(canvas);
     let drawn = 0;
-    let lastHeight = 0;
-    let lastWidth = 0;
 
     return Object.freeze({
         destroy: (): void => {
-            canvas.resize(0, 0);
-            canvas.unmount();
+            unmountCanvas(canvas);
         },
         drawnCount: (): number => drawn,
         kind: '2d',
         render: (frame: StreamVideoFrameLike): void => {
-            if (frame.displayWidth <= 0 || frame.displayHeight <= 0) {
+            if (!sizeCanvas(frame)) {
                 return;
-            }
-
-            if (
-                lastWidth !== frame.displayWidth ||
-                lastHeight !== frame.displayHeight
-            ) {
-                lastWidth = frame.displayWidth;
-                lastHeight = frame.displayHeight;
-                canvas.resize(lastWidth, lastHeight);
             }
 
             rawContext.drawImage(
@@ -227,11 +257,12 @@ function createWebGl2Renderer(canvas: StreamCanvasHandle): StreamFrameRenderer {
     }
 
     const vao = rawGl.createVertexArray();
+    const sizeCanvas = createCanvasSizer(canvas, (width, height) => {
+        rawGl.viewport(0, 0, width, height);
+    });
     let drawn = 0;
-    let lastHeight = 0;
     let lastTexHeight = 0;
     let lastTexWidth = 0;
-    let lastWidth = 0;
     let texture = rawGl.createTexture();
 
     rawGl.useProgram(program);
@@ -245,24 +276,13 @@ function createWebGl2Renderer(canvas: StreamCanvasHandle): StreamFrameRenderer {
             rawGl.deleteVertexArray(vao);
             rawGl.deleteProgram(program);
             releaseWebGl2Context(rawGl);
-            canvas.resize(0, 0);
-            canvas.unmount();
+            unmountCanvas(canvas);
         },
         drawnCount: (): number => drawn,
         kind: 'webgl2',
         render: (frame: StreamVideoFrameLike): void => {
-            if (frame.displayWidth <= 0 || frame.displayHeight <= 0) {
+            if (!sizeCanvas(frame)) {
                 return;
-            }
-
-            if (
-                lastWidth !== frame.displayWidth ||
-                lastHeight !== frame.displayHeight
-            ) {
-                lastWidth = frame.displayWidth;
-                lastHeight = frame.displayHeight;
-                canvas.resize(lastWidth, lastHeight);
-                rawGl.viewport(0, 0, lastWidth, lastHeight);
             }
 
             const texWidth = frame.codedWidth ?? frame.displayWidth;
@@ -391,10 +411,11 @@ function buildWebGpuRenderer(
     };
     const renderPassDesc = { colorAttachments: [colorAttachment] };
     const commandBuffers: [unknown] = [null];
+    const sizeCanvas = createCanvasSizer(canvas, () => {
+        rawContext.configure(canvasConfig);
+    });
     let drawn = 0;
     let isLost = false;
-    let lastHeight = 0;
-    let lastWidth = 0;
     const watchDevice = async (): Promise<void> => {
         await device.lost;
         isLost = true;
@@ -406,24 +427,13 @@ function buildWebGpuRenderer(
         destroy: (): void => {
             rawContext.unconfigure?.();
             device.destroy();
-            canvas.resize(0, 0);
-            canvas.unmount();
+            unmountCanvas(canvas);
         },
         drawnCount: (): number => drawn,
         kind: 'webgpu',
         render: (frame: StreamVideoFrameLike): void => {
-            if (frame.displayWidth <= 0 || frame.displayHeight <= 0) {
+            if (!sizeCanvas(frame)) {
                 return;
-            }
-
-            if (
-                lastWidth !== frame.displayWidth ||
-                lastHeight !== frame.displayHeight
-            ) {
-                lastWidth = frame.displayWidth;
-                lastHeight = frame.displayHeight;
-                canvas.resize(lastWidth, lastHeight);
-                rawContext.configure(canvasConfig);
             }
 
             extTexDesc.source = frame;

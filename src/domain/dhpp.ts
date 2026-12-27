@@ -89,7 +89,7 @@ export function encodeClockPacket(
 /**
  * Decode one 32-byte DHPP clock PING or PONG packet.
  * @param input - Raw ArrayBuffer or Uint8Array.
- * @returns Frozen clock packet, or null when malformed or truncated.
+ * @returns Decoded clock packet, or null when malformed or truncated.
  */
 export function decodeClockPacket(
     input: ArrayBuffer | Uint8Array

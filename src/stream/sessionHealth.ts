@@ -21,12 +21,6 @@ export interface SessionHealth {
 /** How often a session checks that the frames that are due arrive. */
 export const FRAME_CHECK_INTERVAL_MS = 500;
 
-interface HealthState {
-    interrupted: boolean;
-    reported: StreamHealth;
-    silent: boolean;
-}
-
 /**
  * Create the health reporter of one stream session. It folds three cold
  * signals into one health and reports only changes: the liveness check the
@@ -45,23 +39,21 @@ export function createSessionHealth(
     isStopped: () => boolean
 ): SessionHealth {
     const liveness = createLivenessMonitor();
-    const state: HealthState = {
-        interrupted: false,
-        reported: 'live',
-        silent: false
-    };
+    let interrupted = false;
+    let reported: StreamHealth = 'live';
+    let silent = false;
     const publish = (health: StreamHealth): void => {
-        const final = state.reported !== 'live' && state.reported !== 'stalled';
+        const final = reported !== 'live' && reported !== 'stalled';
 
-        if (isStopped() || final || state.reported === health) {
+        if (isStopped() || final || reported === health) {
             return;
         }
 
-        state.reported = health;
+        reported = health;
         report(health);
     };
     const publishLink = (): void => {
-        publish(state.interrupted || state.silent ? 'stalled' : 'live');
+        publish(interrupted || silent ? 'stalled' : 'live');
     };
 
     return Object.freeze({
@@ -74,12 +66,12 @@ export function createSessionHealth(
             const verdict = liveness.observe(frames, pongs, nowMs, isFrameDue);
 
             if (verdict !== 'unchanged') {
-                state.silent = verdict === 'stalled';
+                silent = verdict === 'stalled';
                 publishLink();
             }
         },
         repeatStall: (): void => {
-            if (!isStopped() && state.reported === 'stalled') {
+            if (!isStopped() && reported === 'stalled') {
                 report('stalled');
             }
         },
@@ -94,7 +86,7 @@ export function createSessionHealth(
                     return;
                 }
 
-                state.interrupted = link === 'interrupted';
+                interrupted = link === 'interrupted';
                 publishLink();
             };
 

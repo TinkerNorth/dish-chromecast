@@ -1,4 +1,4 @@
-import { bytesEqual } from '../domain/bytes';
+import { bytesEqual, EMPTY_BYTES } from '../domain/bytes';
 import type { ClockSyncTracker } from '../domain/dhpp';
 import { DHWA_FLAG, lookupDhwaCodec, type DhwaPacket } from '../domain/dhwa';
 import {
@@ -38,6 +38,12 @@ const MAX_AUDIO_ARRIVAL_AGE_MS = 120;
 const MAX_AUDIO_DECODER_RECOVERIES = 5;
 const MAX_PENDING_AUDIO_DURING_CONFIG = 2;
 
+const AUDIO_CHUNK_INIT: {
+    data: Uint8Array;
+    timestamp: number;
+    type: 'delta' | 'key';
+} = { data: EMPTY_BYTES, timestamp: 0, type: 'key' };
+
 interface PendingAudioPacket {
     readonly arrivalMs: number;
     readonly packet: DhwaPacket;
@@ -76,41 +82,29 @@ export interface AudioPipelineCore {
     readonly timestampAnchor: MonotonicTimestampAnchor;
 }
 
-interface AudioDecoderEvents {
-    readonly onError: (
-        instance: StreamAudioDecoderLike,
-        error: unknown
-    ) => void;
-    readonly onOutput: (
-        instance: StreamAudioDecoderLike,
-        audioData: StreamAudioDataLike
-    ) => void;
-}
-
 export interface AudioPipelineRuntime extends AudioPipelineCore {
     readonly chunkCtor: StreamEncodedAudioChunkCtor;
     decoder: StreamAudioDecoderLike;
     readonly decoderCtor: StreamAudioDecoderStatic;
-    readonly decoderEvents: AudioDecoderEvents;
 }
 
 /**
  * Construct an AudioDecoder whose callbacks report back with their own
  * instance so stale decoders can be distinguished from the active one.
+ * @param getRt - Lazy runtime accessor (resolved before any async callback).
  * @param decoderCtor - WebCodecs AudioDecoder constructor.
- * @param events - Decoder error and output sinks.
  * @returns Fresh unconfigured AudioDecoder.
  */
 function spawnAudioDecoder(
-    decoderCtor: StreamAudioDecoderStatic,
-    events: AudioDecoderEvents
+    getRt: () => AudioPipelineRuntime,
+    decoderCtor: StreamAudioDecoderStatic
 ): StreamAudioDecoderLike {
     const instance = new decoderCtor({
         error: (error: unknown): void => {
-            events.onError(instance, error);
+            handleAudioDecoderError(getRt(), instance, error);
         },
         output: (audioData: StreamAudioDataLike): void => {
-            events.onOutput(instance, audioData);
+            handleDecodedAudio(getRt(), instance, audioData);
         }
     });
 
@@ -134,18 +128,10 @@ export function createAudioPipelineRuntime(
     decoderCtor: StreamAudioDecoderStatic,
     chunkCtor: StreamEncodedAudioChunkCtor
 ): AudioPipelineRuntime {
-    const events: AudioDecoderEvents = {
-        onError: (instance, error): void => {
-            handleAudioDecoderError(rt, instance, error);
-        },
-        onOutput: (instance, audioData): void => {
-            handleDecodedAudio(rt, instance, audioData);
-        }
-    };
     let decoder: StreamAudioDecoderLike;
 
     try {
-        decoder = spawnAudioDecoder(decoderCtor, events);
+        decoder = spawnAudioDecoder(() => rt, decoderCtor);
     } catch (error) {
         sink.destroy();
         throw error;
@@ -157,7 +143,6 @@ export function createAudioPipelineRuntime(
         clockSync,
         decoder,
         decoderCtor,
-        decoderEvents: events,
         decodeWindow: createSampleWindow(),
         inFlightDecode: createInFlightDecodeRing(),
         pendingDuringConfig: [],
@@ -230,7 +215,7 @@ function handleAudioDecoderError(
     }
 
     try {
-        rt.decoder = spawnAudioDecoder(rt.decoderCtor, rt.decoderEvents);
+        rt.decoder = spawnAudioDecoder(() => rt, rt.decoderCtor);
     } catch (spawnError) {
         state.decoderFailed = true;
         state.audioError = describeError(spawnError);
@@ -347,24 +332,22 @@ export function submitAudioPacket(
         packet.hostCaptureMs
     );
 
-    const chunkType: 'delta' | 'key' =
+    AUDIO_CHUNK_INIT.data = packet.payload;
+    AUDIO_CHUNK_INIT.timestamp = timestampUs;
+    AUDIO_CHUNK_INIT.type =
         state.needsKeyFrame || (packet.flags & DHWA_FLAG.KEY) !== 0
             ? 'key'
             : 'delta';
 
     try {
-        const chunk = new rt.chunkCtor({
-            data: packet.payload,
-            timestamp: timestampUs,
-            type: chunkType
-        });
-
-        rt.decoder.decode(chunk);
+        rt.decoder.decode(new rt.chunkCtor(AUDIO_CHUNK_INIT));
         state.needsKeyFrame = false;
     } catch (error) {
         rt.inFlightDecode.take(timestampUs, false);
         state.framesDropped += 1;
         state.audioError = describeError(error);
+    } finally {
+        AUDIO_CHUNK_INIT.data = EMPTY_BYTES;
     }
 }
 

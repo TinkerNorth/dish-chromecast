@@ -343,7 +343,93 @@ describe('startWebCodecsDcSession', () => {
         started.session.stop();
     });
 
-    test('drops deltas once three frames have waited for a whole second, requests a decoder-backlog keyframe and recovers on the next keyframe', async () => {
+    test('detaches pendingDuringConfig payloads from the reassembler scratch ring across async isConfigSupported', async () => {
+        const resolvers: ((v: { supported: boolean }) => void)[] = [];
+        const env = createFakeStreamEnv({
+            isConfigSupported: async () =>
+                new Promise((resolve) => {
+                    resolvers.push(resolve);
+                })
+        });
+        const stage = createFakeStage();
+        const started = await startWebCodecsDcSession(env.scope, stage.port, {
+            audio: false,
+            audioRender: 'auto',
+            dcAudio: false,
+            frameKeepalive: false,
+            hintMs: null,
+            mode: 'webcodecs-dc',
+            onHealth: () => undefined,
+            onIceCandidate: () => undefined,
+            onKeyframeRequest: () => undefined,
+            onRendering: () => undefined,
+            present: 'immediate',
+            render: '2d',
+            sessionId: 's-detach',
+            unorderedVideo: false,
+            videoSyncDelayMs: 0
+        });
+        const videoDc = env.pcs[0]?.channels.find((ch) => ch.label === 'video');
+        const emitMulti = (
+            frameId: number,
+            flags: number,
+            a: number,
+            b: number
+        ): void => {
+            videoDc?.emitMessage(
+                encodeDhwcChunk(
+                    {
+                        chunkCount: 2,
+                        chunkIdx: 0,
+                        codec: DHWC_CODEC_ID.VP9,
+                        flags,
+                        frameId,
+                        hostDrawMs: frameId * 16
+                    },
+                    new Uint8Array([a, a + 1])
+                )
+            );
+            videoDc?.emitMessage(
+                encodeDhwcChunk(
+                    {
+                        chunkCount: 2,
+                        chunkIdx: 1,
+                        codec: DHWC_CODEC_ID.VP9,
+                        flags,
+                        frameId,
+                        hostDrawMs: frameId * 16
+                    },
+                    new Uint8Array([b, b + 1])
+                )
+            );
+        };
+
+        // Keyframe 1 parks in pendingDuringConfig while isConfigSupported() is unresolved.
+        emitMulti(1, DHWC_FLAG.KEY, 0x10, 0x20);
+
+        // 10 subsequent multi-chunk deltas cycle through the 2-slot scratch ring 5 times.
+        for (let frameId = 2; frameId <= 11; frameId += 1) {
+            emitMulti(frameId, 0, frameId, frameId + 100);
+        }
+
+        resolvers[0]?.({ supported: true });
+        await flush();
+
+        expect(env.encodedVideoChunks).toHaveLength(11);
+        expect([...(env.encodedVideoChunks[0]?.data ?? [])]).toEqual([
+            0x10, 0x11, 0x20, 0x21
+        ]);
+        expect([...(env.encodedVideoChunks[1]?.data ?? [])]).toEqual([
+            2, 3, 102, 103
+        ]);
+        expect([...(env.encodedVideoChunks[10]?.data ?? [])]).toEqual([
+            11, 12, 111, 112
+        ]);
+
+        started.session.stop();
+    });
+
+    test('drops deltas once four frames have waited for 350 ms, requests a decoder-backlog keyframe and recovers on the next keyframe', async () => {
         const glBundle = createFakeWebGl2();
         const stage = createFakeStage({
             canvasContext: (id) => (id === 'webgl2' ? glBundle.gl : null)
@@ -389,8 +475,8 @@ describe('startWebCodecsDcSession', () => {
         await flush();
         expect(decoder?.decodedChunks).toHaveLength(1);
 
-        // Two that wait are no lag.
-        decoder?.setDecodeQueueSize(2);
+        // Three that wait (steady HW pipeline) are no lag.
+        decoder?.setDecodeQueueSize(3);
         videoDc?.emitMessage(
             encodeDhwcChunk(
                 {
@@ -407,8 +493,8 @@ describe('startWebCodecsDcSession', () => {
         expect(decoder?.decodedChunks).toHaveLength(2);
         expect(keyframeRequests).toHaveLength(0);
 
-        // Three are one only after a second: until then a delta is decoded, and a late one drops silently.
-        decoder?.setDecodeQueueSize(3);
+        // Four are lag only after 350 ms: until then a delta is decoded, and a late one drops silently.
+        decoder?.setDecodeQueueSize(4);
 
         for (const frameId of [2, 3]) {
             videoDc?.emitMessage(
@@ -429,8 +515,8 @@ describe('startWebCodecsDcSession', () => {
         expect(decoder?.decodedChunks).toHaveLength(3);
         expect(keyframeRequests).toHaveLength(0);
 
-        // A second later the next one drops, breaks the chain and emits a decoder-backlog keyframe request.
-        env.advanceTime(1000);
+        // 350 ms later the next one drops, breaks the chain and emits a decoder-backlog keyframe request.
+        env.advanceTime(350);
         videoDc?.emitMessage(
             encodeDhwcChunk(
                 {
@@ -551,7 +637,7 @@ describe('startWebCodecsDcSession', () => {
         expect(metrics.metrics).toMatchObject({
             framesDropped: 6,
             keyframeRequests: 3,
-            qMax: 3,
+            qMax: 4,
             render: 'webgl2'
         });
 

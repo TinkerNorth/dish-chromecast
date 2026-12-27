@@ -144,25 +144,29 @@ export function startOptionalAudioPipeline(
     }
 }
 
+interface MonotonicClock {
+    readonly now: () => number;
+}
+
 /**
  * Decode a binary DataChannel payload as a DHWA packet and forward it to an
  * active audio pipeline when the session is still live.
  * @param stopped - Whether the owning session has stopped.
  * @param pipeline - Active audio pipeline, or null when inactive.
- * @param now - Monotonic clock returning arrival time in milliseconds.
+ * @param clock - Monotonic performance clock returning arrival time in milliseconds.
  * @param data - Raw RTCDataChannel message payload.
  */
 export function dispatchDhwaAudioData(
     stopped: boolean,
     pipeline: WebCodecsAudioPipeline | null,
-    now: () => number,
+    clock: MonotonicClock,
     data: unknown
 ): void {
     if (stopped || pipeline === null) {
         return;
     }
 
-    const arrivalMs = now();
+    const arrivalMs = clock.now();
     const bytes = toBinaryBytes(data);
     const packet = bytes === null ? null : decodeDhwaPacket(bytes);
 

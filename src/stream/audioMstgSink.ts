@@ -14,11 +14,6 @@ import type {
 const MSTG_MAX_LEAD_MS = 45;
 const MSTG_UNDERFLOW_RESET_MS = 40;
 
-interface MstgPacingState {
-    playOriginMs: number | null;
-    writtenDurationMs: number;
-}
-
 /**
  * Compute the playback duration of an AudioData frame in milliseconds,
  * preferring its duration and falling back to frames / sampleRate.
@@ -40,38 +35,36 @@ function audioFrameDurationMs(audioData: StreamAudioDataLike): number {
 }
 
 /**
- * Admit a frame against the wall-clock pacing budget: re-anchor after an
- * underflow gap and refuse frames that would lead real time by too much.
- * @param pacing - Mutable pacing state.
- * @param nowMs - Current client time in milliseconds.
- * @param frameDurMs - Frame duration in milliseconds.
- * @returns True when the frame was admitted and accounted for.
+ * Create a wall-clock pacer that re-anchors after an underflow gap and
+ * refuses frames leading real time by more than MSTG_MAX_LEAD_MS.
+ * @returns Predicate admitting and accounting for each audio frame.
  */
-function admitPacedFrame(
-    pacing: MstgPacingState,
-    nowMs: number,
-    frameDurMs: number
-): boolean {
-    if (pacing.playOriginMs === null) {
-        pacing.playOriginMs = nowMs;
-        pacing.writtenDurationMs = 0;
-    } else {
-        const elapsedMs = Math.max(0, nowMs - pacing.playOriginMs);
+function createMstgPacer(): (nowMs: number, frameDurMs: number) => boolean {
+    let playOriginMs: number | null = null;
+    let writtenDurationMs = 0;
 
-        if (pacing.writtenDurationMs < elapsedMs - MSTG_UNDERFLOW_RESET_MS) {
-            pacing.playOriginMs = nowMs;
-            pacing.writtenDurationMs = 0;
-        } else if (
-            pacing.writtenDurationMs + frameDurMs >
-            elapsedMs + MSTG_MAX_LEAD_MS
-        ) {
-            return false;
+    return (nowMs: number, frameDurMs: number): boolean => {
+        if (playOriginMs === null) {
+            playOriginMs = nowMs;
+            writtenDurationMs = 0;
+        } else {
+            const elapsedMs = Math.max(0, nowMs - playOriginMs);
+
+            if (writtenDurationMs < elapsedMs - MSTG_UNDERFLOW_RESET_MS) {
+                playOriginMs = nowMs;
+                writtenDurationMs = 0;
+            } else if (
+                writtenDurationMs + frameDurMs >
+                elapsedMs + MSTG_MAX_LEAD_MS
+            ) {
+                return false;
+            }
         }
-    }
 
-    pacing.writtenDurationMs += frameDurMs;
+        writtenDurationMs += frameDurMs;
 
-    return true;
+        return true;
+    };
 }
 
 /**
@@ -96,10 +89,7 @@ export function createMstgAudioSink(
     const writer = generator.writable.getWriter();
     const stream = new scope.MediaStream([generator]);
     const audioEl = stage.mountAudio();
-    const pacing: MstgPacingState = {
-        playOriginMs: null,
-        writtenDurationMs: 0
-    };
+    const admitPacedFrame = createMstgPacer();
 
     audioEl.setSrcObject(stream);
     void audioEl.play();
@@ -141,7 +131,6 @@ export function createMstgAudioSink(
             if (
                 isMstgWriterSaturated(writer, inFlightWrites) ||
                 !admitPacedFrame(
-                    pacing,
                     scope.performance.now(),
                     audioFrameDurationMs(audioData)
                 )

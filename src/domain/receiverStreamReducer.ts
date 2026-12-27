@@ -215,8 +215,12 @@ export function reduceStreamAnswer(
     senderId: string,
     command: StreamAnswerCommand
 ): Reduction {
-    const { requestId, sdp, sessionId } = command;
-    const session = requireSession(state, senderId, requestId, sessionId);
+    const session = requireSession(
+        state,
+        senderId,
+        command.requestId,
+        command.sessionId
+    );
 
     if ('effects' in session) {
         return session;
@@ -224,11 +228,9 @@ export function reduceStreamAnswer(
 
     return reduction(state, [
         {
+            ...command,
             generation: session.generation,
-            requestId,
-            sdp,
             senderId,
-            sessionId,
             type: 'ApplyAnswer'
         }
     ]);
@@ -246,8 +248,12 @@ export function reduceStreamIce(
     senderId: string,
     command: StreamIceCommand
 ): Reduction {
-    const { candidate, requestId, sdpMid, sdpMLineIndex, sessionId } = command;
-    const session = requireSession(state, senderId, requestId, sessionId);
+    const session = requireSession(
+        state,
+        senderId,
+        command.requestId,
+        command.sessionId
+    );
 
     if ('effects' in session) {
         return session;
@@ -255,13 +261,9 @@ export function reduceStreamIce(
 
     return reduction(state, [
         {
-            candidate,
+            ...command,
             generation: session.generation,
-            requestId,
-            sdpMid,
-            sdpMLineIndex,
             senderId,
-            sessionId,
             type: 'AddIceCandidate'
         }
     ]);
@@ -279,8 +281,7 @@ export function reduceStreamSyncDelay(
     senderId: string,
     command: StreamSyncDelayCommand
 ): Reduction {
-    const { requestId, videoSyncDelayMs } = command;
-    const session = requireSession(state, senderId, requestId, null);
+    const session = requireSession(state, senderId, command.requestId, null);
 
     if ('effects' in session) {
         return session;
@@ -288,11 +289,10 @@ export function reduceStreamSyncDelay(
 
     return reduction(state, [
         {
-            requestId,
+            ...command,
             senderId,
             sessionId: session.sessionId,
-            type: 'SetSyncDelay',
-            videoSyncDelayMs
+            type: 'SetSyncDelay'
         }
     ]);
 }

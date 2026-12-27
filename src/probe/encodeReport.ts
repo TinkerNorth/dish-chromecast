@@ -22,6 +22,8 @@ const BASE64URL_CHUNK_SIZE = 4096;
  */
 export function toBase64Url(bytes: Uint8Array): string {
     const codes = new Uint8Array(Math.ceil((bytes.length * 4) / 3));
+    const code = (bits: number): number =>
+        BASE64URL_ALPHABET.charCodeAt(bits & 0x3f);
     let buffer = 0;
     let count = 0;
     let write = 0;
@@ -31,14 +33,10 @@ export function toBase64Url(bytes: Uint8Array): string {
         count += 1;
 
         if (count === 3) {
-            codes[write] = BASE64URL_ALPHABET.charCodeAt((buffer >> 18) & 0x3f);
-            codes[write + 1] = BASE64URL_ALPHABET.charCodeAt(
-                (buffer >> 12) & 0x3f
-            );
-            codes[write + 2] = BASE64URL_ALPHABET.charCodeAt(
-                (buffer >> 6) & 0x3f
-            );
-            codes[write + 3] = BASE64URL_ALPHABET.charCodeAt(buffer & 0x3f);
+            codes[write] = code(buffer >> 18);
+            codes[write + 1] = code(buffer >> 12);
+            codes[write + 2] = code(buffer >> 6);
+            codes[write + 3] = code(buffer);
             write += 4;
             buffer = 0;
             count = 0;
@@ -46,12 +44,12 @@ export function toBase64Url(bytes: Uint8Array): string {
     }
 
     if (count === 1) {
-        codes[write] = BASE64URL_ALPHABET.charCodeAt((buffer >> 2) & 0x3f);
-        codes[write + 1] = BASE64URL_ALPHABET.charCodeAt((buffer << 4) & 0x3f);
+        codes[write] = code(buffer >> 2);
+        codes[write + 1] = code(buffer << 4);
     } else if (count === 2) {
-        codes[write] = BASE64URL_ALPHABET.charCodeAt((buffer >> 10) & 0x3f);
-        codes[write + 1] = BASE64URL_ALPHABET.charCodeAt((buffer >> 4) & 0x3f);
-        codes[write + 2] = BASE64URL_ALPHABET.charCodeAt((buffer << 2) & 0x3f);
+        codes[write] = code(buffer >> 10);
+        codes[write + 1] = code(buffer >> 4);
+        codes[write + 2] = code(buffer << 2);
     }
 
     let output = '';
@@ -171,10 +169,7 @@ export async function encodeReport(
                 format: 'zlib'
             });
         } catch {
-            return Object.freeze({
-                data: toBase64Url(bytes),
-                format: 'json'
-            });
+            // Fall back to uncompressed JSON below when deflate fails.
         }
     }
 

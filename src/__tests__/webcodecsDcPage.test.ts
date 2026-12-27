@@ -684,8 +684,7 @@ describe('the example of docs/WEBCODECS_DC.md', () => {
 
         env.advanceTime(-750);
         clock.emitOpen();
-        env.fireIntervals();
-        expect(clock.sent[0]).toEqual(ping);
+        expect(clock.sent).toEqual([ping]);
         expect(pong).toEqual(
             layClock({ clientT0Ms: 250, hostNowMs: 1020, seq: 1 })
         );

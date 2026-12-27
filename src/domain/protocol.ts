@@ -487,50 +487,43 @@ function isIntInRange(value: unknown, max: number): value is number {
  * @param value - Candidate videoSyncDelayMs field.
  * @returns True for finite integers between 0 and 500 inclusive.
  */
-function isValidVideoSyncDelayMs(value: unknown): value is number {
-    return isIntInRange(value, MAX_VIDEO_SYNC_DELAY_MS);
-}
+const isValidVideoSyncDelayMs = (value: unknown): value is number =>
+    isIntInRange(value, MAX_VIDEO_SYNC_DELAY_MS);
 
 /**
  * Tell whether a value is a boolean.
  * @param value - Candidate field value.
  * @returns True for true or false.
  */
-function isBoolean(value: unknown): value is boolean {
-    return typeof value === 'boolean';
-}
+const isBoolean = (value: unknown): value is boolean =>
+    typeof value === 'boolean';
 
 /**
  * Tell whether a value is a valid latency hint in [0, 4000] milliseconds.
  * @param value - Candidate hintMs field.
  * @returns True for finite numbers between 0 and 4000 inclusive.
  */
-function isValidHintMs(value: unknown): value is number {
-    return (
-        typeof value === 'number' &&
-        Number.isFinite(value) &&
-        value >= 0 &&
-        value <= MAX_HINT_MS
-    );
-}
+const isValidHintMs = (value: unknown): value is number =>
+    typeof value === 'number' &&
+    Number.isFinite(value) &&
+    value >= 0 &&
+    value <= MAX_HINT_MS;
 
 /**
  * Tell whether a value is a valid ICE sdpMid string.
  * @param value - Candidate sdpMid field.
  * @returns True for strings of at most 256 characters.
  */
-function isValidSdpMid(value: unknown): value is string {
-    return typeof value === 'string' && value.length <= MAX_SDP_MID_CHARS;
-}
+const isValidSdpMid = (value: unknown): value is string =>
+    typeof value === 'string' && value.length <= MAX_SDP_MID_CHARS;
 
 /**
  * Tell whether a value is a valid ICE sdpMLineIndex integer in [0, 65535].
  * @param value - Candidate sdpMLineIndex field.
  * @returns True for integers between 0 and 65535 inclusive.
  */
-function isValidSdpMLineIndex(value: unknown): value is number {
-    return isIntInRange(value, MAX_SDP_MLINE_INDEX);
-}
+const isValidSdpMLineIndex = (value: unknown): value is number =>
+    isIntInRange(value, MAX_SDP_MLINE_INDEX);
 
 /**
  * Validation rule for an optional command field: absent (undefined or null)
@@ -688,12 +681,12 @@ type StreamStartOptions = Omit<
 function readStreamStartOptions(
     data: Readonly<Record<string, unknown>>
 ): StreamStartOptions | string {
-    const failed: { message: string | null } = { message: null };
+    const errors: string[] = [];
     const pick = <T>(field: OptionalField<T>): T => {
         const value = readOptional(data, field);
 
         if (value === undefined) {
-            failed.message ??= field.error;
+            errors.push(field.error);
 
             return field.fallback;
         }
@@ -713,7 +706,7 @@ function readStreamStartOptions(
     const hdr10 = pick(boolField('hdr10'));
 
     return (
-        failed.message ?? {
+        errors[0] ?? {
             audio,
             audioRender,
             captureStrategy,

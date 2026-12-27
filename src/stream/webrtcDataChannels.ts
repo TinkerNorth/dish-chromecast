@@ -173,7 +173,7 @@ function attachAudioChannel(
         dispatchDhwaAudioData(
             core.state.stopped,
             core.state.audioPipeline,
-            () => core.scope.performance.now(),
+            core.scope.performance,
             event.data
         );
     };

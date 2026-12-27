@@ -13,6 +13,7 @@ import {
 import './css/dish-tokens.css';
 import './css/screen.css';
 import { measureDisplay } from './domain/display';
+import type { DisplaySize } from './domain/protocol';
 import { deriveBootFailureView } from './domain/receiverView';
 import { chooseScreenWords } from './domain/words';
 import { createDomStreamStage, requireStreamStage } from './stream/stage';
@@ -89,14 +90,17 @@ try {
     const streamEngine = createLazyStreamEngine(async () =>
         loadStreamEngine(streamStage)
     );
-    const receiver = createReceiver({
-        castRuntime: createCafRuntime(cast),
-        display: measureDisplay(
+    const readDisplay = (): DisplaySize | null =>
+        measureDisplay(
             window,
             readCaf4kSupport(cast),
             readCafHdr10Support(cast)
-        ),
+        );
+    const receiver = createReceiver({
+        castRuntime: createCafRuntime(cast),
+        display: readDisplay(),
         hud: createLazyStreamHud(async () => loadStreamHud(streamEngine)),
+        readDisplay,
         renderer,
         runProbe: createLazyProbeRunner(loadProbeRunner),
         streamEngine,

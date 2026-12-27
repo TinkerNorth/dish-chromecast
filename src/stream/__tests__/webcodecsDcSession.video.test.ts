@@ -722,16 +722,89 @@ describe('startWebCodecsDcSession', () => {
             (await dynamicSession.session.getMetrics()).metrics
         ).toMatchObject({ hdr10: true });
 
+        // Once hdr10 is true, subsequent frames skip the frame.colorSpace WebIDL getter.
+        let colorSpaceReads = 0;
+        const nextFrame = createFakeVideoFrame(16_667, 3840, 2160);
+
+        Object.defineProperty(nextFrame, 'colorSpace', {
+            get: () => {
+                colorSpaceReads += 1;
+
+                return { primaries: 'bt2020', transfer: 'pq' };
+            }
+        });
+        dynamicEnv.decoders[0]?.emitOutput(nextFrame);
+        expect(colorSpaceReads).toBe(0);
+
+        dynamicSession.session.stop();
+
+        // Also cover PQ transfer promotion starting from hdr10 === false.
+        const pqEnv = createFakeStreamEnv();
+        const pqSession = await startWebCodecsDcSession(
+            pqEnv.scope,
+            createFakeStage().port,
+            dcRequest({ hdr10: false })
+        );
+
+        pqEnv.pcs[0]?.channels
+            .find((ch) => ch.label === 'video')
+            ?.emitMessage(
+                encodeDhwcChunk(
+                    {
+                        chunkCount: 1,
+                        chunkIdx: 0,
+                        codec: DHWC_CODEC_ID.VP9,
+                        flags: DHWC_FLAG.KEY,
+                        frameId: 1,
+                        hostDrawMs: 100
+                    },
+                    new Uint8Array([1])
+                )
+            );
+        await flush();
+
         const pqFrame = {
-            ...createFakeVideoFrame(16_667, 3840, 2160),
+            ...createFakeVideoFrame(0, 3840, 2160),
             colorSpace: { primaries: 'bt709', transfer: 'pq' }
         };
 
-        dynamicEnv.decoders[0]?.emitOutput(pqFrame);
-        expect(
-            (await dynamicSession.session.getMetrics()).metrics
-        ).toMatchObject({ hdr10: true });
+        pqEnv.decoders[0]?.emitOutput(pqFrame);
+        expect((await pqSession.session.getMetrics()).metrics).toMatchObject({
+            hdr10: true
+        });
+        pqSession.session.stop();
+    });
 
-        dynamicSession.session.stop();
+    test('runs zero rAF wakeups in immediate mode with zero sync delay and starts/stops rAF dynamically on setSyncDelay', async () => {
+        let rafScheduled = 0;
+        const env = createFakeStreamEnv();
+        const scope = {
+            ...env.scope,
+            requestAnimationFrame: (onTick: (time: number) => void): number => {
+                rafScheduled += 1;
+
+                return env.scope.requestAnimationFrame(onTick);
+            }
+        };
+        const started = await startWebCodecsDcSession(
+            scope,
+            createFakeStage().port,
+            dcRequest({
+                present: 'immediate',
+                render: '2d',
+                videoSyncDelayMs: 0
+            })
+        );
+
+        expect(rafScheduled).toBe(0);
+
+        started.session.setSyncDelay(40);
+        expect(rafScheduled).toBe(1);
+
+        started.session.setSyncDelay(0);
+        env.fireRaf();
+        expect(rafScheduled).toBe(1);
+
+        started.session.stop();
     });
 });
