@@ -50,7 +50,7 @@ const FPS_WINDOW_CAPACITY = 512;
  * @param decimals - Decimal precision.
  * @returns Rounded number.
  */
-function roundFixed(value: number, decimals: number): number {
+export function roundFixed(value: number, decimals: number): number {
     const factor = 10 ** decimals;
     const rounded = Math.round(value * factor) / factor;
 

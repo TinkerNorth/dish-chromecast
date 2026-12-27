@@ -1,3 +1,6 @@
+const HERO_FADE_FALLBACK_MS = 350;
+const ONCE = { once: true } as const;
+
 export interface ScreenHeroApp {
     readonly artDataUrl: string | null;
     readonly badge: string | null;
@@ -56,6 +59,13 @@ function buildHeroSplash(doc: Document, app: ScreenHeroApp): HTMLDivElement {
         const img = el('img', 'heroArt');
 
         img.alt = '';
+        img.addEventListener(
+            'error',
+            () => {
+                img.remove();
+            },
+            ONCE
+        );
         img.src = app.artDataUrl;
         splash.append(img);
     }
@@ -88,14 +98,11 @@ export function createScreenRenderer(doc: Document): ScreenRenderer {
     const screen = requireElement(doc, 'screen');
     const status = requireElement(doc, 'status');
     let hero: HTMLDivElement | null = null;
-    let fading = false;
+    let stopFade: (() => void) | null = null;
 
     const clearFade = (): void => {
-        if (fading) {
-            screen.removeEventListener('transitionend', clearFade);
-            fading = false;
-        }
-
+        stopFade?.();
+        stopFade = null;
         screen.classList.remove('heroFading');
     };
 
@@ -114,10 +121,17 @@ export function createScreenRenderer(doc: Document): ScreenRenderer {
             clearFade();
 
             if (hidden && hero !== null && screen.hidden === false) {
-                fading = true;
-                screen.addEventListener('transitionend', clearFade, {
-                    once: true
-                });
+                const view = doc.defaultView;
+                const timerId = view?.setTimeout(
+                    clearFade,
+                    HERO_FADE_FALLBACK_MS
+                );
+
+                screen.addEventListener('transitionend', clearFade, ONCE);
+                stopFade = (): void => {
+                    screen.removeEventListener('transitionend', clearFade);
+                    view?.clearTimeout(timerId);
+                };
                 screen.classList.add('heroFading');
             }
 

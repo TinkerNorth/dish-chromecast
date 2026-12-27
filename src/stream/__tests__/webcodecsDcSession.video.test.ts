@@ -922,7 +922,8 @@ describe('startWebCodecsDcSession', () => {
 
                 if (
                     config.codec === 'vp09.00.51.08' ||
-                    config.codec === 'avc1.4d402a'
+                    config.codec === 'avc1.4d402a' ||
+                    config.codec === 'avc1.4d401f'
                 ) {
                     return Promise.resolve({ supported: false });
                 }
@@ -1006,8 +1007,9 @@ describe('startWebCodecsDcSession', () => {
         await flush();
         expect(probeCalls).toBeGreaterThan(callsBeforeCacheHit);
 
-        // 5. H.264 Annex B caches avc1.640034|prefer-hardware|0=true; then H.264 AVCC with
-        //    avc1.4d402a probes candidate 0 (false) and hits cached true inside ensureDecoderConfigured.
+        // 5. H.264 Annex B (needsDescription=0) and H.264 AVCC (needsDescription=1) never alias
+        //    in configSupportCache; a second AVCC profile hits the cached AVCC fallback verdict
+        //    inside ensureDecoderConfigured.
         send(DHWC_CODEC_ID.H264_ANNEXB, DHWC_FLAG.KEY, 5);
         await flush();
 
@@ -1020,14 +1022,21 @@ describe('startWebCodecsDcSession', () => {
         send(DHWC_CODEC_ID.H264_AVCC, DHWC_FLAG.DESC, 7, avccMain);
         send(DHWC_CODEC_ID.H264_AVCC, DHWC_FLAG.KEY, 7);
         await flush();
-        expect(probeCalls).toBe(callsAfterAnnexb + 1);
+        expect(probeCalls).toBe(callsAfterAnnexb + 2);
+
+        const avccMain31 = Uint8Array.of(1, 0x4d, 0x40, 0x1f);
+
+        send(DHWC_CODEC_ID.H264_AVCC, DHWC_FLAG.DESC, 8, avccMain31);
+        send(DHWC_CODEC_ID.H264_AVCC, DHWC_FLAG.KEY, 8);
+        await flush();
+        expect(probeCalls).toBe(callsAfterAnnexb + 3);
 
         // 6. Bitrate sampling: first poll is null, subsequent poll after time advance reports kbps,
         //    zero-dt poll retains previous kbps.
         const m1 = await started.session.getMetrics();
 
         expect(m1.metrics).toMatchObject({ bitrateKbps: null });
-        send(DHWC_CODEC_ID.H264_AVCC, 0, 8, new Uint8Array(12_500));
+        send(DHWC_CODEC_ID.H264_AVCC, 0, 9, new Uint8Array(12_500));
         env.advanceTime(1000);
 
         const m2 = await started.session.getMetrics();
@@ -1238,5 +1247,213 @@ describe('startWebCodecsDcSession', () => {
         expect(vp9Probes).toBe(6);
         expect(healthEvents).toContain('unsupported');
         cacheSession.session.stop();
+    });
+
+    test('prevents configure/error cache poisoning, blocks HDR10<->SDR delta leaks during async probe, ignores stale colorSpace re-latch and keeps periodic 10-bit DESC zero-reset', async () => {
+        // Part A (P0-1): synchronous configure() throw on first candidate must not mutate
+        // decoderConfig or poison configSupportCache; async decoder error clears the cache.
+        const probed: [string, string | undefined][] = [];
+        let rejectHardwareConfigure = true;
+        const p01Env = createFakeStreamEnv({
+            isConfigSupported: async (config) => {
+                probed.push([config.codec, config.hardwareAcceleration]);
+
+                return Promise.resolve({ config, supported: true });
+            }
+        });
+        const BaseDecoder = p01Env.scope.VideoDecoder;
+
+        if (!isVideoDecoderStatic(BaseDecoder)) {
+            throw new Error('expected fake VideoDecoder');
+        }
+
+        const GuardedCtor = wrapVideoDecoder(BaseDecoder, () => {
+            if (!rejectHardwareConfigure) {
+                return false;
+            }
+
+            rejectHardwareConfigure = false;
+
+            return true;
+        });
+        const p01Session = await startWebCodecsDcSession(
+            { ...p01Env.scope, VideoDecoder: GuardedCtor },
+            createFakeStage().port,
+            dcRequest({ hdr10: false })
+        );
+        const p01Video = p01Env.pcs[0]?.channels.find(
+            (ch) => ch.label === 'video'
+        );
+        const sendTo = (
+            channel: typeof p01Video,
+            codec: number,
+            flags: number,
+            frameId: number,
+            payload = new Uint8Array([frameId & 0xff])
+        ): void => {
+            channel?.emitMessage(
+                encodeDhwcChunk(
+                    {
+                        chunkCount: 1,
+                        chunkIdx: 0,
+                        codec,
+                        flags,
+                        frameId,
+                        hostDrawMs: frameId * 16
+                    },
+                    payload
+                )
+            );
+        };
+
+        sendTo(p01Video, DHWC_CODEC_ID.VP9, DHWC_FLAG.KEY, 1);
+        await flush();
+
+        // First candidate (vp09.00.51.08 prefer-hardware) threw in configure(), so fallback
+        // candidate (vp09.00.41.08 prefer-hardware) succeeded without poisoning candidate 0.
+        expect(probed).toEqual([
+            ['vp09.00.51.08', 'prefer-hardware'],
+            ['vp09.00.41.08', 'prefer-hardware']
+        ]);
+        expect(p01Env.decoders[0]?.configs).toHaveLength(1);
+        expect(p01Env.decoders[0]?.configs[0]?.codec).toBe('vp09.00.41.08');
+
+        // Async hardware decoder error clears configSupportCache so the next keyframe re-probes.
+        const probesBeforeError = probed.length;
+
+        p01Env.decoders[0]?.emitError(new Error('hw decode fault'));
+        sendTo(p01Video, DHWC_CODEC_ID.VP9, DHWC_FLAG.KEY, 2);
+        await flush();
+        expect(probed.length).toBeGreaterThan(probesBeforeError);
+        expect(p01Env.decoders[1]?.configs[0]?.codec).toBe('vp09.00.51.08');
+        p01Session.session.stop();
+
+        // Part B (P0-2): mid-stream HDR10 <-> SDR keyframe delta N+1 must queue in
+        // pendingDuringConfig instead of leaking into the stale pre-switch decoder.
+        const gate: { release: (() => void) | null } = { release: null };
+        const p02Env = createFakeStreamEnv({
+            isConfigSupported: async (config) => {
+                if (config.colorSpace !== undefined) {
+                    await new Promise<void>((resolve) => {
+                        gate.release = resolve;
+                    });
+                }
+
+                return { config, supported: true };
+            }
+        });
+        const p02Session = await startWebCodecsDcSession(
+            p02Env.scope,
+            createFakeStage().port,
+            dcRequest({ hdr10: false })
+        );
+        const p02Video = p02Env.pcs[0]?.channels.find(
+            (ch) => ch.label === 'video'
+        );
+
+        sendTo(p02Video, DHWC_CODEC_ID.VP9, DHWC_FLAG.KEY, 1);
+        await flush();
+        expect(p02Env.decoders[0]?.decodedChunks).toHaveLength(1);
+
+        // Start async HDR10 switch on keyframe 2, then send delta 3 before probe resolves.
+        sendTo(p02Video, DHWC_CODEC_ID.VP9, DHWC_FLAG.KEY | DHWC_FLAG.HDR10, 2);
+        sendTo(p02Video, DHWC_CODEC_ID.VP9, 0, 3);
+        expect(p02Env.decoders[0]?.decodedChunks).toHaveLength(1);
+        expect(p02Env.decoders[0]?.resetCount()).toBe(1);
+
+        gate.release?.();
+        await flush();
+        expect(p02Env.decoders[0]?.decodedChunks).toHaveLength(3);
+        expect(p02Env.decoders[0]?.configs.slice(-1)[0]?.colorSpace).toEqual({
+            fullRange: false,
+            matrix: 'bt2020-ncl',
+            primaries: 'bt2020',
+            transfer: 'pq'
+        });
+        p02Session.session.stop();
+
+        // Part C (P0-3): periodic 10-bit DESC omitting 0x04 leaves HDR10 active with zero
+        // pipeline reset; HDR10 -> SDR transition resets decoder and ignores stale PQ frames;
+        // 8-bit SDR DESC reverts HDR10 even after hdr10Signaled is true.
+        const p03Env = createFakeStreamEnv();
+        const p03Session = await startWebCodecsDcSession(
+            p03Env.scope,
+            createFakeStage().port,
+            dcRequest({ hdr10: false })
+        );
+        const p03Video = p03Env.pcs[0]?.channels.find(
+            (ch) => ch.label === 'video'
+        );
+        const hevc10Bit = new Uint8Array(13);
+
+        hevc10Bit[0] = 1;
+        hevc10Bit[1] = 2;
+        hevc10Bit[12] = 153;
+
+        sendTo(p03Video, DHWC_CODEC_ID.HEVC_AVCC, DHWC_FLAG.DESC, 1, hevc10Bit);
+        sendTo(
+            p03Video,
+            DHWC_CODEC_ID.HEVC_AVCC,
+            DHWC_FLAG.KEY | DHWC_FLAG.HDR10,
+            1
+        );
+        await flush();
+
+        expect((await p03Session.session.getMetrics()).metrics).toMatchObject({
+            hdr10: true
+        });
+
+        const resetsBeforePeriodicDesc = p03Env.decoders[0]?.resetCount() ?? 0;
+
+        // Periodic GOP-head 10-bit DESC omitting 0x04 is a zero-reset no-op.
+        sendTo(p03Video, DHWC_CODEC_ID.HEVC_AVCC, DHWC_FLAG.DESC, 2, hevc10Bit);
+        expect(p03Env.decoders[0]?.resetCount()).toBe(resetsBeforePeriodicDesc);
+        expect((await p03Session.session.getMetrics()).metrics).toMatchObject({
+            hdr10: true
+        });
+
+        // Switch HDR10 -> SDR on KEY (0x04 cleared); resets decoder and ignores stale PQ output.
+        sendTo(p03Video, DHWC_CODEC_ID.HEVC_AVCC, DHWC_FLAG.KEY, 2);
+        await flush();
+        expect(p03Env.decoders[0]?.resetCount()).toBe(
+            resetsBeforePeriodicDesc + 1
+        );
+        p03Env.decoders[0]?.emitOutput({
+            ...createFakeVideoFrame(0, 3840, 2160),
+            colorSpace: { primaries: 'bt2020', transfer: 'pq' }
+        });
+        expect((await p03Session.session.getMetrics()).metrics).toMatchObject({
+            hdr10: false
+        });
+
+        // Re-enable HDR10 via DESC with 0x04, then revert via 8-bit SDR DESC without 0x04.
+        sendTo(
+            p03Video,
+            DHWC_CODEC_ID.HEVC_AVCC,
+            DHWC_FLAG.DESC | DHWC_FLAG.HDR10,
+            3,
+            hevc10Bit
+        );
+        sendTo(
+            p03Video,
+            DHWC_CODEC_ID.HEVC_AVCC,
+            DHWC_FLAG.KEY | DHWC_FLAG.HDR10,
+            3
+        );
+        await flush();
+        expect((await p03Session.session.getMetrics()).metrics).toMatchObject({
+            hdr10: true
+        });
+
+        const avc8Bit = Uint8Array.of(1, 0x64, 0x00, 0x2a);
+
+        sendTo(p03Video, DHWC_CODEC_ID.H264_AVCC, DHWC_FLAG.DESC, 4, avc8Bit);
+        sendTo(p03Video, DHWC_CODEC_ID.H264_AVCC, DHWC_FLAG.KEY, 4);
+        await flush();
+        expect((await p03Session.session.getMetrics()).metrics).toMatchObject({
+            hdr10: false
+        });
+
+        p03Session.session.stop();
     });
 });

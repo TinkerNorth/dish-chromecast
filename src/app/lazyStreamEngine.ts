@@ -17,31 +17,31 @@ const IDLE_STREAM_METRICS: StreamMetricsSnapshot = Object.freeze({
 
 const INACTIVE_SESSION = 'unknown or inactive stream session';
 
-interface LazyEngineState {
-    loaded: StreamEnginePort | null;
-    pending: Promise<StreamEnginePort> | null;
+export interface LazyLoaderState<T> {
+    loaded: T | null;
+    pending: Promise<T> | null;
     startToken: number;
 }
 
 /**
- * Load and cache the real stream engine once, clearing pending on failure so
- * subsequent starts can retry.
- * @param state - Lazy engine state.
- * @param load - Engine loader.
- * @returns Loaded stream engine.
+ * Load and cache a lazy port once, clearing pending on failure so subsequent
+ * calls can retry.
+ * @param state - Lazy loader state.
+ * @param load - Async loader resolving the port.
+ * @returns Loaded port.
  */
-async function loadEngine(
-    state: LazyEngineState,
-    load: StreamEngineLoader
-): Promise<StreamEnginePort> {
+export async function loadLazyResource<T>(
+    state: LazyLoaderState<T>,
+    load: () => Promise<T>
+): Promise<T> {
     const pending = (state.pending ??= load());
 
     try {
-        const engine = await pending;
+        const value = await pending;
 
-        state.loaded = engine;
+        state.loaded = value;
 
-        return engine;
+        return value;
     } catch (error) {
         if (state.pending === pending) {
             state.pending = null;
@@ -61,12 +61,12 @@ async function loadEngine(
  * @returns The engine offer.
  */
 async function startAfterLoad(
-    state: LazyEngineState,
+    state: LazyLoaderState<StreamEnginePort>,
     load: StreamEngineLoader,
     request: StreamStartRequest,
     token: number
 ): Promise<StreamOfferResult> {
-    const engine = await loadEngine(state, load);
+    const engine = await loadLazyResource(state, load);
 
     if (token !== state.startToken) {
         throw new Error('stream start superseded');
@@ -81,7 +81,9 @@ async function startAfterLoad(
  * @returns The loaded engine.
  * @throws {Error} When no engine has loaded, so no session can exist.
  */
-function requireLoaded(state: LazyEngineState): StreamEnginePort {
+function requireLoaded(
+    state: LazyLoaderState<StreamEnginePort>
+): StreamEnginePort {
     if (state.loaded === null) {
         throw new Error(INACTIVE_SESSION);
     }
@@ -101,7 +103,7 @@ function requireLoaded(state: LazyEngineState): StreamEnginePort {
 export function createLazyStreamEngine(
     load: StreamEngineLoader
 ): StreamEnginePort {
-    const state: LazyEngineState = {
+    const state: LazyLoaderState<StreamEnginePort> = {
         loaded: null,
         pending: null,
         startToken: 0

@@ -7,30 +7,25 @@ export interface StatsReportLike {
     readonly has: (key: string) => boolean;
 }
 
+export interface RateCursor {
+    readonly count: number | null;
+    readonly rate: number | null;
+    readonly total: number | null;
+}
+
 export interface WebRtcAudioCursor {
-    readonly jbDelay: number | null;
-    readonly jbEmitted: number | null;
-    readonly jbMinDelay: number | null;
-    readonly lastAudioJbDelayMs: number | null;
-    readonly lastAudioJbMinDelayMs: number | null;
-    readonly lastAudioPlayoutDelayMs: number | null;
-    readonly playoutDelay: number | null;
-    readonly playoutSamples: number | null;
+    readonly jb: RateCursor;
+    readonly jbMin: RateCursor;
+    readonly playout: RateCursor;
 }
 
 export interface WebRtcStatsCursor {
     readonly audio: WebRtcAudioCursor | null;
-    readonly bytesReceived: number | null;
-    readonly framesDecoded: number | null;
-    readonly jbDelay: number | null;
-    readonly jbEmitted: number | null;
-    readonly lastBitrateKbps: number | null;
-    readonly lastDecodeMs: number | null;
-    readonly lastJbDelayMs: number | null;
-    readonly lastProcessingDelayMs: number | null;
+    readonly bytes: RateCursor;
+    readonly decode: RateCursor;
+    readonly jb: RateCursor;
+    readonly proc: RateCursor;
     readonly timestamp: number;
-    readonly totalDecode: number | null;
-    readonly totalProc: number | null;
 }
 
 export interface ExtractedWebRtcStats {
@@ -174,12 +169,6 @@ export function computeDeltaPerCount(
     return Number.isFinite(rate) ? rate : null;
 }
 
-interface CumulativeRateStep {
-    readonly count: number | null;
-    readonly rate: number | null;
-    readonly total: number | null;
-}
-
 interface CumulativeRateScale {
     readonly decimals: number;
     readonly scale: number;
@@ -194,49 +183,48 @@ const KBPS_PER_MS: CumulativeRateScale = { decimals: 1, scale: 8 };
  * Resets cleanly to null when either counter is missing or moves backwards.
  * @param currTotal - Current cumulative numerator.
  * @param currCount - Current cumulative denominator.
- * @param prevTotal - Previous cumulative numerator, or null/undefined.
- * @param prevCount - Previous cumulative denominator, or null/undefined.
- * @param prevRate - Last computed per-unit rate, or null/undefined.
+ * @param prev - Previous counter snapshot, or null/undefined.
  * @param unit - Scale multiplier and rounding precision.
- * @returns Updated counter pair and rounded rate.
+ * @returns Frozen updated counter pair and rounded rate.
  */
 function stepCumulativeRate(
     currTotal: number | null,
     currCount: number | null,
-    prevTotal: number | null | undefined,
-    prevCount: number | null | undefined,
-    prevRate: number | null | undefined,
+    prev?: RateCursor,
     unit: CumulativeRateScale = MS_PER_UNIT
-): CumulativeRateStep {
+): RateCursor {
     if (
+        prev === undefined ||
         currTotal === null ||
         currCount === null ||
-        prevTotal === null ||
-        prevTotal === undefined ||
-        prevCount === null ||
-        prevCount === undefined
+        prev.total === null ||
+        prev.count === null
     ) {
-        return { count: currCount, rate: null, total: currTotal };
+        return Object.freeze({
+            count: currCount,
+            rate: null,
+            total: currTotal
+        });
     }
 
-    if (currCount === prevCount && currTotal >= prevTotal) {
-        return { count: prevCount, rate: prevRate ?? null, total: prevTotal };
+    if (currCount === prev.count && currTotal >= prev.total) {
+        return prev;
     }
 
-    return {
+    return Object.freeze({
         count: currCount,
         rate: roundOrNull(
             computeDeltaPerCount(
                 currTotal,
-                prevTotal,
+                prev.total,
                 currCount,
-                prevCount,
+                prev.count,
                 unit.scale
             ),
             unit.decimals
         ),
         total: currTotal
-    };
+    });
 }
 
 type StatsRecord = Readonly<Record<string, unknown>>;
@@ -385,85 +373,27 @@ function extractAudio(
     }
 
     const audioEmitted = aud('jitterBufferEmittedCount');
-    const jbStep = stepCumulativeRate(
+    const jb = stepCumulativeRate(
         aud('jitterBufferDelay'),
         audioEmitted,
-        prevAudio?.jbDelay,
-        prevAudio?.jbEmitted,
-        prevAudio?.lastAudioJbDelayMs
+        prevAudio?.jb
     );
-    const jbMinStep = stepCumulativeRate(
+    const jbMin = stepCumulativeRate(
         aud('jitterBufferMinimumDelay'),
         audioEmitted,
-        prevAudio?.jbMinDelay,
-        prevAudio?.jbEmitted,
-        prevAudio?.lastAudioJbMinDelayMs
+        prevAudio?.jbMin
     );
-    const playoutStep = stepCumulativeRate(
+    const playout = stepCumulativeRate(
         readNumber(mediaPlayout, 'totalPlayoutDelay'),
         readNumber(mediaPlayout, 'totalSamplesCount'),
-        prevAudio?.playoutDelay,
-        prevAudio?.playoutSamples,
-        prevAudio?.lastAudioPlayoutDelayMs
+        prevAudio?.playout
     );
 
     return {
-        audioJbDelayMs: jbStep.rate,
-        audioJbMinDelayMs: jbMinStep.rate,
-        audioPlayoutDelayMs: playoutStep.rate,
-        cursor: Object.freeze({
-            jbDelay: jbStep.total,
-            jbEmitted: jbStep.count,
-            jbMinDelay: jbMinStep.total,
-            lastAudioJbDelayMs: jbStep.rate,
-            lastAudioJbMinDelayMs: jbMinStep.rate,
-            lastAudioPlayoutDelayMs: playoutStep.rate,
-            playoutDelay: playoutStep.total,
-            playoutSamples: playoutStep.count
-        })
-    };
-}
-
-interface VideoSteps {
-    readonly decode: CumulativeRateStep;
-    readonly jb: CumulativeRateStep;
-    readonly proc: CumulativeRateStep;
-}
-
-/**
- * Advance the video jitter-buffer, decode and processing-delay counters.
- * @param vid - Reader for inbound video numeric fields.
- * @param framesDecoded - Decoded frame count from the current stats snapshot.
- * @param prev - Previous stats cursor, or null.
- * @returns The three counter steps.
- */
-function stepVideoCounters(
-    vid: (key: string) => number | null,
-    framesDecoded: number | null,
-    prev: WebRtcStatsCursor | null
-): VideoSteps {
-    return {
-        decode: stepCumulativeRate(
-            vid('totalDecodeTime'),
-            framesDecoded,
-            prev?.totalDecode,
-            prev?.framesDecoded,
-            prev?.lastDecodeMs
-        ),
-        jb: stepCumulativeRate(
-            vid('jitterBufferDelay'),
-            vid('jitterBufferEmittedCount'),
-            prev?.jbDelay,
-            prev?.jbEmitted,
-            prev?.lastJbDelayMs
-        ),
-        proc: stepCumulativeRate(
-            vid('totalProcessingDelay'),
-            framesDecoded,
-            prev?.totalProc,
-            prev?.framesDecoded,
-            prev?.lastProcessingDelayMs
-        )
+        audioJbDelayMs: jb.rate,
+        audioJbMinDelayMs: jbMin.rate,
+        audioPlayoutDelayMs: playout.rate,
+        cursor: Object.freeze({ jb, jbMin, playout })
     };
 }
 
@@ -491,26 +421,37 @@ export function extractWebRtcStats(
         pickNum(inboundVideo, legacyTrack, key);
     const aud = (key: string): number | null => readNumber(inboundAudio, key);
     const timestamp = readNumber(inboundVideo, 'timestamp') ?? nowMs;
-    const bytesReceived = vid('bytesReceived');
-    const bitrateKbps = stepCumulativeRate(
-        bytesReceived,
+    const bytes = stepCumulativeRate(
+        vid('bytesReceived'),
         timestamp,
-        prev?.bytesReceived,
-        prev?.timestamp,
-        prev?.lastBitrateKbps,
+        prev?.bytes,
         KBPS_PER_MS
-    ).rate;
+    );
     const framesDecoded = vid('framesDecoded');
     const fps =
         vid('framesPerSecond') ??
         computeDeltaPerCount(
             framesDecoded,
-            prev?.framesDecoded,
+            prev?.decode.count,
             timestamp,
             prev?.timestamp,
             1000
         );
-    const steps = stepVideoCounters(vid, framesDecoded, prev);
+    const decode = stepCumulativeRate(
+        vid('totalDecodeTime'),
+        framesDecoded,
+        prev?.decode
+    );
+    const jb = stepCumulativeRate(
+        vid('jitterBufferDelay'),
+        vid('jitterBufferEmittedCount'),
+        prev?.jb
+    );
+    const proc = stepCumulativeRate(
+        vid('totalProcessingDelay'),
+        framesDecoded,
+        prev?.proc
+    );
     const codecReport = lookupRecord(
         stats,
         readString(inboundVideo, 'codecId')
@@ -528,31 +469,25 @@ export function extractWebRtcStats(
         audioConcealedSamples: aud('concealedSamples'),
         audioPacketsLost: aud('packetsLost'),
         audioPacketsReceived: aud('packetsReceived'),
-        bitrateKbps,
+        bitrateKbps: bytes.rate,
         codec: readString(codecReport, 'mimeType'),
         cursor: Object.freeze({
             audio: audioCursor,
-            bytesReceived,
-            framesDecoded: steps.decode.count,
-            jbDelay: steps.jb.total,
-            jbEmitted: steps.jb.count,
-            lastBitrateKbps: bitrateKbps,
-            lastDecodeMs: steps.decode.rate,
-            lastJbDelayMs: steps.jb.rate,
-            lastProcessingDelayMs: steps.proc.rate,
-            timestamp,
-            totalDecode: steps.decode.total,
-            totalProc: steps.proc.total
+            bytes,
+            decode,
+            jb,
+            proc,
+            timestamp
         }),
-        decodeMs: steps.decode.rate,
+        decodeMs: decode.rate,
         fps: roundOrNull(fps, 2),
         frameHeight: vid('frameHeight'),
         framesDecoded,
         framesDropped: vid('framesDropped'),
         framesReceived: vid('framesReceived'),
         frameWidth: vid('frameWidth'),
-        jbDelayMs: steps.jb.rate,
-        processingDelayMs: steps.proc.rate,
+        jbDelayMs: jb.rate,
+        processingDelayMs: proc.rate,
         rttMs: rttSec === null ? null : roundOrNull(rttSec * 1000, 3)
     });
 }

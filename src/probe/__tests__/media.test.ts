@@ -131,7 +131,7 @@ describe('collectWebCodecs', () => {
             ['av01.0.13M.08', 'no-preference', 3840, 2160, true, undefined],
             ['av01.0.13M.08', 'prefer-hardware', 3840, 2160, true, undefined],
             [
-                'av01.0.12M.10',
+                'av01.0.13M.10',
                 'no-preference',
                 3840,
                 2160,
@@ -144,7 +144,7 @@ describe('collectWebCodecs', () => {
                 }
             ],
             [
-                'av01.0.12M.10',
+                'av01.0.13M.10',
                 'prefer-hardware',
                 3840,
                 2160,
@@ -546,7 +546,7 @@ describe('collectDecodingInfo', () => {
                 type: 'media-source',
                 video: {
                     bitrate: 30_000_000,
-                    contentType: 'video/mp4; codecs="avc1.640032"',
+                    contentType: 'video/mp4; codecs="avc1.640034"',
                     framerate: 120,
                     height: 1080,
                     width: 1920
@@ -556,7 +556,7 @@ describe('collectDecodingInfo', () => {
                 type: 'media-source',
                 video: {
                     bitrate: 30_000_000,
-                    contentType: 'video/mp4; codecs="hvc1.1.6.L123.B0"',
+                    contentType: 'video/mp4; codecs="hvc1.1.6.L153.B0"',
                     framerate: 120,
                     height: 1080,
                     width: 1920
@@ -620,7 +620,7 @@ describe('collectDecodingInfo', () => {
                 video: {
                     bitrate: 50_000_000,
                     colorGamut: 'rec2020',
-                    contentType: 'video/mp4; codecs="av01.0.12M.10"',
+                    contentType: 'video/mp4; codecs="av01.0.13M.10"',
                     framerate: 60,
                     hdrMetadataType: 'smpteSt2086',
                     height: 2160,

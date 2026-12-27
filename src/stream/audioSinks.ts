@@ -1,6 +1,5 @@
 import type { WebCodecsAudioRenderMode } from '../domain/protocol';
 import { createMstgAudioSink } from './audioMstgSink';
-import { isAudioMstgCtor, isMediaStreamCtor } from './guards';
 import type { StreamAudioSink, StreamScope, StreamStagePort } from './types';
 import { createWebAudioSink } from './webAudioSink';
 
@@ -22,19 +21,11 @@ export function createAudioSink(
             return createMstgAudioSink(scope, stage);
         case 'webaudio':
             return createWebAudioSink(scope);
-        case 'auto': {
-            if (
-                isAudioMstgCtor(scope.MediaStreamTrackGenerator) &&
-                isMediaStreamCtor(scope.MediaStream)
-            ) {
-                try {
-                    return createMstgAudioSink(scope, stage);
-                } catch {
-                    // Fall back to Web Audio when audio MSTG construction fails.
-                }
+        case 'auto':
+            try {
+                return createMstgAudioSink(scope, stage);
+            } catch {
+                return createWebAudioSink(scope);
             }
-
-            return createWebAudioSink(scope);
-        }
     }
 }

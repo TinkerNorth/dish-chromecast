@@ -1,4 +1,4 @@
-import type { CapabilityReport } from '../domain/report';
+import { expectDefined, type CapabilityReport } from '../domain/report';
 import type { EncodedReport } from '../domain/reportTarget';
 
 export type CompressionStreamCtor = new (
@@ -10,30 +10,8 @@ export interface EncodeReportRuntime {
     readonly encodeUtf8: (text: string) => Uint8Array<ArrayBuffer>;
 }
 
-const BASE64URL_CHUNK_SIZE = 4096;
-
-/**
- * Map a 6-bit value (0..63) to its RFC 4648 base64url ASCII character code.
- * @param bits - Integer whose low 6 bits select the base64url symbol.
- * @returns ASCII character code in A-Z, a-z, 0-9, '-' or '_'.
- */
-function base64UrlCode(bits: number): number {
-    const value = bits & 0x3f;
-
-    if (value < 26) {
-        return value + 65;
-    }
-
-    if (value < 52) {
-        return value + 71;
-    }
-
-    if (value < 62) {
-        return value - 4;
-    }
-
-    return value === 62 ? 45 : 95;
-}
+const BASE64URL_ALPHABET =
+    'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
 
 /**
  * Encode bytes as unpadded base64url (RFC 4648 section 5) in pure ES2021 so
@@ -42,45 +20,21 @@ function base64UrlCode(bits: number): number {
  * @returns Text safe in a URL query.
  */
 export function toBase64Url(bytes: Uint8Array): string {
-    const codes = new Uint8Array(Math.ceil((bytes.length * 4) / 3));
-    let buffer = 0;
-    let count = 0;
-    let write = 0;
-
-    for (const byte of bytes) {
-        buffer = (buffer << 8) | byte;
-        count += 1;
-
-        if (count === 3) {
-            codes[write] = base64UrlCode(buffer >> 18);
-            codes[write + 1] = base64UrlCode(buffer >> 12);
-            codes[write + 2] = base64UrlCode(buffer >> 6);
-            codes[write + 3] = base64UrlCode(buffer);
-            write += 4;
-            buffer = 0;
-            count = 0;
-        }
-    }
-
-    if (count === 1) {
-        codes[write] = base64UrlCode(buffer >> 2);
-        codes[write + 1] = base64UrlCode(buffer << 4);
-    } else if (count === 2) {
-        codes[write] = base64UrlCode(buffer >> 10);
-        codes[write + 1] = base64UrlCode(buffer >> 4);
-        codes[write + 2] = base64UrlCode(buffer << 2);
-    }
-
     let output = '';
 
-    for (
-        let offset = 0;
-        offset < codes.length;
-        offset += BASE64URL_CHUNK_SIZE
-    ) {
-        output += String.fromCharCode(
-            ...codes.subarray(offset, offset + BASE64URL_CHUNK_SIZE)
-        );
+    for (let index = 0; index < bytes.length; index += 3) {
+        const b0 = expectDefined(bytes[index], 'byte');
+        const b1 = bytes[index + 1];
+        const b2 = bytes[index + 2];
+        const bits = (b0 << 16) | ((b1 ?? 0) << 8) | (b2 ?? 0);
+
+        output +=
+            BASE64URL_ALPHABET.charAt((bits >> 18) & 0x3f) +
+            BASE64URL_ALPHABET.charAt((bits >> 12) & 0x3f) +
+            (b1 === undefined
+                ? ''
+                : BASE64URL_ALPHABET.charAt((bits >> 6) & 0x3f)) +
+            (b2 === undefined ? '' : BASE64URL_ALPHABET.charAt(bits & 0x3f));
     }
 
     return output;

@@ -496,7 +496,7 @@ export interface MstgWritableLike<T>
 
 export interface MstgPump<T extends MstgFrameLike> {
     readonly dropped: () => number;
-    readonly push: (frame: T, admit?: () => boolean) => void;
+    readonly push: (frame: T) => void;
     readonly written: () => number;
 }
 
@@ -505,10 +505,12 @@ export interface MstgPump<T extends MstgFrameLike> {
  * in-flight backpressure, clones admitted frames, closes rejected clones and
  * tracks written and dropped counts for both video and audio MSTG sinks.
  * @param writer - MediaStreamTrackGenerator writable stream writer.
+ * @param admit - Optional frame admission predicate evaluated before cloning.
  * @returns Pump with push, written and dropped accessors.
  */
 export function createMstgPump<T extends MstgFrameLike>(
-    writer: MstgWritableLike<T>
+    writer: MstgWritableLike<T>,
+    admit?: (frame: T) => boolean
 ): MstgPump<T> {
     let droppedCount = 0;
     let inFlightWrites = 0;
@@ -528,18 +530,20 @@ export function createMstgPump<T extends MstgFrameLike>(
 
     return {
         dropped: (): number => droppedCount,
-        push: (frame: T, admit?: () => boolean): void => {
+        push: (frame: T): void => {
             if (
                 isMstgWriterSaturated(writer, inFlightWrites) ||
-                admit?.() === false
+                admit?.(frame) === false
             ) {
                 droppedCount += 1;
 
                 return;
             }
 
+            const clone = frame.clone();
+
             inFlightWrites += 1;
-            void writeClone(frame.clone());
+            void writeClone(clone);
         },
         written: (): number => writtenCount
     };

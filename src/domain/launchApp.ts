@@ -6,6 +6,7 @@ const MAX_APP_BADGE_CHARS = 32;
 const MAX_APP_SUBTITLE_CHARS = 96;
 const MAX_APP_TITLE_CHARS = 120;
 const ART_RE = /^data:image\/(?:webp|jpeg|png);base64,[A-Za-z0-9+/=]+$/u;
+const UNSAFE_TEXT_RE = /[\p{Cc}\u202a-\u202e\u2066-\u2069]/gu;
 
 export interface LaunchAppMetadata {
     readonly artDataUrl: string | null;
@@ -37,7 +38,7 @@ function readText(
         return undefined;
     }
 
-    const text = raw.trim();
+    const text = raw.replace(UNSAFE_TEXT_RE, '').trim();
 
     if (text.length === 0) {
         return null;

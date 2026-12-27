@@ -98,6 +98,7 @@ function handleDecoderOutput(
     const colorSpace = frame.colorSpace;
 
     if (
+        !ctx.state.hdr10Signaled &&
         colorSpace !== undefined &&
         (typeof colorSpace.transfer === 'string' ||
             typeof colorSpace.primaries === 'string')
@@ -156,6 +157,7 @@ function handleDecoderError(
         return;
     }
 
+    ctx.configSupportCache.clear();
     resetVideoPipeline(ctx);
     closeDecoderSafely(ctx.state.decoder);
     ctx.state.decoderHealthySinceMs = null;

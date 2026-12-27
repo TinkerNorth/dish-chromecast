@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { beforeEach, describe, expect, test } from 'vitest';
+import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { createScreenRenderer } from '../screen';
 
 beforeEach(() => {
@@ -113,5 +113,60 @@ describe('createScreenRenderer', () => {
         renderer.setApp(null);
         expect(screen.classList.contains('hasHero')).toBe(false);
         expect(screen.querySelector('.heroSplash')).toBeNull();
+    });
+
+    test('removes heroArt on image decode error, clears heroFading via fallback timer and handles detached documents', () => {
+        vi.useFakeTimers();
+
+        try {
+            const screen = mount('screen');
+
+            mount('status');
+
+            const renderer = createScreenRenderer(document);
+
+            renderer.setApp({
+                artDataUrl: 'data:image/png;base64,AAAA',
+                badge: null,
+                subtitle: null,
+                title: 'Broken Art'
+            });
+
+            const img = screen.querySelector('img.heroArt');
+
+            expect(img).not.toBeNull();
+            img?.dispatchEvent(new Event('error'));
+            expect(screen.querySelector('img.heroArt')).toBeNull();
+
+            // If transitionend never fires, the fallback timer still clears .heroFading.
+            renderer.setHidden(true);
+            expect(screen.classList.contains('heroFading')).toBe(true);
+            vi.advanceTimersByTime(350);
+            expect(screen.classList.contains('heroFading')).toBe(false);
+        } finally {
+            vi.useRealTimers();
+        }
+
+        // Detached document (defaultView === null) still fades and cleans up safely.
+        const detached = document.implementation.createHTMLDocument('detached');
+        const detachedScreen = detached.createElement('div');
+        const detachedStatus = detached.createElement('div');
+
+        detachedScreen.id = 'screen';
+        detachedStatus.id = 'status';
+        detached.body.append(detachedScreen, detachedStatus);
+
+        const detachedRenderer = createScreenRenderer(detached);
+
+        detachedRenderer.setApp({
+            artDataUrl: null,
+            badge: null,
+            subtitle: null,
+            title: 'Detached'
+        });
+        detachedRenderer.setHidden(true);
+        expect(detachedScreen.classList.contains('heroFading')).toBe(true);
+        detachedScreen.dispatchEvent(new Event('transitionend'));
+        expect(detachedScreen.classList.contains('heroFading')).toBe(false);
     });
 });

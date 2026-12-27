@@ -664,20 +664,39 @@ describe('receiver machine: commands', () => {
             { requestId: 'stop-idle', senderId: 's1', type: 'ReplyStatus' }
         ]);
 
-        // Idle disconnect with senders remaining preserves launchApp; last sender leaving clears it.
-        const keptOnOneLeft = reduceReceiver(prepared.state, {
+        // Idle disconnect of an unrelated sender preserves launchApp; preparing sender
+        // disconnecting before STREAM_START or last sender leaving clears it immediately.
+        const keptOnOtherLeave = reduceReceiver(prepared.state, {
             reason: 'other',
             remainingSenders: 1,
             senderId: 's2',
             type: 'SenderDisconnected'
         });
 
-        expect(keptOnOneLeft.state.launchApp).toBe(app);
+        expect(keptOnOtherLeave.state.launchApp).toBe(app);
+
+        const clearedOnPreparerLeave = reduceReceiver(prepared.state, {
+            reason: 'other',
+            remainingSenders: 1,
+            senderId: 's1',
+            type: 'SenderDisconnected'
+        });
+
+        expect(clearedOnPreparerLeave.state.launchApp).toBeNull();
+        expect(clearedOnPreparerLeave.state.launchAppSenderId).toBeNull();
+
+        // Another sender starting without app does not inherit s1's prepared launchApp.
+        const startedByOther = reduceReceiver(
+            prepared.state,
+            received('s2', START_COMMAND)
+        );
+
+        expect(startedByOther.state.launchApp).toBeNull();
 
         const clearedOnEmpty = reduceReceiver(prepared.state, {
             reason: 'other',
             remainingSenders: 0,
-            senderId: 's1',
+            senderId: null,
             type: 'SenderDisconnected'
         });
 

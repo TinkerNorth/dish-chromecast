@@ -158,15 +158,18 @@ async function runSection(
     let timerId = 0;
     let unsubscribe: (() => void) | undefined;
     const aborted = new Promise<never>((_resolve, reject) => {
-        timerId = scope.setTimeout(() => {
+        const abort = (message: string): void => {
             sectionController.cancel();
-            reject(new Error(`no answer within ${String(timeoutMs)} ms`));
+            reject(new Error(message));
+        };
+
+        timerId = scope.setTimeout(() => {
+            abort(`no answer within ${timeoutMs} ms`);
         }, timeoutMs);
 
         if (parentSignal !== undefined) {
             unsubscribe = parentSignal.onCancel(() => {
-                sectionController.cancel();
-                reject(new Error('probe cancelled'));
+                abort('probe cancelled');
             });
         }
     });

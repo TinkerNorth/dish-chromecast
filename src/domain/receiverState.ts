@@ -53,6 +53,7 @@ export interface ReceiverState {
     readonly cachedReport: CapabilityReport | null;
     readonly generation: number;
     readonly launchApp: LaunchAppMetadata | null;
+    readonly launchAppSenderId: string | null;
     readonly lifecycle: ReceiverLifecycle;
     readonly probe: 'idle' | 'running';
     readonly probeWaiters: readonly ProbeWaiter[];
@@ -215,10 +216,15 @@ export interface Reduction {
 
 export const NO_WAITERS: readonly ProbeWaiter[] = Object.freeze([]);
 
+export const NO_LAUNCH_APP = Object.freeze({
+    launchApp: null,
+    launchAppSenderId: null
+});
+
 export const INITIAL_RECEIVER_STATE: ReceiverState = Object.freeze({
+    ...NO_LAUNCH_APP,
     cachedReport: null,
     generation: 0,
-    launchApp: null,
     lifecycle: 'created',
     probe: 'idle',
     probeWaiters: NO_WAITERS,

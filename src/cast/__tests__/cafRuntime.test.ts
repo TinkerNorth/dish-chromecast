@@ -770,21 +770,39 @@ describe('readCafMaxRefreshRateHz and readCafHdrFormats', () => {
             return caf;
         };
 
-        // 4K 120 Hz device matches UHD 120 on the first probe.
-        const uhd120 = makeNativeCaf(
-            (_mime, _codec, width, _height, hz) => width === 3840 && hz === 120
-        );
+        // 4K 120 Hz device matches UHD 120 using genuine 120 Hz codec levels (not L5.0/L4.1).
+        const uhd120Calls: unknown[][] = [];
+        const uhd120 = makeNativeCaf((mime, codec, width, height, hz) => {
+            uhd120Calls.push([mime, codec, width, height, hz]);
+
+            return (
+                width === 3840 &&
+                hz === 120 &&
+                (codec === 'hev1.1.6.L156.B0' || codec === 'av01.0.14M.08')
+            );
+        });
 
         expect(readCafMaxRefreshRateHz(uhd120, true)).toBe(120);
+        expect(uhd120Calls).toEqual([
+            ['video/mp4', 'hev1.1.6.L156.B0', 3840, 2160, 120]
+        ]);
         // Without 4K support, UHD queries are skipped so the same stub falls back to 60.
         expect(readCafMaxRefreshRateHz(uhd120, false)).toBe(60);
 
-        // 1080p 120 Hz device matches FHD 120.
-        const fhd120 = makeNativeCaf(
-            (_mime, _codec, width, _height, hz) => width === 1920 && hz === 120
-        );
+        // 1080p 120 Hz device matches FHD 120 with genuine 1080p120 codec levels.
+        const fhd120Calls: unknown[][] = [];
+        const fhd120 = makeNativeCaf((mime, codec, width, height, hz) => {
+            fhd120Calls.push([mime, codec, width, height, hz]);
+
+            return width === 1920 && hz === 120 && codec === 'av01.0.13M.08';
+        });
 
         expect(readCafMaxRefreshRateHz(fhd120)).toBe(120);
+        expect(fhd120Calls).toEqual([
+            ['video/mp4', 'avc1.640034', 1920, 1080, 120],
+            ['video/mp4', 'hev1.1.6.L153.B0', 1920, 1080, 120],
+            ['video/mp4', 'av01.0.13M.08', 1920, 1080, 120]
+        ]);
 
         // 30 Hz Cast device returns 30.
         const fhd30 = makeNativeCaf(

@@ -1,3 +1,4 @@
+import { HDR10_COLOR_SPACE } from '../domain/dhwc';
 import { buildOpusHead, OPUS_SURROUND_5_1 } from '../domain/opusHead';
 import { describeError, type JsonValue } from '../domain/report';
 import { hasMethod, isVideoElement } from './guards';
@@ -9,13 +10,6 @@ import type {
     VideoDecoderStatic
 } from './types';
 
-const PQ_COLOR_SPACE = {
-    fullRange: false,
-    matrix: 'bt2020-ncl',
-    primaries: 'bt2020',
-    transfer: 'pq'
-};
-
 const C_AVC_42 = 'avc1.64002a';
 const C_AVC_42M = 'avc1.4d402a';
 const C_AVC_52 = 'avc1.640034';
@@ -26,19 +20,19 @@ const C_VP9_41 = 'vp09.00.41.08';
 const C_VP9_51 = 'vp09.00.51.08';
 const C_AV1_41 = 'av01.0.09M.08';
 const C_AV1_51 = 'av01.0.13M.08';
-const C_AV1_PQ = 'av01.0.12M.10';
+const C_AV1_PQ = 'av01.0.13M.10';
 
 const codecMime = (container: string, codec: string): string =>
     `${container}; codecs="${codec}"`;
 const mp4 = (codec: string): string => codecMime('video/mp4', codec);
 const webm = (codec: string): string => codecMime('video/webm', codec);
 
-type DecodingSize = readonly [number, number, number, number, string, boolean?];
+type DecodingSize = readonly [number, number, number, number, boolean?];
 
-const HD: DecodingSize = [1920, 1080, 60, 20_000_000, '1080p60'];
-const HD120: DecodingSize = [1920, 1080, 120, 30_000_000, '1080p120'];
-const UHD: DecodingSize = [3840, 2160, 60, 40_000_000, '2160p60'];
-const UHD_HDR: DecodingSize = [3840, 2160, 60, 50_000_000, '2160p60', true];
+const HD: DecodingSize = [1920, 1080, 60, 20_000_000];
+const HD120: DecodingSize = [1920, 1080, 120, 30_000_000];
+const UHD: DecodingSize = [3840, 2160, 60, 40_000_000];
+const UHD_HDR: DecodingSize = [3840, 2160, 60, 50_000_000, true];
 
 type VideoCodecCase = readonly [string, string, DecodingSize?];
 
@@ -84,13 +78,19 @@ type DecodingCase = readonly [
     DecodingSize
 ];
 
+const sizeTag = (size: DecodingSize): string => `${size[1]}p${size[2]}`;
 const mseCase = (
     name: string,
-    contentType: string,
+    codec: string,
     size: DecodingSize
-): DecodingCase => [`mse${name}_${size[4]}`, 'media-source', contentType, size];
+): DecodingCase => [
+    `mse${name}_${sizeTag(size)}`,
+    'media-source',
+    codec.startsWith('vp') ? webm(codec) : mp4(codec),
+    size
+];
 const rtcCase = (name: string, size: DecodingSize): DecodingCase => [
-    `webrtc${name}_${size[4]}`,
+    `webrtc${name}_${sizeTag(size)}`,
     'webrtc',
     `video/${name.toLowerCase()}`,
     size
@@ -99,18 +99,18 @@ const rtcCase = (name: string, size: DecodingSize): DecodingCase => [
 const FIRST_WEBRTC_NAME = 'webrtcH264_1080p60';
 
 const INITIAL_DECODING_CASES: readonly DecodingCase[] = [
-    mseCase('H264', mp4(C_AVC_42), HD),
-    mseCase('Hevc', mp4(C_HEVC_41), HD),
-    mseCase('Vp9', webm(C_VP9_41), HD),
-    mseCase('Av1', mp4(C_AV1_41), HD),
-    mseCase('H264', mp4('avc1.640032'), HD120),
-    mseCase('Hevc', mp4(C_HEVC_41), HD120),
-    mseCase('H264', mp4(C_AVC_52), UHD),
-    mseCase('Hevc', mp4(C_HEVC_51), UHD),
-    mseCase('Vp9', webm(C_VP9_51), UHD),
-    mseCase('Av1', mp4(C_AV1_51), UHD),
-    mseCase('HevcHdr10', mp4(C_HEVC_PQ), UHD_HDR),
-    mseCase('Av1Hdr10', mp4(C_AV1_PQ), UHD_HDR),
+    mseCase('H264', C_AVC_42, HD),
+    mseCase('Hevc', C_HEVC_41, HD),
+    mseCase('Vp9', C_VP9_41, HD),
+    mseCase('Av1', C_AV1_41, HD),
+    mseCase('H264', C_AVC_52, HD120),
+    mseCase('Hevc', C_HEVC_51, HD120),
+    mseCase('H264', C_AVC_52, UHD),
+    mseCase('Hevc', C_HEVC_51, UHD),
+    mseCase('Vp9', C_VP9_51, UHD),
+    mseCase('Av1', C_AV1_51, UHD),
+    mseCase('HevcHdr10', C_HEVC_PQ, UHD_HDR),
+    mseCase('Av1Hdr10', C_AV1_PQ, UHD_HDR),
     rtcCase('H264', HD)
 ];
 
@@ -152,8 +152,7 @@ async function videoSupport(
     entry: VideoCodecCase,
     hardwareAcceleration: HardwareAcceleration
 ): Promise<JsonValue> {
-    const [, codec, [codedWidth, codedHeight, , , , hdr10 = false] = HD] =
-        entry;
+    const [, codec, [codedWidth, codedHeight, , , hdr10 = false] = HD] = entry;
 
     try {
         const config: VideoDecoderConfig = {
@@ -165,7 +164,7 @@ async function videoSupport(
         };
 
         if (hdr10) {
-            Reflect.set(config, 'colorSpace', PQ_COLOR_SPACE);
+            Reflect.set(config, 'colorSpace', HDR10_COLOR_SPACE);
         }
 
         const support = await decoder.isConfigSupported(config);
@@ -202,6 +201,32 @@ async function audioSupport(
     } catch (error) {
         return describeError(error);
     }
+}
+
+/**
+ * Dispatch an array of async probe queries concurrently, stopping dispatch
+ * early if cancelled, and resolve them in canonical input order.
+ * @param items - Probe inputs.
+ * @param run - Query starter invoked per item.
+ * @param signal - Optional cancellation signal.
+ * @returns Resolved results in input order.
+ */
+async function mapCancelable<T, R>(
+    items: readonly T[],
+    run: (item: T) => Promise<R>,
+    signal?: ProbeCancelSignal
+): Promise<R[]> {
+    const tasks: Promise<R>[] = [];
+
+    for (const item of items) {
+        if (isCancelled(signal)) {
+            break;
+        }
+
+        tasks.push(run(item));
+    }
+
+    return Promise.all(tasks);
 }
 
 /**
@@ -258,33 +283,25 @@ export async function collectWebCodecs(
         );
     }
 
-    const audioTasks: Promise<readonly [string, JsonValue]>[] = [];
-
-    if (AudioDecoder !== undefined) {
-        for (const audioCase of AUDIO_CODECS) {
-            if (isCancelled(signal)) {
-                break;
-            }
-
-            audioTasks.push(
-                (async (): Promise<readonly [string, JsonValue]> => [
-                    audioCase[0],
-                    await audioSupport(AudioDecoder, audioCase)
-                ])()
-            );
-        }
-    }
+    const audioPromise =
+        AudioDecoder === undefined
+            ? null
+            : mapCancelable(
+                  AUDIO_CODECS,
+                  async (audioCase): Promise<readonly [string, JsonValue]> => [
+                      audioCase[0],
+                      await audioSupport(AudioDecoder, audioCase)
+                  ],
+                  signal
+              );
 
     const [videoEntries, audioEntries] = await Promise.all([
         Promise.all(videoTasks),
-        Promise.all(audioTasks)
+        audioPromise
     ]);
 
     return {
-        audio:
-            AudioDecoder === undefined
-                ? null
-                : Object.fromEntries(audioEntries),
+        audio: audioEntries === null ? null : Object.fromEntries(audioEntries),
         available: true,
         video: Object.fromEntries(videoEntries)
     };
@@ -326,12 +343,8 @@ async function decodingEntry(
     capabilities: MediaCapabilitiesLike,
     entry: DecodingCase
 ): Promise<readonly [string, JsonValue]> {
-    const [
-        name,
-        type,
-        contentType,
-        [width, height, framerate, bitrate, , hdr]
-    ] = entry;
+    const [name, type, contentType, [width, height, framerate, bitrate, hdr]] =
+        entry;
 
     try {
         const info = await capabilities.decodingInfo({
@@ -366,32 +379,6 @@ async function decodingEntry(
 }
 
 /**
- * Dispatch a batch of decodingInfo queries concurrently, stopping dispatch
- * early if cancelled, and resolve them in canonical input order.
- * @param capabilities - navigator.mediaCapabilities.
- * @param cases - Decoding cases to query concurrently.
- * @param signal - Optional cancellation signal.
- * @returns Resolved key-value entries in input order.
- */
-async function runDecodingBatch(
-    capabilities: MediaCapabilitiesLike,
-    cases: readonly DecodingCase[],
-    signal?: ProbeCancelSignal
-): Promise<(readonly [string, JsonValue])[]> {
-    const tasks: Promise<readonly [string, JsonValue]>[] = [];
-
-    for (const entry of cases) {
-        if (isCancelled(signal)) {
-            break;
-        }
-
-        tasks.push(decodingEntry(capabilities, entry));
-    }
-
-    return Promise.all(tasks);
-}
-
-/**
  * Collect whether 60 fps streams decode smoothly through MSE and WebRTC.
  * Runs all 7 MSE cases and the first WebRTC case concurrently; if WebRTC
  * decodingInfo is supported, runs the remaining 4 WebRTC cases concurrently.
@@ -412,9 +399,9 @@ export async function collectDecodingInfo(
         return { available: false };
     }
 
-    const initialEntries = await runDecodingBatch(
-        capabilities,
+    const initialEntries = await mapCancelable(
         INITIAL_DECODING_CASES,
+        async (entry) => decodingEntry(capabilities, entry),
         signal
     );
     const results: Record<string, JsonValue> = {};
@@ -441,9 +428,9 @@ export async function collectDecodingInfo(
         Object.assign(
             results,
             Object.fromEntries(
-                await runDecodingBatch(
-                    capabilities,
+                await mapCancelable(
                     EXTRA_WEBRTC_DECODING_CASES,
+                    async (entry) => decodingEntry(capabilities, entry),
                     signal
                 )
             )

@@ -91,7 +91,7 @@ A frame is cut into chunks, and each message is one chunk: a header, then its pa
 
 `PROBE` tells which of them a device decodes, under `webCodecs`. A frame in any other codec, or in one that this device cannot decode, ends the stream with `unsupported`.
 
-A description is the configuration record of an MP4 file, from its first byte to its last. One that is the same as before changes nothing, so a sender may send it ahead of every keyframe.
+A description is the configuration record of an MP4 file, from its first byte to its last. One that is the same as before changes nothing, so a sender may send it ahead of every keyframe. Set `0x04` on HDR10 keyframes (and optionally on descriptions) to signal 10-bit PQ/BT.2020; clearing `0x04` on a later keyframe or sending an 8-bit SDR description reverts back to SDR, while a periodic 10-bit description that omits `0x04` leaves HDR10 active.
 
 ### DHPP, the clock
 

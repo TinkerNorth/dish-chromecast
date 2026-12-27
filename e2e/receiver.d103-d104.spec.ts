@@ -36,7 +36,13 @@ test('probes cold-boot 4K 120 Hz and HDR formats (hdr10, hlg, dv) into STATUS.di
     window.cast.__platform__ = { canDisplayType: () => true };
     ctx.getDeviceCapabilities = () => ({});
     ctx.canDisplayType = (mime, codec, width, height, framerate) => {
-        if (mime === 'video/mp4' && codec === 'hev1.1.6.L150.B0' && width === 3840 && height === 2160 && (framerate === undefined || framerate === 120)) {
+        if (
+            mime === 'video/mp4' &&
+            width === 3840 &&
+            height === 2160 &&
+            ((codec === 'hev1.1.6.L150.B0' && framerate === undefined) ||
+                (codec === 'hev1.1.6.L156.B0' && framerate === 120))
+        ) {
             return true;
         }
         if (mime === 'video/mp4; eotf=smpte2084' && codec === 'hvc1.2.4.L153.B0') {

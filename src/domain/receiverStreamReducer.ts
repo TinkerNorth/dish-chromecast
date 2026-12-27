@@ -13,6 +13,7 @@ import { cancelProbe, sendError } from './receiverProbeReducer';
 import {
     armLeaveTimer,
     clearTimer,
+    NO_LAUNCH_APP,
     reduction,
     STREAM_STALL_FAIL_AFTER_MS,
     STREAM_START_TIMEOUT_MS,
@@ -105,8 +106,8 @@ export function endStream(
 ): Reduction {
     return reduction(
         withState(state, {
+            ...NO_LAUNCH_APP,
             generation: state.generation + 1,
-            launchApp: null,
             session: null,
             streamFailure
         }),
@@ -185,10 +186,15 @@ export function reduceStreamStart(
         });
     }
 
+    const launchApp =
+        command.app ??
+        (state.launchAppSenderId === senderId ? state.launchApp : null);
+
     return reduction(
         withState(probe.state, {
             generation,
-            launchApp: command.app ?? state.launchApp,
+            launchApp,
+            launchAppSenderId: launchApp === null ? null : senderId,
             session: Object.freeze({
                 captureStrategy: command.captureStrategy,
                 generation,

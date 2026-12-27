@@ -8,6 +8,7 @@ import {
 import {
     armLeaveTimer,
     clearTimer,
+    NO_LAUNCH_APP,
     NO_WAITERS,
     reduction,
     withState,
@@ -150,9 +151,7 @@ function reduceStreamStop(
     }
 
     const next =
-        state.launchApp === null
-            ? state
-            : withState(state, { launchApp: null });
+        state.launchApp === null ? state : withState(state, NO_LAUNCH_APP);
 
     return reduction(next, [reply]);
 }
@@ -176,10 +175,10 @@ function reduceSenderDisconnected(
         session === null ||
         (senderId !== session.ownerId && remainingSenders > 0)
     ) {
-        const next =
-            remainingSenders === 0 && state.launchApp !== null
-                ? withState(state, { launchApp: null })
-                : state;
+        const clearLaunchApp =
+            state.launchApp !== null &&
+            (remainingSenders === 0 || senderId === state.launchAppSenderId);
+        const next = clearLaunchApp ? withState(state, NO_LAUNCH_APP) : state;
 
         return applyPresence(
             next,
@@ -216,9 +215,13 @@ function reduceCommand(
     switch (command.type) {
         case 'APP_PREPARE':
             return owned(() =>
-                reduction(withState(state, { launchApp: command.app }), [
-                    replyStatus
-                ])
+                reduction(
+                    withState(state, {
+                        launchApp: command.app,
+                        launchAppSenderId: senderId
+                    }),
+                    [replyStatus]
+                )
             );
         case 'PING':
             return reduction(state, [replyStatus]);

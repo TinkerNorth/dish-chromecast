@@ -2,6 +2,7 @@ import { bytesEqual } from '../domain/bytes';
 import {
     deriveDhwcCodecCandidates,
     DHWC_FLAG,
+    HDR10_COLOR_SPACE,
     isSdrDhwcDescription,
     lookupDhwcCodec,
     type DhwcCodecSpec,
@@ -22,13 +23,6 @@ import type { StreamVideoDecoderConfigLike } from './types';
 const LAG_AFTER_MS = 350;
 const LAG_FRAMES = 4;
 const MAX_WAITING_FRAMES = 28;
-
-const HDR10_COLOR_SPACE = {
-    fullRange: false,
-    matrix: 'bt2020-ncl',
-    primaries: 'bt2020',
-    transfer: 'pq'
-} as const;
 
 const HARDWARE_PREFERENCES = [
     'prefer-hardware',
@@ -81,7 +75,7 @@ function resolveCandidateConfigs(
                 hardwareAcceleration,
                 optimizeForLatency: true
             },
-            key: `${codec}|${hardwareAcceleration}|${hdr10 ? 1 : 0}`
+            key: `${codec}|${hardwareAcceleration}|${hdr10 ? 1 : 0}|${needsDescription ? 1 : 0}`
         }))
     );
 }
@@ -106,8 +100,8 @@ function configureDecoder(
     config: StreamVideoDecoderConfigLike,
     codecId: number
 ): void {
-    ctx.state.decoderConfig = config;
     ctx.state.decoder.configure(config);
+    ctx.state.decoderConfig = config;
     ctx.state.decoderConfiguredCodec = codecId;
     ctx.state.configFailures = 0;
     ctx.state.waitingSinceMs = null;
@@ -209,7 +203,9 @@ async function ensureDecoderConfigured(
             );
             const supported = support.supported === true;
 
-            ctx.configSupportCache.set(candidate.key, supported);
+            if (!supported) {
+                ctx.configSupportCache.set(candidate.key, false);
+            }
 
             if (
                 ctx.state.stopped ||
@@ -224,6 +220,7 @@ async function ensureDecoderConfigured(
                     support.config ?? candidate.config,
                     spec.id
                 );
+                ctx.configSupportCache.set(candidate.key, true);
 
                 return 'configured';
             }
@@ -301,18 +298,84 @@ async function configureAndDrain(
 }
 
 /**
- * Update HDR10 state from explicit DHWC_FLAG.HDR10 signaling without latching
- * one-way: once a sender signals HDR10 via flags, clearing the flag cleanly
- * reverts back to SDR.
- * @param state - Mutable DC session state.
- * @param frame - Incoming DESC or KEY frame.
+ * Reset the queued pipeline and active decoder when it is configured,
+ * ignoring teardown races before reconfiguration.
+ * @param ctx - Session context.
  */
-function syncHdr10FromFrame(state: DcState, frame: DhwcFrame): void {
+function resetVideoAndDecoder(ctx: DcContext): void {
+    const { state } = ctx;
+
+    resetVideoPipeline(ctx);
+
+    if (state.decoder.state === 'configured') {
+        try {
+            state.decoder.reset();
+        } catch {
+            // Ignore reset races before reconfiguration.
+        }
+    }
+}
+
+/**
+ * Tell whether the active decoder can decode a frame for the given wire codec
+ * without reconfiguring. Deltas are never ready while any configuration is in
+ * flight; a self-contained keyframe for the already-configured codec can
+ * cancel an in-flight configuration for another codec and reuse the decoder.
+ * @param state - Mutable DC session state.
+ * @param codec - Wire DHWC codec id.
+ * @param isKey - Whether the frame is a keyframe.
+ * @returns True when ready to decode without reconfiguration.
+ */
+function isDecoderReady(
+    state: DcState,
+    codec: number,
+    isKey: boolean
+): boolean {
+    return (
+        (isKey || state.configuringCodec === null) &&
+        state.decoderConfiguredCodec === codec &&
+        state.decoder.state === 'configured'
+    );
+}
+
+/**
+ * Update HDR10 state from explicit DHWC_FLAG.HDR10 signaling, optionally
+ * reverting back to SDR when the flag is absent.
+ * @param state - Mutable DC session state.
+ * @param frame - Incoming KEY or DESC frame.
+ * @param clearWhenAbsent - Whether an absent HDR10 flag clears state.hdr10.
+ */
+function applyHdrFlag(
+    state: DcState,
+    frame: DhwcFrame,
+    clearWhenAbsent: boolean
+): void {
     if ((frame.flags & DHWC_FLAG.HDR10) !== 0) {
         state.hdr10Signaled = true;
         state.hdr10 = true;
-    } else if (state.hdr10Signaled) {
+    } else if (clearWhenAbsent) {
         state.hdr10 = false;
+    }
+}
+
+/**
+ * Update HDR10 state from explicit DHWC_FLAG.HDR10 signaling on a keyframe
+ * and reset the decoder pipeline whenever HDR10 state transitions or diverges
+ * from the active decoder configuration so pre-switch frames cannot leak.
+ * @param ctx - Session context.
+ * @param frame - Incoming KEY frame.
+ */
+function syncKeyframeHdr(ctx: DcContext, frame: DhwcFrame): void {
+    const { state } = ctx;
+    const prevHdr10 = state.hdr10;
+
+    applyHdrFlag(state, frame, state.hdr10Signaled);
+
+    if (
+        prevHdr10 !== state.hdr10 ||
+        (state.decoder.state === 'configured' && !hasMatchingHdr(state))
+    ) {
+        resetVideoAndDecoder(ctx);
     }
 }
 
@@ -320,6 +383,8 @@ function syncHdr10FromFrame(state: DcState, frame: DhwcFrame): void {
  * Apply an avcC/hvcC DESC frame: the description the decoder is configured
  * with, or about to be, is a zero-stall no-op when HDR10 state also matches;
  * a changed description or HDR10 <-> SDR transition resets the pipeline.
+ * Periodic 10-bit descriptions omitting 0x04 leave HDR10 active so GOP-head
+ * descriptions do not reset the decoder when senders signal 0x04 on keyframes.
  * @param ctx - Session context.
  * @param frame - Complete DESC frame.
  * @param isReady - Whether the decoder is configured for its codec.
@@ -332,15 +397,11 @@ function applyDescription(
     const { state } = ctx;
     const prevHdr10 = state.hdr10;
 
-    syncHdr10FromFrame(state, frame);
-
-    if (
-        !state.hdr10Signaled &&
-        state.hdr10 &&
+    applyHdrFlag(
+        state,
+        frame,
         isSdrDhwcDescription(frame.codec, frame.payload)
-    ) {
-        state.hdr10 = false;
-    }
+    );
 
     const sameHdr =
         prevHdr10 === state.hdr10 && (!isReady || hasMatchingHdr(state));
@@ -354,15 +415,7 @@ function applyDescription(
     }
 
     state.decoderDescription = new Uint8Array(frame.payload);
-    resetVideoPipeline(ctx);
-
-    if (state.decoder.state === 'configured') {
-        try {
-            state.decoder.reset();
-        } catch {
-            // Ignore reset races before reconfiguration.
-        }
-    }
+    resetVideoAndDecoder(ctx);
 }
 
 /**
@@ -484,21 +537,9 @@ export function onCompleteFrame(
         return;
     }
 
-    const isDesc = (frame.flags & DHWC_FLAG.DESC) !== 0;
-    const isKey = (frame.flags & DHWC_FLAG.KEY) !== 0;
+    const codecSpec = lookupDhwcCodec(frame.codec);
 
-    if (isKey) {
-        syncHdr10FromFrame(state, frame);
-    }
-
-    const hdrMatches = !isKey || hasMatchingHdr(state);
-    const isReady =
-        state.decoderConfiguredCodec === frame.codec &&
-        state.decoder.state === 'configured' &&
-        hdrMatches;
-    const spec = isReady ? null : lookupDhwcCodec(frame.codec);
-
-    if (!isReady && spec === null) {
+    if (codecSpec === null) {
         ctx.health.reportFailed('unsupported');
 
         return;
@@ -511,12 +552,20 @@ export function onCompleteFrame(
         return;
     }
 
-    if (isDesc) {
-        applyDescription(ctx, frame, isReady);
+    if ((frame.flags & DHWC_FLAG.DESC) !== 0) {
+        applyDescription(ctx, frame, isDecoderReady(state, frame.codec, false));
 
         return;
     }
 
+    const isKey = (frame.flags & DHWC_FLAG.KEY) !== 0;
+
+    if (isKey) {
+        syncKeyframeHdr(ctx, frame);
+    }
+
+    const isReady = isDecoderReady(state, frame.codec, isKey);
+    const spec = isReady ? null : codecSpec;
     const isTooMuch = lags(
         ctx,
         isReady

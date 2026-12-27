@@ -1,10 +1,12 @@
 import { toJsonValue } from '../domain/jsonValue';
 import { describeError, expectDefined, type JsonValue } from '../domain/report';
+import { roundFixed } from '../domain/rollingStats';
 import {
     hasMethod,
     isCanvas,
     isCanvas2d,
     isGlContext,
+    type CanvasLike,
     type GlContextLike
 } from './guards';
 import type { AudioContextLike, ProbeCancelSignal, ProbeScope } from './types';
@@ -35,18 +37,7 @@ function isLoseContextExtension(value: unknown): value is LoseContextExtension {
     return hasMethod(value, 'loseContext');
 }
 
-/**
- * Round a number to a fixed count of decimals, normalising negative zero to 0.
- * @param value - Number to round.
- * @param decimals - Decimals to keep.
- * @returns The rounded number.
- */
-export function roundTo(value: number, decimals: number): number {
-    const scale = 10 ** decimals;
-    const rounded = Math.round(value * scale) / scale;
-
-    return rounded === 0 ? 0 : rounded;
-}
+export { roundFixed as roundTo };
 
 /**
  * Wait for a number of milliseconds on the scope's timer, clearing the timer
@@ -186,11 +177,11 @@ export function summarizeFrameStamps(stamps: readonly number[]): JsonValue {
     const p95Index = Math.max(0, Math.ceil(0.95 * gaps.length) - 1);
 
     return {
-        fps: spanMs > 0 ? roundTo((gaps.length * 1000) / spanMs, 1) : null,
+        fps: spanMs > 0 ? roundFixed((gaps.length * 1000) / spanMs, 1) : null,
         frames: stamps.length,
-        gapMaxMs: roundTo(at(gaps, gaps.length - 1), 2),
-        gapP50Ms: roundTo(median, 2),
-        gapP95Ms: roundTo(at(gaps, p95Index), 2)
+        gapMaxMs: roundFixed(at(gaps, gaps.length - 1), 2),
+        gapP50Ms: roundFixed(median, 2),
+        gapP95Ms: roundFixed(at(gaps, p95Index), 2)
     };
 }
 
@@ -248,6 +239,36 @@ export async function measureFrameRate(
 }
 
 /**
+ * Run a callback against a temporary 1x1 canvas, zeroing its backing store in
+ * finally so GPU/DOM memory is never leaked.
+ * @param scope - Browser scope.
+ * @param fallback - Value returned when canvas creation fails.
+ * @param run - Callback using the sized temporary canvas.
+ * @returns Callback result or fallback.
+ */
+function withTempCanvas<T>(
+    scope: ProbeScope,
+    fallback: T,
+    run: (canvas: CanvasLike) => T
+): T {
+    const canvas = scope.document.createElement('canvas');
+
+    if (!isCanvas(canvas)) {
+        return fallback;
+    }
+
+    canvas.width = 1;
+    canvas.height = 1;
+
+    try {
+        return run(canvas);
+    } finally {
+        canvas.width = 0;
+        canvas.height = 0;
+    }
+}
+
+/**
  * Collect the WebGL renderer and the compressed texture formats it offers,
  * sizing the temporary canvas to 1x1 and explicitly releasing both the context
  * and the backing store afterwards.
@@ -255,58 +276,48 @@ export async function measureFrameRate(
  * @returns WebGL version, GPU names, limits and compressed texture flags, or available false.
  */
 export function collectWebGl(scope: ProbeScope): JsonValue {
-    const canvas = scope.document.createElement('canvas');
+    return withTempCanvas<JsonValue>(scope, { available: false }, (canvas) => {
+        let context: GlContextLike | null = null;
 
-    if (!isCanvas(canvas)) {
-        return { available: false };
-    }
+        try {
+            const webgl2 = canvas.getContext('webgl2', WEBGL_CONTEXT_OPTIONS);
+            const candidate = isGlContext(webgl2)
+                ? webgl2
+                : canvas.getContext('webgl', WEBGL_CONTEXT_OPTIONS);
 
-    canvas.width = 1;
-    canvas.height = 1;
+            if (!isGlContext(candidate)) {
+                return { available: false };
+            }
 
-    let context: GlContextLike | null = null;
+            context = candidate;
 
-    try {
-        const webgl2 = canvas.getContext('webgl2', WEBGL_CONTEXT_OPTIONS);
-        const candidate = isGlContext(webgl2)
-            ? webgl2
-            : canvas.getContext('webgl', WEBGL_CONTEXT_OPTIONS);
+            const hasExt = (name: string): boolean =>
+                candidate.getExtension(name) !== null;
+            const param = (id: number): JsonValue =>
+                toJsonValue(candidate.getParameter(id));
+            const compressed = 'WEBGL_compressed_texture_';
+            const debug = hasExt('WEBGL_debug_renderer_info');
 
-        if (!isGlContext(candidate)) {
-            return { available: false };
+            return {
+                astc: hasExt(`${compressed}astc`),
+                available: true,
+                maxTextureSize: param(candidate.MAX_TEXTURE_SIZE),
+                renderer: param(
+                    debug ? UNMASKED_RENDERER_WEBGL : candidate.RENDERER
+                ),
+                s3tc: hasExt(`${compressed}s3tc`),
+                vendor: param(debug ? UNMASKED_VENDOR_WEBGL : candidate.VENDOR),
+                version: param(candidate.VERSION),
+                webgl2: candidate === webgl2
+            };
+        } finally {
+            const extension = context?.getExtension('WEBGL_lose_context');
+
+            if (isLoseContextExtension(extension)) {
+                extension.loseContext();
+            }
         }
-
-        context = candidate;
-
-        const hasExt = (name: string): boolean =>
-            candidate.getExtension(name) !== null;
-        const param = (id: number): JsonValue =>
-            toJsonValue(candidate.getParameter(id));
-        const compressed = 'WEBGL_compressed_texture_';
-        const debug = hasExt('WEBGL_debug_renderer_info');
-
-        return {
-            astc: hasExt(`${compressed}astc`),
-            available: true,
-            maxTextureSize: param(candidate.MAX_TEXTURE_SIZE),
-            renderer: param(
-                debug ? UNMASKED_RENDERER_WEBGL : candidate.RENDERER
-            ),
-            s3tc: hasExt(`${compressed}s3tc`),
-            vendor: param(debug ? UNMASKED_VENDOR_WEBGL : candidate.VENDOR),
-            version: param(candidate.VERSION),
-            webgl2: candidate === webgl2
-        };
-    } finally {
-        const extension = context?.getExtension('WEBGL_lose_context');
-
-        if (isLoseContextExtension(extension)) {
-            extension.loseContext();
-        }
-
-        canvas.width = 0;
-        canvas.height = 0;
-    }
+    });
 }
 
 /**
@@ -316,13 +327,54 @@ export function collectWebGl(scope: ProbeScope): JsonValue {
  */
 function toMs(seconds: number | undefined): number | null {
     return typeof seconds === 'number' && Number.isFinite(seconds)
-        ? roundTo(seconds * 1000, 1)
+        ? roundFixed(seconds * 1000, 1)
         : null;
 }
 
 export interface AudioTiming {
     readonly resumeWaitMs: number;
     readonly settleMs: number;
+}
+
+/**
+ * Race an async operation against a bounded timer and optional cancellation
+ * signal, cleaning up timer and cancel subscriptions in finally.
+ * @param scope - Browser scope, for its timer.
+ * @param work - Async operation to race.
+ * @param waitMs - Timeout in milliseconds.
+ * @param onTimeout - Value resolved when waitMs elapses first.
+ * @param onCancel - Value resolved when signal fires first.
+ * @param signal - Optional cancellation signal.
+ * @returns Operation result, timeout value or cancel value.
+ */
+async function raceBounded<T>(
+    scope: ProbeScope,
+    work: Promise<T>,
+    waitMs: number,
+    onTimeout: T,
+    onCancel: T,
+    signal?: ProbeCancelSignal
+): Promise<T> {
+    let timerId = 0;
+    let unsubscribe: (() => void) | undefined;
+    const gaveUp = new Promise<T>((resolve) => {
+        timerId = scope.setTimeout(() => {
+            resolve(onTimeout);
+        }, waitMs);
+
+        if (signal !== undefined) {
+            unsubscribe = signal.onCancel(() => {
+                resolve(onCancel);
+            });
+        }
+    });
+
+    try {
+        return await Promise.race([work, gaveUp]);
+    } finally {
+        unsubscribe?.();
+        scope.clearTimeout(timerId);
+    }
 }
 
 /**
@@ -345,34 +397,21 @@ async function tryResume(
         return 'cancelled';
     }
 
-    let timerId = 0;
-    let unsubscribe: (() => void) | undefined;
-    const gaveUp = new Promise<string>((resolve) => {
-        timerId = scope.setTimeout(() => {
-            resolve(`did not start within ${String(waitMs)} ms`);
-        }, waitMs);
-
-        if (signal !== undefined) {
-            unsubscribe = signal.onCancel(() => {
-                resolve('cancelled');
-            });
-        }
-    });
-
     try {
-        return await Promise.race([
+        return await raceBounded<string | null>(
+            scope,
             (async (): Promise<null> => {
                 await context.resume();
 
                 return null;
             })(),
-            gaveUp
-        ]);
+            waitMs,
+            `did not start within ${waitMs} ms`,
+            'cancelled',
+            signal
+        );
     } catch (error) {
         return describeError(error);
-    } finally {
-        unsubscribe?.();
-        scope.clearTimeout(timerId);
     }
 }
 
@@ -389,17 +428,10 @@ async function safeClose(
     context: AudioContextLike,
     waitMs: number
 ): Promise<void> {
-    let timerId = 0;
-    const gaveUp = new Promise<void>((resolve) => {
-        timerId = scope.setTimeout(resolve, waitMs);
-    });
-
     try {
-        await Promise.race([context.close(), gaveUp]);
+        await raceBounded(scope, context.close(), waitMs, undefined, undefined);
     } catch {
-        return;
-    } finally {
-        scope.clearTimeout(timerId);
+        // Ignore close errors during probe teardown.
     }
 }
 
@@ -460,26 +492,14 @@ export async function collectAudio(
  */
 function lowLatencyCanvas(scope: ProbeScope): boolean {
     try {
-        const canvas = scope.document.createElement('canvas');
-
-        if (!isCanvas(canvas)) {
-            return false;
-        }
-
-        canvas.width = 1;
-        canvas.height = 1;
-
-        try {
+        return withTempCanvas(scope, false, (canvas) => {
             const context = canvas.getContext('2d', { desynchronized: true });
 
             return (
                 isCanvas2d(context) &&
                 context.getContextAttributes()?.desynchronized === true
             );
-        } finally {
-            canvas.width = 0;
-            canvas.height = 0;
-        }
+        });
     } catch {
         return false;
     }

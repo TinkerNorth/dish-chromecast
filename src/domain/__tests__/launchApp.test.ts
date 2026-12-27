@@ -123,4 +123,36 @@ describe('parseLaunchApp', () => {
             );
         }
     });
+
+    test('strips ASCII control characters and bidi overrides from text fields', () => {
+        expect(
+            parseLaunchApp({
+                badge: '\u202ePC\u202c\u007f',
+                subtitle: '\u00004K \u00b7 60 Hz\u001f\u2066\u2069',
+                title: '\u202aHades\u0007 II\u202d'
+            })
+        ).toEqual({
+            artDataUrl: null,
+            badge: 'PC',
+            subtitle: '4K \u00b7 60 Hz',
+            title: 'Hades II'
+        });
+
+        expect(
+            parseLaunchApp({
+                badge: '\u0000\u001f\u007f',
+                subtitle: '\u202a\u202e\u2066\u2069',
+                title: 'Clean'
+            })
+        ).toEqual({
+            artDataUrl: null,
+            badge: null,
+            subtitle: null,
+            title: 'Clean'
+        });
+
+        expect(
+            parseLaunchApp({ title: '\u0000\u001f\u007f\u202e\u2066' })
+        ).toBe('invalid app.title');
+    });
 });

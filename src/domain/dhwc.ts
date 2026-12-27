@@ -22,6 +22,13 @@ export const DHWC_MAX_MESSAGE_BYTES = 16_384;
 export const DHWC_MAX_CHUNK_PAYLOAD =
     DHWC_MAX_MESSAGE_BYTES - DHWC_HEADER_BYTES;
 
+export const HDR10_COLOR_SPACE = Object.freeze({
+    fullRange: false,
+    matrix: 'bt2020-ncl',
+    primaries: 'bt2020',
+    transfer: 'pq'
+} as const);
+
 export const DHWC_FLAG = Object.freeze({
     DESC: 0x02,
     HDR10: 0x04,

@@ -199,8 +199,8 @@ describe('extractWebRtcStats', () => {
         expect(cached.audioJbDelayMs).toBe(6);
         expect(cached.audioJbMinDelayMs).toBe(3);
         expect(cached.audioPlayoutDelayMs).toBe(25);
-        expect(cached.cursor.lastJbDelayMs).toBe(15);
-        expect(cached.cursor.audio?.lastAudioPlayoutDelayMs).toBe(25);
+        expect(cached.cursor.jb.rate).toBe(15);
+        expect(cached.cursor.audio?.playout.rate).toBe(25);
 
         // Next real advance after cached poll computes exact delta from the preserved baseline.
         const thirdMap = new Map<string, unknown>([

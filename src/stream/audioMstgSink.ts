@@ -87,10 +87,15 @@ export function createMstgAudioSink(
 
     const generator = new scope.MediaStreamTrackGenerator({ kind: 'audio' });
     const writer = generator.writable.getWriter();
-    const pump = createMstgPump(writer);
+    const admitPacedFrame = createMstgPacer();
+    const pump = createMstgPump(writer, (audioData: StreamAudioDataLike) =>
+        admitPacedFrame(
+            scope.performance.now(),
+            audioFrameDurationMs(audioData)
+        )
+    );
     const stream = new scope.MediaStream([generator]);
     const audioEl = stage.mountAudio();
-    const admitPacedFrame = createMstgPacer();
 
     audioEl.setSrcObject(stream);
     void audioEl.play();
@@ -111,12 +116,7 @@ export function createMstgAudioSink(
         outputLatencyMs: (): number | null => null,
         play: (audioData: StreamAudioDataLike): void => {
             if (!destroyed) {
-                pump.push(audioData, () =>
-                    admitPacedFrame(
-                        scope.performance.now(),
-                        audioFrameDurationMs(audioData)
-                    )
-                );
+                pump.push(audioData);
             }
         }
     });

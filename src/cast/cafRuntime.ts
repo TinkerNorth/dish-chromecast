@@ -11,6 +11,8 @@ import type {
 } from './types';
 
 const MP4 = 'video/mp4';
+const WEBM = 'video/webm';
+const HEVC_51 = 'hev1.1.6.L153.B0';
 const UHD_DIMS: readonly [number, number] = [3840, 2160];
 const FHD_DIMS: readonly [number, number] = [1920, 1080];
 const DEFAULT_REFRESH_RATE_HZ = 60;
@@ -18,29 +20,36 @@ const REFRESH_RATE_CANDIDATES = [120, 60, 30] as const;
 
 type DisplayTypeEntry = readonly [string, string];
 
+const mp4 = (...codecs: readonly string[]): readonly DisplayTypeEntry[] =>
+    codecs.map((codec) => [MP4, codec]);
+
 const UHD_CAN_DISPLAY_TYPES: readonly DisplayTypeEntry[] = [
-    [MP4, 'avc1.640033'],
-    [MP4, 'hev1.1.6.L150.B0'],
-    ['video/webm', 'vp09.00.51.08']
+    ...mp4('avc1.640033', 'hev1.1.6.L150.B0'),
+    [WEBM, 'vp09.00.51.08']
 ];
 
-const FHD_CAN_DISPLAY_TYPES: readonly DisplayTypeEntry[] = [
-    [MP4, 'avc1.64002a'],
-    [MP4, 'hev1.1.6.L123.B0']
+const UHD_120_CAN_DISPLAY_TYPES: readonly DisplayTypeEntry[] = [
+    ...mp4('hev1.1.6.L156.B0', HEVC_51, 'av01.0.14M.08'),
+    [WEBM, 'vp09.00.52.08']
 ];
 
-const withEotf = (eotf: string): readonly DisplayTypeEntry[] => [
-    [`${MP4}; eotf=${eotf}`, 'hev1.2.4.L153.B0'],
-    [`${MP4}; eotf=${eotf}`, 'hvc1.2.4.L153.B0']
-];
+const FHD_CAN_DISPLAY_TYPES = mp4('avc1.64002a', 'hev1.1.6.L123.B0');
+
+const FHD_120_CAN_DISPLAY_TYPES = mp4('avc1.640034', HEVC_51, 'av01.0.13M.08');
+
+const withEotf = (eotf: string): readonly DisplayTypeEntry[] => {
+    const mime = `${MP4}; eotf=${eotf}`;
+
+    return [
+        [mime, 'hev1.2.4.L153.B0'],
+        [mime, 'hvc1.2.4.L153.B0']
+    ];
+};
 
 const HDR10_CAN_DISPLAY_TYPES = withEotf('smpte2084');
 const HLG_CAN_DISPLAY_TYPES = withEotf('arib-std-b67');
 
-const DV_CAN_DISPLAY_TYPES: readonly DisplayTypeEntry[] = [
-    [MP4, 'dvh1.05.06'],
-    [MP4, 'dvhe.05.06']
-];
+const DV_CAN_DISPLAY_TYPES = mp4('dvh1.05.06', 'dvhe.05.06');
 
 const EMPTY_HDR_FORMATS: readonly HdrFormat[] = Object.freeze([]);
 
@@ -202,22 +211,15 @@ export function readCafMaxRefreshRateHz(
 ): number {
     return withCafContext(caf, DEFAULT_REFRESH_RATE_HZ, (context) => {
         for (const hz of REFRESH_RATE_CANDIDATES) {
+            const uhdTypes =
+                hz > 60 ? UHD_120_CAN_DISPLAY_TYPES : UHD_CAN_DISPLAY_TYPES;
+            const fhdTypes =
+                hz > 60 ? FHD_120_CAN_DISPLAY_TYPES : FHD_CAN_DISPLAY_TYPES;
+
             if (
                 (is4kSupported &&
-                    canDisplayTypes(
-                        caf,
-                        context,
-                        UHD_CAN_DISPLAY_TYPES,
-                        UHD_DIMS,
-                        hz
-                    )) ||
-                canDisplayTypes(
-                    caf,
-                    context,
-                    FHD_CAN_DISPLAY_TYPES,
-                    FHD_DIMS,
-                    hz
-                )
+                    canDisplayTypes(caf, context, uhdTypes, UHD_DIMS, hz)) ||
+                canDisplayTypes(caf, context, fhdTypes, FHD_DIMS, hz)
             ) {
                 return hz;
             }
@@ -302,12 +304,7 @@ function subscribeCafSystemEvents(
                 callbacks.onReady(context.getSenders().length);
             }
         ],
-        [
-            EventType.SENDER_CONNECTED,
-            (): void => {
-                callbacks.onSenderConnected();
-            }
-        ],
+        [EventType.SENDER_CONNECTED, callbacks.onSenderConnected],
         [
             EventType.SENDER_DISCONNECTED,
             (event: object): void => {
@@ -335,12 +332,7 @@ function subscribeCafSystemEvents(
                 );
             }
         ],
-        [
-            EventType.SHUTDOWN,
-            (): void => {
-                callbacks.onShutdown();
-            }
-        ]
+        [EventType.SHUTDOWN, callbacks.onShutdown]
     ];
 
     for (const [type, listener] of listeners) {
@@ -380,6 +372,15 @@ function ignoreCafThrow(action: () => void): void {
  */
 export function createCafRuntime(caf: CafGlobal): CastRuntimePort {
     const context = caf.framework.CastReceiverContext.getInstance();
+    const send = (
+        namespace: string,
+        senderId: string | undefined,
+        message: OutgoingMessage
+    ): void => {
+        ignoreCafThrow(() => {
+            context.sendCustomMessage(namespace, senderId, message);
+        });
+    };
 
     return Object.freeze({
         addCustomMessageListener: (
@@ -412,22 +413,16 @@ export function createCafRuntime(caf: CafGlobal): CastRuntimePort {
             namespace: string,
             message: OutgoingMessage
         ): void => {
-            ignoreCafThrow(() => {
-                context.sendCustomMessage(namespace, undefined, message);
-            });
+            send(namespace, undefined, message);
         },
         sendCustomMessage: (
             namespace: string,
             senderId: string,
             message: OutgoingMessage
         ): void => {
-            if (senderId.length === 0) {
-                return;
+            if (senderId.length > 0) {
+                send(namespace, senderId, message);
             }
-
-            ignoreCafThrow(() => {
-                context.sendCustomMessage(namespace, senderId, message);
-            });
         },
         setApplicationState: (text: string): void => {
             ignoreCafThrow(() => {

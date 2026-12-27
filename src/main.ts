@@ -2,9 +2,8 @@ import { version } from '../package.json';
 import { createLazyProbeRunner } from './app/lazyProbeRunner';
 import { createLazyStreamEngine } from './app/lazyStreamEngine';
 import { createLazyStreamHud } from './app/lazyStreamHud';
-import { createReceiver, type ProbeRunner } from './app/receiver';
+import { createReceiver } from './app/receiver';
 import { showScreen } from './app/receiverProjection';
-import type { StreamHudPort } from './app/streamHud';
 import type { LazyParts } from './app/streamParts';
 import {
     createCafRuntime,
@@ -18,7 +17,6 @@ import { measureDisplay } from './domain/display';
 import type { DisplaySize } from './domain/protocol';
 import { deriveBootFailureView } from './domain/receiverView';
 import { chooseScreenWords } from './domain/words';
-import type { StreamEnginePort } from './stream/types';
 import { createScreenRenderer } from './ui/screen';
 
 const renderer = createScreenRenderer(document);
@@ -36,46 +34,7 @@ const timers = {
  * @returns Loaded lazyParts object.
  */
 async function loadLazyParts(): Promise<LazyParts> {
-    const { lazyParts } = await import('./app/streamParts');
-
-    return lazyParts;
-}
-
-/**
- * Dynamically import the probe runner from the shared lazy bundle and bind it
- * to window and version. Kept here so Vite splits probing out of cold boot.
- * @returns Browser probe runner.
- */
-async function loadProbeRunner(): Promise<ProbeRunner> {
-    const parts = await loadLazyParts();
-
-    return parts.createProbe(window, version);
-}
-
-/**
- * Dynamically import the stream bundle and bind its engine to window and
- * stage. Kept here so Vite splits streaming out of the cold-boot chunk.
- * @returns Stream engine.
- */
-async function loadStreamEngine(): Promise<StreamEnginePort> {
-    const parts = await loadLazyParts();
-
-    return parts.createEngine(window, document);
-}
-
-/**
- * Dynamically import the stream bundle and build the stats HUD over the
- * stream engine. A stream only shows its HUD after it rendered, so the bundle
- * is already loaded by then.
- * @param streamEngine - Stream engine the HUD reads its metrics from.
- * @returns Stream stats HUD.
- */
-async function loadStreamHud(
-    streamEngine: StreamEnginePort
-): Promise<StreamHudPort> {
-    const parts = await loadLazyParts();
-
-    return parts.createHud(window, document, streamEngine, timers);
+    return (await import('./app/streamParts')).lazyParts;
 }
 
 document.documentElement.lang = words.lang;
@@ -85,7 +44,9 @@ try {
         throw new Error('Cast receiver framework did not load');
     }
 
-    const streamEngine = createLazyStreamEngine(loadStreamEngine);
+    const streamEngine = createLazyStreamEngine(async () =>
+        (await loadLazyParts()).createEngine(window, document)
+    );
     const readDisplay = (): DisplaySize | null => {
         const is4k = readCaf4kSupport(cast);
 
@@ -97,10 +58,19 @@ try {
     const receiver = createReceiver({
         castRuntime: createCafRuntime(cast),
         display: readDisplay(),
-        hud: createLazyStreamHud(async () => loadStreamHud(streamEngine)),
+        hud: createLazyStreamHud(async () =>
+            (await loadLazyParts()).createHud(
+                window,
+                document,
+                streamEngine,
+                timers
+            )
+        ),
         readDisplay,
         renderer,
-        runProbe: createLazyProbeRunner(loadProbeRunner),
+        runProbe: createLazyProbeRunner(async () =>
+            (await loadLazyParts()).createProbe(window, version)
+        ),
         streamEngine,
         timers,
         version,
