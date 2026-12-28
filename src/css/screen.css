@@ -136,9 +136,10 @@ body {
 }
 
 .streamOverlay {
-    background: var(--dish-scrim);
-    border: 1px solid var(--dish-outline);
+    background: var(--dish-dim-card);
+    border: 1px solid var(--dish-outline-strong);
     border-radius: 10px;
+    color: var(--dish-art-on-scrim);
     contain: layout paint;
     display: flex;
     flex-direction: column;
@@ -179,7 +180,9 @@ body {
 
 .overlayBadge {
     background: var(--dish-control-fill);
+    border: 1px solid var(--dish-outline-strong);
     border-radius: 4px;
+    color: var(--dish-art-on-scrim);
     font-family: 'Roboto Mono', monospace;
     font-size: 1.4vh;
     line-height: 1.2;
