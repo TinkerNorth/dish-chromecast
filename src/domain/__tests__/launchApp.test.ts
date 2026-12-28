@@ -95,7 +95,7 @@ describe('parseLaunchApp', () => {
 
     test('rejects non-objects and malformed title, subtitle or badge fields', () => {
         for (const bad of [null, undefined, 'str', 42, []]) {
-            expect(parseLaunchApp(bad)).toBe('app must be an object');
+            expect(parseLaunchApp(bad)).toBe('invalid app');
         }
 
         for (const badTitle of [

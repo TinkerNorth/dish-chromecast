@@ -48,8 +48,9 @@ export async function collectWebRtcMediaMetrics(
             e2eP50Ms: e2eSummary.p50,
             e2eP95Ms: e2eSummary.p95,
             hdr10: request.hdr10 === true,
-            playbackDropped: playback?.droppedVideoFrames ?? null,
-            playbackTotal: playback?.totalVideoFrames ?? null,
+            playbackDropped:
+                playback === null ? null : playback.droppedVideoFrames,
+            playbackTotal: playback === null ? null : playback.totalVideoFrames,
             presE2eP50Ms: core.presE2eWindow.percentiles().p50,
             rafFps: core.rafTracker.fps(),
             rttMs: core.clockSync.rttMinMs() ?? extracted.rttMs,

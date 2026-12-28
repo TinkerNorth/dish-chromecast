@@ -43,8 +43,7 @@ const BASE_WC_METRICS: WebCodecsDcMetrics = {
     rttMs: 1.8,
     unorderedVideo: true,
     videoPlaybackDropped: null,
-    videoPlaybackTotal: null,
-    webgpuAdapter: null
+    videoPlaybackTotal: null
 };
 
 const BASE_WEBRTC_METRICS: WebRtcMediaMetrics = {

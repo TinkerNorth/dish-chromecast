@@ -66,6 +66,8 @@ export interface FakeOverlayRenderer {
 export interface FakeRenderer {
     readonly apps: (ScreenHeroApp | null)[];
     readonly hiddenStates: boolean[];
+    readonly hints: string[];
+    readonly notices: string[];
     readonly renderer: ScreenRenderer;
     readonly statuses: string[];
 }
@@ -294,17 +296,27 @@ export function createFakeOverlayRenderer(): FakeOverlayRenderer {
 export function createFakeRenderer(): FakeRenderer {
     const apps: (ScreenHeroApp | null)[] = [];
     const hiddenStates: boolean[] = [];
+    const hints: string[] = [];
+    const notices: string[] = [];
     const statuses: string[] = [];
 
     return {
         apps,
         hiddenStates,
+        hints,
+        notices,
         renderer: {
             setApp: (app): void => {
                 apps.push(app);
             },
             setHidden: (hidden): void => {
                 hiddenStates.push(hidden);
+            },
+            setHint: (text): void => {
+                hints.push(text);
+            },
+            setNotice: (text): void => {
+                notices.push(text);
             },
             setStatus: (text): void => {
                 statuses.push(text);

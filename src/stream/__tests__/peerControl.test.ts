@@ -141,7 +141,7 @@ describe('createPeerIceControl', () => {
 
         pc.setOfferResult({ sdp: '' });
         await expect(control.createAndSetOffer()).rejects.toThrow(
-            'failed to create SDP offer'
+            'empty SDP offer'
         );
 
         const stopMidDrainPc = createFakePeerConnection();

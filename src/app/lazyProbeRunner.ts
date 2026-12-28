@@ -1,52 +1,8 @@
 import type { CapabilityReport } from '../domain/report';
 import type { ProbeCancelSignal, ProbeRunner } from '../probe/runProbe';
+import { createLazyState, loadLazyResource } from './lazyStreamEngine';
 
 export type ProbeRunnerLoader = () => Promise<ProbeRunner>;
-
-interface LazyProbeState {
-    pending: Promise<ProbeRunner> | null;
-}
-
-/**
- * Observe a load so a late failure never becomes an unhandled rejection, and
- * forget it so the next probe retries the load.
- * @param state - Lazy loader state.
- * @param pending - In-flight probe runner load.
- * @returns A promise that always resolves once the load settles.
- */
-async function watchProbeLoad(
-    state: LazyProbeState,
-    pending: Promise<ProbeRunner>
-): Promise<void> {
-    try {
-        await pending;
-    } catch {
-        state.pending = null;
-    }
-}
-
-/**
- * Return the cached probe runner load, starting and watching it on first
- * demand.
- * @param state - Lazy loader state.
- * @param load - Probe runner loader.
- * @returns The probe runner load.
- */
-async function getProbeRunner(
-    state: LazyProbeState,
-    load: ProbeRunnerLoader
-): Promise<ProbeRunner> {
-    if (state.pending !== null) {
-        return state.pending;
-    }
-
-    const pending = load();
-
-    state.pending = pending;
-    void watchProbeLoad(state, pending);
-
-    return pending;
-}
 
 /**
  * Race an in-flight load against an optional cancellation signal, always
@@ -78,6 +34,19 @@ async function awaitWithCancel(
 }
 
 /**
+ * Observe a lazy load promise so a failure after caller cancellation never
+ * surfaces as an unhandled rejection.
+ * @param promise - In-flight loader promise.
+ */
+async function ignoreFailure(promise: Promise<unknown>): Promise<void> {
+    try {
+        await promise;
+    } catch {
+        // Handled by the caller or cleared for retry by loadLazyResource.
+    }
+}
+
+/**
  * Create a ProbeRunner that loads the real runner on first demand (so Cast
  * cold launch never parses the probe bundle), shares one load across calls,
  * retries after a failed load and rejects with 'probe cancelled' when the
@@ -86,7 +55,7 @@ async function awaitWithCancel(
  * @returns Lazy ProbeRunner.
  */
 export function createLazyProbeRunner(load: ProbeRunnerLoader): ProbeRunner {
-    const state: LazyProbeState = { pending: null };
+    const state = createLazyState<ProbeRunner>();
 
     return async (
         onSection: Parameters<ProbeRunner>[0],
@@ -96,10 +65,11 @@ export function createLazyProbeRunner(load: ProbeRunnerLoader): ProbeRunner {
             throw new Error('probe cancelled');
         }
 
-        const runner = await awaitWithCancel(
-            getProbeRunner(state, load),
-            signal
-        );
+        const pending = loadLazyResource(state, load);
+
+        void ignoreFailure(pending);
+
+        const runner = await awaitWithCancel(pending, signal);
 
         return runner(onSection, signal);
     };

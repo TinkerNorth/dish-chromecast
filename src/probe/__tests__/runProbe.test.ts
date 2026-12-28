@@ -245,7 +245,7 @@ describe('runProbe', () => {
         );
 
         expect(report.sections.frameRate).toEqual({
-            error: 'no answer within 30 ms',
+            error: 'timeout 30 ms',
             ok: false
         });
         expect(cancelledRafs).toBe(1);

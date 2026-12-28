@@ -8,14 +8,11 @@ import {
     isCanvas2dContext,
     isEncodedAudioChunkCtor,
     isEncodedVideoChunkCtor,
-    isGpuLike,
     isMediaStreamCtor,
     isMstgCtor,
     isPeerConnectionCtor,
     isVideoDecoderStatic,
     isWebGl2Context,
-    isWebGpuContext,
-    readRenderAttachmentUsage,
     toBinaryBytes
 } from '../guards';
 
@@ -30,13 +27,11 @@ const GUARDS: readonly (readonly [string, (value: unknown) => boolean])[] = [
     ['isCanvas2dContext', isCanvas2dContext],
     ['isEncodedAudioChunkCtor', isEncodedAudioChunkCtor],
     ['isEncodedVideoChunkCtor', isEncodedVideoChunkCtor],
-    ['isGpuLike', isGpuLike],
     ['isMediaStreamCtor', isMediaStreamCtor],
     ['isMstgCtor', isMstgCtor],
     ['isPeerConnectionCtor', isPeerConnectionCtor],
     ['isVideoDecoderStatic', isVideoDecoderStatic],
-    ['isWebGl2Context', isWebGl2Context],
-    ['isWebGpuContext', isWebGpuContext]
+    ['isWebGl2Context', isWebGl2Context]
 ];
 
 const METHOD_NAMES: readonly string[] = [
@@ -131,10 +126,6 @@ describe('stream guards seeded fuzzing', () => {
                     typeof hasMethod(value, prng.pick(METHOD_NAMES)),
                     `seed ${seed} iteration ${iteration} hasMethod`
                 ).toBe('boolean');
-                expect(
-                    Number.isFinite(readRenderAttachmentUsage(value)),
-                    `seed ${seed} iteration ${iteration} usage`
-                ).toBe(true);
             }
         }
     );

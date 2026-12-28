@@ -75,7 +75,7 @@ describe('bootProbePage', () => {
         );
 
         expect(document.getElementById('status')?.textContent).toBe(
-            'The probe stopped: location unavailable'
+            'Probe error: location unavailable'
         );
     });
 });

@@ -52,7 +52,8 @@ function sendMetaPing(
  * a counter which stays at zero.
  */
 function observeLink(core: WebRtcSessionCore, uncounted: number): void {
-    const frames = core.video.getPlaybackQuality()?.totalVideoFrames ?? 0;
+    const quality = core.video.getPlaybackQuality();
+    const frames = quality === null ? 0 : quality.totalVideoFrames;
 
     core.health.observeLiveness(
         frames === 0 ? uncounted : frames,

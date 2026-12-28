@@ -1,5 +1,9 @@
 import type { CaptureStrategy } from '../domain/protocol';
-import { loadLazyResource, type LazyLoaderState } from './lazyStreamEngine';
+import {
+    createLazyState,
+    loadLazyResource,
+    type LazyLoaderState
+} from './lazyStreamEngine';
 import type { HudMode, StreamHudPort } from './streamHud';
 
 export type StreamHudLoader = () => Promise<StreamHudPort>;
@@ -42,11 +46,7 @@ async function startAfterLoad(
  * @returns Frozen lazy StreamHudPort.
  */
 export function createLazyStreamHud(load: StreamHudLoader): StreamHudPort {
-    const state: LazyLoaderState<StreamHudPort> = {
-        loaded: null,
-        pending: null,
-        startToken: 0
-    };
+    const state = createLazyState<StreamHudPort>();
 
     return Object.freeze({
         start: (
@@ -69,7 +69,10 @@ export function createLazyStreamHud(load: StreamHudLoader): StreamHudPort {
         },
         stop: (): void => {
             state.startToken += 1;
-            state.loaded?.stop();
+
+            if (state.loaded !== null) {
+                state.loaded.stop();
+            }
         }
     });
 }

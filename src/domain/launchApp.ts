@@ -16,6 +16,15 @@ export interface LaunchAppMetadata {
 }
 
 /**
+ * Strip control and bidirectional override characters and trim whitespace.
+ * @param raw - Untrusted text.
+ * @returns Sanitized text.
+ */
+export function stripUnsafeText(raw: string): string {
+    return raw.replace(UNSAFE_TEXT_RE, '').trim();
+}
+
+/**
  * Read a short text field from a launch app record, trimming whitespace and
  * collapsing blank strings to null.
  * @param data - Plain app record.
@@ -38,7 +47,7 @@ function readText(
         return undefined;
     }
 
-    const text = raw.replace(UNSAFE_TEXT_RE, '').trim();
+    const text = stripUnsafeText(raw);
 
     if (text.length === 0) {
         return null;
@@ -55,7 +64,7 @@ function readText(
  */
 export function parseLaunchApp(raw: unknown): LaunchAppMetadata | string {
     if (!isRecord(raw)) {
-        return 'app must be an object';
+        return 'invalid app';
     }
 
     const title = readText(raw, 'title', MAX_APP_TITLE_CHARS);

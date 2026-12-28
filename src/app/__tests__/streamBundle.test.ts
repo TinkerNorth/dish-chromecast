@@ -2,7 +2,7 @@
 import { beforeEach, describe, expect, test } from 'vitest';
 import { createFakeTimers } from '../../test/fakes';
 import { createFakeStreamEnv } from '../../test/fakeStreamScope';
-import { lazyParts } from '../streamParts';
+import { streamBundle } from '../streamBundle';
 
 beforeEach(() => {
     document.body.replaceChildren();
@@ -15,12 +15,12 @@ beforeEach(() => {
     document.body.append(stage, overlay);
 });
 
-describe('lazyParts', () => {
+describe('streamBundle', () => {
     test('constructs the stream engine and HUD wired to scope performance clock and document', async () => {
         const env = createFakeStreamEnv();
         const timers = createFakeTimers();
-        const engine = lazyParts.createEngine(env.scope, document);
-        const hud = lazyParts.createHud(
+        const engine = streamBundle.createEngine(env.scope, document);
+        const hud = streamBundle.createHud(
             env.scope,
             document,
             engine,

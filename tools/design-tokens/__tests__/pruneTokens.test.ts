@@ -101,16 +101,24 @@ describe('pruneTokens', () => {
         ).toThrow('dish-tokens.css has no --dish-gold, --dish-tin');
     });
 
-    test('ships from the real token file exactly the tokens the pages read', () => {
+    test('ships from the real token file exactly the tokens the pages read, including canonical telemetry HUD tokens', () => {
         const css = resolve(import.meta.dirname, '../../../src/css');
-        const screen = readFileSync(resolve(css, 'screen.css'), 'utf8');
+        const combined = `${readFileSync(resolve(css, 'screen.css'), 'utf8')}\n${readFileSync(resolve(css, 'probe.css'), 'utf8')}`;
         const tokens = readFileSync(resolve(css, 'dish-tokens.css'), 'utf8');
-        const pruned = pruneTokens(tokens, screen);
+        const pruned = pruneTokens(tokens, combined);
         const kept = [...pruned.matchAll(/(--dish-[a-z0-9-]+)\s*:/gu)].map(
             (match) => match[1] ?? ''
         );
 
-        expect(kept.sort()).toEqual([...usedTokens(screen)].sort());
+        expect(kept.sort()).toEqual([...usedTokens(combined)].sort());
+        expect(kept).toEqual(
+            expect.arrayContaining([
+                '--dish-telemetry-hud-border',
+                '--dish-telemetry-hud-muted',
+                '--dish-telemetry-hud-scrim',
+                '--dish-telemetry-hud-text'
+            ])
+        );
         expect(pruned).not.toContain('color-scheme: light');
     });
 });

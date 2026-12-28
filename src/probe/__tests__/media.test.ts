@@ -407,7 +407,7 @@ describe('collectWebCodecs', () => {
             )
         ).resolves.toEqual({
             available: false,
-            reason: 'needs a secure (HTTPS) page'
+            reason: 'needs HTTPS'
         });
         await expect(
             collectWebCodecs(createFakeScope({ VideoDecoder: undefined }))

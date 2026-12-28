@@ -16,7 +16,6 @@ import {
 describe('DHWC codec lookup', () => {
     test('looks up all supported wire codec ids and returns null for unknown ids', () => {
         expect(lookupDhwcCodec(DHWC_CODEC_ID.H264_ANNEXB)).toEqual({
-            codec: 'avc1.64002a',
             family: 'avc',
             format: 'annexb',
             id: 1,

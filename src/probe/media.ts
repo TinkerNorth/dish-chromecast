@@ -248,7 +248,7 @@ export async function collectWebCodecs(
             available: false,
             reason: scope.isSecureContext
                 ? 'not offered by this device'
-                : 'needs a secure (HTTPS) page'
+                : 'needs HTTPS'
         };
     }
 

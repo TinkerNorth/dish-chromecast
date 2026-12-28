@@ -1,8 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import {
     createFakeStage,
-    createFakeStreamEnv,
-    createFakeWebGpu
+    createFakeStreamEnv
 } from '../../test/fakeStreamScope';
 import { createStreamEngine } from '../streamEngine';
 
@@ -20,7 +19,7 @@ describe('createStreamEngine', () => {
             state: 'idle'
         });
         await expect(engine.applyAnswer('s-1', 'v=0')).rejects.toThrow(
-            'unknown or inactive stream session'
+            'inactive session'
         );
         await expect(
             engine.addIceCandidate('s-1', {
@@ -28,10 +27,10 @@ describe('createStreamEngine', () => {
                 sdpMid: null,
                 sdpMLineIndex: null
             })
-        ).rejects.toThrow('unknown or inactive stream session');
+        ).rejects.toThrow('inactive session');
         expect(() => {
             engine.setSyncDelay(40);
-        }).toThrow('unknown or inactive stream session');
+        }).toThrow('inactive session');
 
         const offer1 = await engine.start({
             audio: false,
@@ -63,7 +62,7 @@ describe('createStreamEngine', () => {
             sdpMLineIndex: null
         });
         await expect(engine.applyAnswer('s-other', 'v=0')).rejects.toThrow(
-            'unknown or inactive stream session'
+            'inactive session'
         );
         await expect(
             engine.addIceCandidate('s-other', {
@@ -71,7 +70,7 @@ describe('createStreamEngine', () => {
                 sdpMid: null,
                 sdpMLineIndex: null
             })
-        ).rejects.toThrow('unknown or inactive stream session');
+        ).rejects.toThrow('inactive session');
         expect((await engine.getMetrics()).mode).toBe('webrtc-media');
 
         const offer2 = await engine.start({
@@ -108,24 +107,37 @@ describe('createStreamEngine', () => {
     });
 
     test('stops newly constructed session when stop() supersedes an in-flight start()', async () => {
-        const gpuBundle = createFakeWebGpu();
         const holder: {
-            resolveAdapter:
-                ((adapter: typeof gpuBundle.adapter) => void) | null;
-        } = { resolveAdapter: null };
-        const env = createFakeStreamEnv({
-            gpu: {
-                getPreferredCanvasFormat: () => 'bgra8unorm',
-                requestAdapter: async () =>
-                    new Promise((resolve) => {
-                        holder.resolveAdapter = resolve;
-                    })
-            }
-        });
-        const stage = createFakeStage({
-            canvasContext: () => gpuBundle.context
-        });
-        const engine = createStreamEngine(env.scope, stage.port);
+            resolveOffer: ((offer: { readonly sdp: string }) => void) | null;
+        } = { resolveOffer: null };
+        const env = createFakeStreamEnv();
+        const { RTCPeerConnection: Peer } = env.scope;
+
+        if (typeof Peer !== 'function') {
+            throw new TypeError('the fake browser has no peer connection');
+        }
+
+        const stage = createFakeStage();
+        const engine = createStreamEngine(
+            {
+                ...env.scope,
+                RTCPeerConnection: function create(config: unknown): unknown {
+                    const pc: unknown = Reflect.construct(Peer, [config]);
+
+                    Reflect.set(
+                        Object(pc),
+                        'createOffer',
+                        async () =>
+                            new Promise<{ readonly sdp: string }>((resolve) => {
+                                holder.resolveOffer = resolve;
+                            })
+                    );
+
+                    return pc;
+                }
+            },
+            stage.port
+        );
         const startPromise = engine.start({
             audio: false,
             audioRender: 'auto',
@@ -138,16 +150,17 @@ describe('createStreamEngine', () => {
             onKeyframeRequest: () => undefined,
             onRendering: () => undefined,
             present: 'immediate',
-            render: 'webgpu',
+            render: '2d',
             sessionId: 's-race',
             unorderedVideo: false,
             videoSyncDelayMs: 0
         });
 
         engine.stop();
-        holder.resolveAdapter?.(gpuBundle.adapter);
+        holder.resolveOffer?.({ sdp: 'v=0\r\n;late-offer' });
 
-        await expect(startPromise).rejects.toThrow('stream start superseded');
-        expect(gpuBundle.destroyedCount()).toBe(1);
+        await expect(startPromise).rejects.toThrow('start superseded');
+        expect(env.pcs[0]?.closed()).toBe(true);
+        expect(stage.surfaceUnmounts()).toBe(1);
     });
 });

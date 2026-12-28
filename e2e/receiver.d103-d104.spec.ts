@@ -9,6 +9,7 @@ import {
     DHWC_MAGIC_3
 } from '../src/domain/dhwc';
 import { DISH_NAMESPACE } from '../src/domain/protocol';
+import { STREAM_NOTICE_MS } from '../src/domain/receiverState';
 import {
     activeServer,
     deliver,
@@ -121,7 +122,7 @@ test('renders inline hero launch splash on APP_PREPARE, rejects external URLs, s
     await deliver(page, 'sender-1', {
         app: {
             artDataUrl: TINY_PNG_DATA_URL,
-            badge: 'PC',
+            badge: 'LIVING-ROOM-PC',
             subtitle: '4K \u00b7 60 Hz \u00b7 HDR10',
             title: 'Hades II'
         },
@@ -135,8 +136,16 @@ test('renders inline hero launch splash on APP_PREPARE, rejects external URLs, s
     await expect(page.locator('.heroSubtitle')).toHaveText(
         '4K \u00b7 60 Hz \u00b7 HDR10'
     );
-    await expect(page.locator('.heroBadge')).toHaveText('PC');
+    await expect(page.locator('.heroBadge')).toHaveText('LIVING-ROOM-PC');
     await expect(page.locator('#status')).toHaveText('Starting\u2026');
+    await expect(page.locator('#hint')).toHaveText('Use Dish for controllers');
+
+    const statusBox = await page.locator('#status').boundingBox();
+    const hintBox = await page.locator('#hint').boundingBox();
+
+    expect(Number(hintBox?.y)).toBeGreaterThanOrEqual(
+        Number(statusBox?.y) + Number(statusBox?.height)
+    );
     await expect
         .poll(async () =>
             page.evaluate(() => {
@@ -152,7 +161,7 @@ test('renders inline hero launch splash on APP_PREPARE, rejects external URLs, s
         )?.slice(-1)
     ).toEqual(['Hades II']);
 
-    // Idle STREAM_STOP clears hero splash cleanly.
+    // Idle STREAM_STOP clears hero splash and hint cleanly.
     await deliver(page, 'sender-1', {
         requestId: 'idle-stop',
         type: 'STREAM_STOP'
@@ -160,6 +169,7 @@ test('renders inline hero launch splash on APP_PREPARE, rejects external URLs, s
     expect((await replyTo(page, 'idle-stop')).message['type']).toBe('STATUS');
     await expect(page.locator('#screen')).not.toHaveClass(/hasHero/u);
     await expect(page.locator('.heroSplash')).toHaveCount(0);
+    await expect(page.locator('#hint')).toBeHidden();
 
     // Start a real 2D WebCodecs-DC stream with inline app metadata + DHWC_FLAG.HDR10 + pinned HUD.
     await deliver(page, 'sender-1', {
@@ -377,6 +387,7 @@ test('renders inline hero launch splash on APP_PREPARE, rejects external URLs, s
 
     // First frame hides hero splash and shows HUD with live bitrate + accurate HDR->SDR badge.
     await expect(page.locator('#screen')).toBeHidden({ timeout: 10_000 });
+    await expect(page.locator('#hint')).toBeHidden();
     await expect(page.locator('#streamOverlay')).toBeVisible({
         timeout: 10_000
     });
@@ -385,6 +396,28 @@ test('renders inline hero launch splash on APP_PREPARE, rejects external URLs, s
         { timeout: 10_000 }
     );
     await expect(page.locator('#streamOverlay')).toContainText('HDR->SDR');
+
+    // Cold-path STREAM_NOTICE renders over live video and auto-hides cleanly after STREAM_NOTICE_MS.
+    await page.clock.install();
+    await deliver(page, 'sender-1', {
+        kind: 'audio-phone',
+        label: 'Pixel 9',
+        requestId: 'notice-audio',
+        type: 'STREAM_NOTICE'
+    });
+    expect((await replyTo(page, 'notice-audio')).message).toEqual({
+        requestId: 'notice-audio',
+        sessionId,
+        type: 'STREAM_ACK'
+    });
+    await expect(page.locator('#streamNotice')).toBeVisible();
+    await expect(page.locator('#streamNotice')).toHaveText('Sound: Pixel 9');
+
+    await page.clock.fastForward(STREAM_NOTICE_MS - 1);
+    await expect(page.locator('#streamNotice')).toBeVisible();
+
+    await page.clock.fastForward(1);
+    await expect(page.locator('#streamNotice')).toBeHidden();
     expect(
         (await sentMessages(page)).some(
             (entry) => entry.message['type'] === 'STREAM_OFFER'

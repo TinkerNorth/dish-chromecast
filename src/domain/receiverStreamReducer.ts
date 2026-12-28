@@ -4,6 +4,7 @@ import type {
     StreamFailureReason,
     StreamHealth,
     StreamIceCommand,
+    StreamNoticeCommand,
     StreamOverlayCommand,
     StreamOverlayMode,
     StreamStartCommand,
@@ -12,9 +13,11 @@ import type {
 import { cancelProbe, sendError } from './receiverProbeReducer';
 import {
     armLeaveTimer,
+    armTimer,
     clearTimer,
     NO_LAUNCH_APP,
     reduction,
+    STREAM_NOTICE_MS,
     STREAM_STALL_FAIL_AFTER_MS,
     STREAM_START_TIMEOUT_MS,
     withState,
@@ -24,11 +27,12 @@ import {
     type StreamSessionState
 } from './receiverState';
 
-const INACTIVE_SESSION = 'unknown or inactive stream session';
-const NOT_OWNER = 'stream is owned by another sender';
+const INACTIVE_SESSION = 'inactive session';
+const NOT_OWNER = 'not owner';
 
 const STOP_STREAM_EFFECTS: readonly ReceiverEffect[] = [
     { type: 'StopOverlay' },
+    clearTimer('notice'),
     clearTimer('stall'),
     clearTimer('start'),
     { type: 'StopStream' }
@@ -108,6 +112,7 @@ export function endStream(
         withState(state, {
             ...NO_LAUNCH_APP,
             generation: state.generation + 1,
+            notice: null,
             session: null,
             streamFailure
         }),
@@ -172,18 +177,18 @@ export function reduceStreamStart(
     const effects: ReceiverEffect[] = [
         ...probe.effects,
         { type: 'StopOverlay' },
+        clearTimer('notice'),
         clearTimer('stall'),
         clearTimer('leave'),
         { command, generation, senderId, sessionId, type: 'StartStream' }
     ];
 
     if (state.session?.stage !== 'starting') {
-        effects.push({
-            delayMs: STREAM_START_TIMEOUT_MS,
-            event: { type: 'StreamStartTimedOut' },
-            timer: 'start',
-            type: 'ArmTimer'
-        });
+        effects.push(
+            armTimer('start', STREAM_START_TIMEOUT_MS, {
+                type: 'StreamStartTimedOut'
+            })
+        );
     }
 
     const launchApp =
@@ -195,6 +200,7 @@ export function reduceStreamStart(
             generation,
             launchApp,
             launchAppSenderId: launchApp === null ? null : senderId,
+            notice: null,
             session: Object.freeze({
                 captureStrategy: command.captureStrategy,
                 generation,
@@ -334,6 +340,25 @@ function startOverlayEffect(
 }
 
 /**
+ * Build a Send effect carrying STREAM_ACK for an accepted session command.
+ * @param senderId - Requesting sender id.
+ * @param requestId - Correlation id of the command.
+ * @param sessionId - Active session id.
+ * @returns Send effect.
+ */
+function sendStreamAck(
+    senderId: string,
+    requestId: string | null,
+    sessionId: string
+): ReceiverEffect {
+    return {
+        message: { requestId, sessionId, type: 'STREAM_ACK' },
+        senderId,
+        type: 'Send'
+    };
+}
+
+/**
  * Handle STREAM_OVERLAY for the active session: update the session's overlay
  * mode live without interrupting the stream, starting or stopping the HUD when
  * the stream has already rendered, and answer with STREAM_ACK.
@@ -350,15 +375,7 @@ export function reduceStreamOverlay(
     const { overlay, requestId } = command;
 
     return withSession(state, senderId, requestId, null, (session) => {
-        const ack: ReceiverEffect = {
-            message: {
-                requestId,
-                sessionId: session.sessionId,
-                type: 'STREAM_ACK'
-            },
-            senderId,
-            type: 'Send'
-        };
+        const ack = sendStreamAck(senderId, requestId, session.sessionId);
 
         if (session.overlay === overlay) {
             return reduction(state, [ack]);
@@ -379,6 +396,54 @@ export function reduceStreamOverlay(
 
         return reduction(nextState, [hudEffect, ack]);
     });
+}
+
+/**
+ * Handle STREAM_NOTICE for the active session: show a transient cold-path
+ * notification pill while live, arm its 3.5 s expiry timer and answer with
+ * STREAM_ACK. Ignored without arming any timer while not live.
+ * @param state - Current state.
+ * @param senderId - Requesting sender id.
+ * @param command - STREAM_NOTICE command.
+ * @returns Reduction.
+ */
+export function reduceStreamNotice(
+    state: ReceiverState,
+    senderId: string,
+    command: StreamNoticeCommand
+): Reduction {
+    const { kind, label, requestId } = command;
+
+    return withSession(state, senderId, requestId, null, (session) => {
+        const ack = sendStreamAck(senderId, requestId, session.sessionId);
+
+        if (session.stage !== 'live') {
+            return reduction(state, [ack]);
+        }
+
+        return reduction(
+            withState(state, {
+                notice: Object.freeze({ kind, label })
+            }),
+            [
+                armTimer('notice', STREAM_NOTICE_MS, {
+                    type: 'StreamNoticeExpired'
+                }),
+                ack
+            ]
+        );
+    });
+}
+
+/**
+ * Clear an active transient stream notice once its display timer elapses.
+ * @param state - Current state.
+ * @returns Reduction.
+ */
+export function reduceStreamNoticeExpired(state: ReceiverState): Reduction {
+    return state.notice === null
+        ? reduction(state)
+        : reduction(withState(state, { notice: null }));
 }
 
 /**
@@ -494,14 +559,19 @@ export function reduceStreamHealth(
     }
 
     if (health === 'stalled' && session.stage === 'live') {
-        return reduction(withStage(state, session, 'stalled'), [
-            {
-                delayMs: STREAM_STALL_FAIL_AFTER_MS,
-                event: { generation, type: 'StreamStallTimedOut' },
-                timer: 'stall',
-                type: 'ArmTimer'
-            }
-        ]);
+        return reduction(
+            withState(state, {
+                notice: null,
+                session: Object.freeze({ ...session, stage: 'stalled' })
+            }),
+            [
+                clearTimer('notice'),
+                armTimer('stall', STREAM_STALL_FAIL_AFTER_MS, {
+                    generation,
+                    type: 'StreamStallTimedOut'
+                })
+            ]
+        );
     }
 
     if (health === 'live' && session.stage === 'stalled') {

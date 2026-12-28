@@ -1,4 +1,8 @@
-import { parseLaunchApp, type LaunchAppMetadata } from './launchApp';
+import {
+    parseLaunchApp,
+    stripUnsafeText,
+    type LaunchAppMetadata
+} from './launchApp';
 import { isRecord, readOwn, type CapabilityReport } from './report';
 
 export { isRecord, readOwn };
@@ -15,12 +19,11 @@ export const PROTOCOL_VERSION = 1;
 const ID_PATTERN = /^[A-Za-z0-9_.:-]{1,64}$/u;
 const MAX_CANDIDATE_CHARS = 2048;
 const MAX_HINT_MS = 4000;
+const MAX_NOTICE_LABEL_CHARS = 32;
 const MAX_SDP_CHARS = 65_536;
 const MAX_SDP_MID_CHARS = 256;
 const MAX_SDP_MLINE_INDEX = 65_535;
 const MAX_VIDEO_SYNC_DELAY_MS = 500;
-const ID_SUFFIX = ' must be 1-64 letters, digits or _.:-';
-const SESSION_ID_ERROR = `sessionId${ID_SUFFIX}`;
 
 export type CommandType =
     | 'APP_PREPARE'
@@ -29,6 +32,7 @@ export type CommandType =
     | 'STOP'
     | 'STREAM_ANSWER'
     | 'STREAM_ICE'
+    | 'STREAM_NOTICE'
     | 'STREAM_OVERLAY'
     | 'STREAM_START'
     | 'STREAM_STATS'
@@ -41,7 +45,7 @@ export type StopReason = 'appExited' | 'closed' | 'failed' | 'stopped';
 
 export type StreamMode = 'webcodecs-dc' | 'webrtc-media';
 
-export type WebCodecsRenderMode = '2d' | 'mstg' | 'webgl2' | 'webgpu';
+export type WebCodecsRenderMode = '2d' | 'mstg' | 'webgl2';
 
 export type WebCodecsRenderRequest = 'auto' | WebCodecsRenderMode;
 
@@ -52,6 +56,8 @@ export type ResolvedAudioRenderMode = 'mstg' | 'webaudio';
 export type StreamRenderMode = 'video' | WebCodecsRenderRequest;
 
 export type StreamOverlayMode = 'intro' | 'off' | 'pinned';
+
+export type StreamNoticeKind = 'audio-phone' | 'audio-tv' | 'controller';
 
 export type KeyframeReason =
     | 'decoder-backlog'
@@ -144,6 +150,13 @@ export interface StreamOverlayCommand {
     readonly type: 'STREAM_OVERLAY';
 }
 
+export interface StreamNoticeCommand {
+    readonly kind: StreamNoticeKind;
+    readonly label: string | null;
+    readonly requestId: string | null;
+    readonly type: 'STREAM_NOTICE';
+}
+
 export interface StreamStartCommand {
     readonly app: LaunchAppMetadata | null;
     readonly audio: boolean;
@@ -191,6 +204,7 @@ export type IncomingCommand =
     | StopCommand
     | StreamAnswerCommand
     | StreamIceCommand
+    | StreamNoticeCommand
     | StreamOverlayCommand
     | StreamStartCommand
     | StreamSyncDelayCommand;
@@ -204,16 +218,6 @@ export type ParsedCommand =
       };
 
 export type ReceiverPhase = 'probing' | 'ready' | 'starting' | 'streaming';
-
-export interface WebGpuAdapterInfo {
-    readonly architecture: string;
-    readonly available: boolean;
-    readonly description: string;
-    readonly device: string;
-    readonly isFallbackAdapter: boolean;
-    readonly reason: string | null;
-    readonly vendor: string;
-}
 
 export interface WebRtcMediaMetrics {
     readonly audioArrivalE2eP50Ms: number | null;
@@ -291,7 +295,6 @@ export interface WebCodecsDcMetrics {
     readonly unorderedVideo: boolean;
     readonly videoPlaybackDropped: number | null;
     readonly videoPlaybackTotal: number | null;
-    readonly webgpuAdapter: WebGpuAdapterInfo | null;
 }
 
 export interface StreamKeyframeOutgoing {
@@ -403,25 +406,29 @@ function isStreamMode(value: unknown): value is StreamMode {
 }
 
 /**
+ * Build a concise invalid-field error string.
+ * @param field - Field name that failed validation.
+ * @returns Short validation error message.
+ */
+function invalid(field: string): string {
+    return `invalid ${field}`;
+}
+
+/**
  * Tell whether a value is a supported WebCodecs render mode.
  * @param value - Candidate render field.
- * @returns True for 2d, webgl2, webgpu or mstg.
+ * @returns True for 2d, webgl2 or mstg.
  */
 export function isWebCodecsRenderMode(
     value: unknown
 ): value is WebCodecsRenderMode {
-    return (
-        value === '2d' ||
-        value === 'webgl2' ||
-        value === 'webgpu' ||
-        value === 'mstg'
-    );
+    return value === '2d' || value === 'webgl2' || value === 'mstg';
 }
 
 /**
  * Tell whether a value is a supported WebCodecs render request.
  * @param value - Candidate render request.
- * @returns True for auto, 2d, webgl2, webgpu or mstg.
+ * @returns True for auto, 2d, webgl2 or mstg.
  */
 export function isWebCodecsRenderRequest(
     value: unknown
@@ -449,6 +456,19 @@ export function isStreamOverlayMode(
     value: unknown
 ): value is StreamOverlayMode {
     return value === 'off' || value === 'intro' || value === 'pinned';
+}
+
+/**
+ * Tell whether a value is a supported stream notice kind.
+ * @param value - Candidate notice kind field.
+ * @returns True for audio-phone, audio-tv or controller.
+ */
+export function isStreamNoticeKind(value: unknown): value is StreamNoticeKind {
+    return (
+        value === 'audio-phone' ||
+        value === 'audio-tv' ||
+        value === 'controller'
+    );
 }
 
 /**
@@ -507,16 +527,12 @@ const isBoolean = (value: unknown): value is boolean =>
     typeof value === 'boolean';
 
 /**
- * Validation rule for an optional command field: absent (undefined or null)
- * takes the fallback, a valid value passes through, anything else is refused
- * with the rule's error.
+ * Tell whether a value is a valid videoSyncDelayMs integer.
+ * @param value - Candidate field value.
+ * @returns True for integers between 0 and MAX_VIDEO_SYNC_DELAY_MS.
  */
-interface OptionalField<T> {
-    readonly error: string;
-    readonly fallback: T;
-    readonly isValid: (value: unknown) => value is T;
-    readonly key: string;
-}
+const isVideoSyncDelay = (value: unknown): value is number =>
+    isIntInRange(value, MAX_VIDEO_SYNC_DELAY_MS);
 
 /**
  * Build a frozen acceptance result for parseCommand.
@@ -528,131 +544,26 @@ function accept(command: IncomingCommand): ParsedCommand {
 }
 
 /**
- * Build an optional field validation descriptor.
+ * Read an optional command field, defaulting absent/null values to fallback.
+ * @param data - Plain command record.
  * @param key - Command property name.
  * @param fallback - Default value when absent or null.
  * @param isValid - Predicate narrowing non-null values.
- * @param requirement - Requirement suffix placed after "<key> must be ".
- * @returns OptionalField descriptor.
- */
-function optionalField<T>(
-    key: string,
-    fallback: T,
-    isValid: (value: unknown) => value is T,
-    requirement: string
-): OptionalField<T> {
-    return {
-        error: `${key} must be ${requirement}`,
-        fallback,
-        isValid,
-        key
-    };
-}
-
-/**
- * Build an optional boolean field descriptor defaulting to false.
- * @param key - Command property name.
- * @returns OptionalField descriptor for a boolean option.
- */
-function boolField(key: string): OptionalField<boolean> {
-    return optionalField(key, false, isBoolean, 'a boolean');
-}
-
-/**
- * Build an optional bounded integer field descriptor.
- * @param key - Command property name.
- * @param fallback - Default value when absent or null.
- * @param max - Inclusive upper bound shown in the validation error.
- * @returns OptionalField descriptor for an integer option.
- */
-function intField<T extends number | null>(
-    key: string,
-    fallback: T,
-    max: number
-): OptionalField<T> {
-    return optionalField(
-        key,
-        fallback,
-        (value): value is T => isIntInRange(value, max),
-        `an integer between 0 and ${max}`
-    );
-}
-
-const PRESENT_FIELD = optionalField<StreamPresentMode>(
-    'present',
-    'immediate',
-    isStreamPresentMode,
-    'immediate or raf'
-);
-const AUDIO_RENDER_FIELD = optionalField<WebCodecsAudioRenderMode>(
-    'audioRender',
-    'auto',
-    isWebCodecsAudioRenderMode,
-    'auto, mstg or webaudio'
-);
-const OVERLAY_FIELD = optionalField<StreamOverlayMode>(
-    'overlay',
-    'off',
-    isStreamOverlayMode,
-    'off, intro or pinned'
-);
-const CAPTURE_STRATEGY_FIELD = optionalField<CaptureStrategy | null>(
-    'captureStrategy',
-    null,
-    isCaptureStrategy,
-    'virtual or mirror'
-);
-const HINT_MS_FIELD = optionalField<number>(
-    'hintMs',
-    0,
-    (value): value is number =>
-        typeof value === 'number' &&
-        Number.isFinite(value) &&
-        value >= 0 &&
-        value <= MAX_HINT_MS,
-    `a finite number between 0 and ${MAX_HINT_MS}`
-);
-const VIDEO_SYNC_DELAY_FIELD = intField<number>(
-    'videoSyncDelayMs',
-    0,
-    MAX_VIDEO_SYNC_DELAY_MS
-);
-const SDP_MID_FIELD = optionalField<string | null>(
-    'sdpMid',
-    null,
-    (value): value is string =>
-        typeof value === 'string' && value.length <= MAX_SDP_MID_CHARS,
-    'a string or null'
-);
-const SDP_MLINE_INDEX_FIELD = intField<number | null>(
-    'sdpMLineIndex',
-    null,
-    MAX_SDP_MLINE_INDEX
-);
-
-const RENDER_ERRORS: Readonly<Record<StreamMode, string>> = {
-    'webcodecs-dc':
-        'render must be auto, 2d, webgl2, webgpu or mstg for webcodecs-dc',
-    'webrtc-media': 'render must be auto or video for webrtc-media'
-};
-
-/**
- * Read an optional command field through its validation rule.
- * @param data - Plain command record.
- * @param field - Validation rule for the field.
  * @returns The fallback when absent, the value when valid, or undefined when malformed.
  */
 function readOptional<T>(
     data: Readonly<Record<string, unknown>>,
-    field: OptionalField<T>
+    key: string,
+    fallback: T,
+    isValid: (value: unknown) => value is T
 ): T | undefined {
-    const raw = readOwn(data, field.key);
+    const raw = readOwn(data, key);
 
     if (raw === undefined || raw === null) {
-        return field.fallback;
+        return fallback;
     }
 
-    return field.isValid(raw) ? raw : undefined;
+    return isValid(raw) ? raw : undefined;
 }
 
 /**
@@ -691,28 +602,60 @@ function readStreamStartOptions(
     data: Readonly<Record<string, unknown>>
 ): StreamStartOptions | string {
     const errors: string[] = [];
-    const pick = <T>(field: OptionalField<T>): T => {
-        const value = readOptional(data, field);
+    const pick = <T>(
+        key: string,
+        fallback: T,
+        isValid: (value: unknown) => value is T
+    ): T => {
+        const value = readOptional(data, key, fallback, isValid);
 
         if (value === undefined) {
-            errors.push(field.error);
+            errors.push(invalid(key));
 
-            return field.fallback;
+            return fallback;
         }
 
         return value;
     };
-    const pickBool = (key: string): boolean => pick(boolField(key));
-    const present = pick(PRESENT_FIELD);
+    const pickBool = (key: string): boolean => pick(key, false, isBoolean);
+    const present = pick<StreamPresentMode>(
+        'present',
+        'immediate',
+        isStreamPresentMode
+    );
     const audio = pickBool('audio');
-    const audioRender = pick(AUDIO_RENDER_FIELD);
-    const overlay = pick(OVERLAY_FIELD);
+    const audioRender = pick<WebCodecsAudioRenderMode>(
+        'audioRender',
+        'auto',
+        isWebCodecsAudioRenderMode
+    );
+    const overlay = pick<StreamOverlayMode>(
+        'overlay',
+        'off',
+        isStreamOverlayMode
+    );
     const unorderedVideo = pickBool('unorderedVideo');
     const dcAudio = pickBool('dcAudio');
-    const hintMs = pick(HINT_MS_FIELD);
-    const videoSyncDelayMs = pick(VIDEO_SYNC_DELAY_FIELD);
+    const hintMs = pick<number>(
+        'hintMs',
+        0,
+        (value): value is number =>
+            typeof value === 'number' &&
+            Number.isFinite(value) &&
+            value >= 0 &&
+            value <= MAX_HINT_MS
+    );
+    const videoSyncDelayMs = pick<number>(
+        'videoSyncDelayMs',
+        0,
+        isVideoSyncDelay
+    );
     const frameKeepalive = pickBool('frameKeepalive');
-    const captureStrategy = pick(CAPTURE_STRATEGY_FIELD);
+    const captureStrategy = pick<CaptureStrategy | null>(
+        'captureStrategy',
+        null,
+        isCaptureStrategy
+    );
     const hdr10 = pickBool('hdr10');
     const rawApp = readOwn(data, 'app');
     const parsedApp =
@@ -755,13 +698,13 @@ function parseStreamStart(
     const mode = readOwn(data, 'mode');
 
     if (!isStreamMode(mode)) {
-        return refuse('mode must be webrtc-media or webcodecs-dc', requestId);
+        return refuse(invalid('mode'), requestId);
     }
 
     const render = readRender(mode, readOwn(data, 'render'));
 
     if (render === null) {
-        return refuse(RENDER_ERRORS[mode], requestId);
+        return refuse(invalid('render'), requestId);
     }
 
     const options = readStreamStartOptions(data);
@@ -795,10 +738,46 @@ function parseStreamOverlay(
         rawOverlay === undefined ? readOwn(data, 'overlayMode') : rawOverlay;
 
     if (!isStreamOverlayMode(raw)) {
-        return refuse(OVERLAY_FIELD.error, requestId);
+        return refuse(invalid('overlay'), requestId);
     }
 
     return accept({ overlay: raw, requestId, type: 'STREAM_OVERLAY' });
+}
+
+/**
+ * Parse and validate a STREAM_NOTICE command payload, sanitizing and clamping
+ * the optional label to 32 Unicode code points.
+ * @param data - Plain command record.
+ * @param requestId - Validated requestId.
+ * @returns Frozen ParsedCommand.
+ */
+function parseStreamNotice(
+    data: Readonly<Record<string, unknown>>,
+    requestId: string | null
+): ParsedCommand {
+    const kind = readOwn(data, 'kind');
+
+    if (!isStreamNoticeKind(kind)) {
+        return refuse(invalid('notice'), requestId);
+    }
+
+    const rawLabel = readOwn(data, 'label');
+    let label: string | null = null;
+
+    if (rawLabel !== undefined && rawLabel !== null) {
+        if (typeof rawLabel !== 'string') {
+            return refuse(invalid('label'), requestId);
+        }
+
+        const cleaned = Array.from(stripUnsafeText(rawLabel))
+            .slice(0, MAX_NOTICE_LABEL_CHARS)
+            .join('')
+            .trim();
+
+        label = cleaned.length === 0 ? null : cleaned;
+    }
+
+    return accept({ kind, label, requestId, type: 'STREAM_NOTICE' });
 }
 
 /**
@@ -814,7 +793,7 @@ function parseStreamAnswer(
     const sessionId = readSessionId(readOwn(data, 'sessionId'));
 
     if (sessionId === null) {
-        return refuse(SESSION_ID_ERROR, requestId);
+        return refuse(invalid('sessionId'), requestId);
     }
 
     const sdp = readOwn(data, 'sdp');
@@ -824,7 +803,7 @@ function parseStreamAnswer(
         sdp.length === 0 ||
         sdp.length > MAX_SDP_CHARS
     ) {
-        return refuse('sdp must be a non-empty string', requestId);
+        return refuse(invalid('sdp'), requestId);
     }
 
     return accept({ requestId, sdp, sessionId, type: 'STREAM_ANSWER' });
@@ -844,7 +823,7 @@ function parseStreamIce(
     const sessionId = readSessionId(readOwn(data, 'sessionId'));
 
     if (sessionId === null) {
-        return refuse(SESSION_ID_ERROR, requestId);
+        return refuse(invalid('sessionId'), requestId);
     }
 
     const rawCandidate = readOwn(data, 'candidate');
@@ -860,19 +839,30 @@ function parseStreamIce(
     }
 
     if (candidate === undefined) {
-        return refuse('candidate must be a string or null', requestId);
+        return refuse(invalid('candidate'), requestId);
     }
 
-    const sdpMid = readOptional(data, SDP_MID_FIELD);
+    const sdpMid = readOptional<string | null>(
+        data,
+        'sdpMid',
+        null,
+        (value): value is string =>
+            typeof value === 'string' && value.length <= MAX_SDP_MID_CHARS
+    );
 
     if (sdpMid === undefined) {
-        return refuse(SDP_MID_FIELD.error, requestId);
+        return refuse(invalid('sdpMid'), requestId);
     }
 
-    const sdpMLineIndex = readOptional(data, SDP_MLINE_INDEX_FIELD);
+    const sdpMLineIndex = readOptional<number | null>(
+        data,
+        'sdpMLineIndex',
+        null,
+        (value): value is number => isIntInRange(value, MAX_SDP_MLINE_INDEX)
+    );
 
     if (sdpMLineIndex === undefined) {
-        return refuse(SDP_MLINE_INDEX_FIELD.error, requestId);
+        return refuse(invalid('sdpMLineIndex'), requestId);
     }
 
     return accept({
@@ -902,6 +892,8 @@ function parseStreamCommand(
             return parseStreamAnswer(data, requestId);
         case 'STREAM_ICE':
             return parseStreamIce(data, requestId);
+        case 'STREAM_NOTICE':
+            return parseStreamNotice(data, requestId);
         case 'STREAM_OVERLAY':
             return parseStreamOverlay(data, requestId);
         case 'STREAM_START':
@@ -912,9 +904,9 @@ function parseStreamCommand(
         case 'STREAM_SYNC_DELAY': {
             const videoSyncDelayMs = readOwn(data, 'videoSyncDelayMs');
 
-            return VIDEO_SYNC_DELAY_FIELD.isValid(videoSyncDelayMs)
+            return isVideoSyncDelay(videoSyncDelayMs)
                 ? accept({ requestId, type, videoSyncDelayMs })
-                : refuse(VIDEO_SYNC_DELAY_FIELD.error, requestId);
+                : refuse(invalid('videoSyncDelayMs'), requestId);
         }
         default:
             return null;
@@ -928,13 +920,13 @@ function parseStreamCommand(
  */
 export function parseCommand(data: unknown): ParsedCommand {
     if (!isRecord(data)) {
-        return refuse('message must be a JSON object', null);
+        return refuse(invalid('message'), null);
     }
 
     const requestId = readRequestId(readOwn(data, 'requestId'));
 
     if (requestId === undefined) {
-        return refuse(`requestId${ID_SUFFIX}`, null);
+        return refuse(invalid('requestId'), null);
     }
 
     const type = readOwn(data, 'type');

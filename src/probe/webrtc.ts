@@ -28,8 +28,11 @@ export function collectWebRtc(scope: ProbeScope): JsonValue {
     let audioCodecs: readonly RtpCodecLike[] = [];
 
     if (typeof receiver.getCapabilities === 'function') {
-        videoCodecs = receiver.getCapabilities('video')?.codecs ?? [];
-        audioCodecs = receiver.getCapabilities('audio')?.codecs ?? [];
+        const videoCap = receiver.getCapabilities('video');
+        const audioCap = receiver.getCapabilities('audio');
+
+        videoCodecs = videoCap === null ? [] : videoCap.codecs;
+        audioCodecs = audioCap === null ? [] : audioCap.codecs;
     }
 
     const profiles = new Set<string>();
@@ -45,6 +48,7 @@ export function collectWebRtc(scope: ProbeScope): JsonValue {
     }
 
     const prototype = receiver.prototype;
+    const transceiver = scope.RTCRtpTransceiver;
 
     return {
         audioCodecs: [
@@ -63,7 +67,7 @@ export function collectWebRtc(scope: ProbeScope): JsonValue {
         playoutDelayHint: hasProperty(prototype, 'playoutDelayHint'),
         scriptTransform: scope.RTCRtpScriptTransform !== undefined,
         setCodecPreferences: hasProperty(
-            scope.RTCRtpTransceiver?.prototype,
+            transceiver === undefined ? undefined : transceiver.prototype,
             'setCodecPreferences'
         ),
         videoCodecs: [...new Set(videoCodecs.map((codec) => codec.mimeType))]

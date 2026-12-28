@@ -133,6 +133,8 @@ describe('createReceiver end-to-end hot-path law', () => {
         const broadcastsBefore = cast.broadcasts.length;
         const appStatesBefore = cast.applicationStates.length;
         const statusesBefore = screen.statuses.length;
+        const hintsBefore = screen.hints.length;
+        const noticesBefore = screen.notices.length;
         const hiddenBefore = screen.hiddenStates.length;
         const drawnBefore = stage.drawnFrames.length;
         let frameId = 2;
@@ -188,9 +190,89 @@ describe('createReceiver end-to-end hot-path law', () => {
         expect(cast.broadcasts).toHaveLength(broadcastsBefore);
         expect(cast.applicationStates).toHaveLength(appStatesBefore);
         expect(screen.statuses).toHaveLength(statusesBefore);
+        expect(screen.hints).toHaveLength(hintsBefore);
+        expect(screen.notices).toHaveLength(noticesBefore);
         expect(screen.hiddenStates).toHaveLength(hiddenBefore);
         expect(overlay.rendered).toEqual([]);
         expect(timers.pending()).toBe(0);
+
+        receiver.shutdown();
+    });
+
+    test('cold STREAM_NOTICE arms one 3.5 s timer and clears cleanly without STATUS broadcasts or hot-path interference', async () => {
+        const env = createFakeStreamEnv();
+        const stage = createFakeStage();
+        const cast = createFakeCastRuntime();
+        const screen = createFakeRenderer();
+        const overlay = createFakeOverlayRenderer();
+        const timers = createFakeTimers();
+        const streamEngine = createStreamEngine(env.scope, stage.port);
+        const receiver = createReceiver({
+            castRuntime: cast.port,
+            display: { height: 1080, width: 1920 },
+            hud: createStreamHud({
+                now: (): number => env.scope.performance.now(),
+                overlay: overlay.overlay,
+                streamEngine,
+                timers: timers.port
+            }),
+            renderer: screen.renderer,
+            runProbe: async () => Promise.resolve(REPORT),
+            streamEngine,
+            timers: timers.port,
+            version: '0.1.0',
+            words: chooseScreenWords(['en'])
+        });
+
+        receiver.start();
+        cast.emitReady(1);
+        cast.deliver({
+            data: {
+                mode: 'webcodecs-dc',
+                present: 'immediate',
+                render: '2d',
+                requestId: 'start-notice',
+                type: 'STREAM_START'
+            },
+            senderId: 's1'
+        });
+        await flush();
+
+        const video = env.pcs[0]?.channels.find((ch) => ch.label === 'video');
+        const decoder = env.decoders[0];
+
+        video?.emitMessage(
+            encodeVideo(
+                0,
+                DHWC_FLAG.DESC,
+                new Uint8Array([0x01, 0x64, 0, 0x2a])
+            )
+        );
+        video?.emitMessage(encodeVideo(1, DHWC_FLAG.KEY, new Uint8Array([1])));
+        await flush();
+        decoder?.emitOutput(createFakeVideoFrame(0, 1920, 1080));
+        env.fireRaf();
+
+        const broadcastsBefore = cast.broadcasts.length;
+
+        cast.deliver({
+            data: {
+                kind: 'audio-phone',
+                label: 'Pixel 9',
+                requestId: 'n-1',
+                type: 'STREAM_NOTICE'
+            },
+            senderId: 's1'
+        });
+
+        expect(screen.notices.slice(-1)).toEqual(['Sound: Pixel 9']);
+        expect(timers.pendingDelays()).toEqual([3_500]);
+        expect(cast.broadcasts).toHaveLength(broadcastsBefore);
+
+        timers.fire(3_500);
+        expect(screen.notices.slice(-1)).toEqual(['']);
+        expect(timers.pending()).toBe(0);
+        expect(cast.broadcasts).toHaveLength(broadcastsBefore);
 
         receiver.shutdown();
     });

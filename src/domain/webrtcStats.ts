@@ -65,7 +65,6 @@ export type MetaChannelMessage =
 export interface MetaFrameTable {
     readonly matchDrawMs: (rtpTimestamp: number | null) => number | null;
     readonly record: (drawMs: number, rtpTs: number | null) => void;
-    readonly reset: () => void;
 }
 
 /**
@@ -87,11 +86,7 @@ function readNumber(
     source: Readonly<Record<string, unknown>> | null,
     key: string
 ): number | null {
-    if (source === null) {
-        return null;
-    }
-
-    const value = source[key];
+    const value = source === null ? null : source[key];
 
     return isFiniteNumber(value) ? value : null;
 }
@@ -106,11 +101,7 @@ function readString(
     source: Readonly<Record<string, unknown>> | null,
     key: string
 ): string | null {
-    if (source === null) {
-        return null;
-    }
-
-    const value = source[key];
+    const value = source === null ? null : source[key];
 
     return typeof value === 'string' && value.length > 0 ? value : null;
 }
@@ -376,17 +367,17 @@ function extractAudio(
     const jb = stepCumulativeRate(
         aud('jitterBufferDelay'),
         audioEmitted,
-        prevAudio?.jb
+        prevAudio === null ? undefined : prevAudio.jb
     );
     const jbMin = stepCumulativeRate(
         aud('jitterBufferMinimumDelay'),
         audioEmitted,
-        prevAudio?.jbMin
+        prevAudio === null ? undefined : prevAudio.jbMin
     );
     const playout = stepCumulativeRate(
         readNumber(mediaPlayout, 'totalPlayoutDelay'),
         readNumber(mediaPlayout, 'totalSamplesCount'),
-        prevAudio?.playout
+        prevAudio === null ? undefined : prevAudio.playout
     );
 
     return {
@@ -424,7 +415,7 @@ export function extractWebRtcStats(
     const bytes = stepCumulativeRate(
         vid('bytesReceived'),
         timestamp,
-        prev?.bytes,
+        prev === null ? undefined : prev.bytes,
         KBPS_PER_MS
     );
     const framesDecoded = vid('framesDecoded');
@@ -432,25 +423,25 @@ export function extractWebRtcStats(
         vid('framesPerSecond') ??
         computeDeltaPerCount(
             framesDecoded,
-            prev?.decode.count,
+            prev === null ? undefined : prev.decode.count,
             timestamp,
-            prev?.timestamp,
+            prev === null ? undefined : prev.timestamp,
             1000
         );
     const decode = stepCumulativeRate(
         vid('totalDecodeTime'),
         framesDecoded,
-        prev?.decode
+        prev === null ? undefined : prev.decode
     );
     const jb = stepCumulativeRate(
         vid('jitterBufferDelay'),
         vid('jitterBufferEmittedCount'),
-        prev?.jb
+        prev === null ? undefined : prev.jb
     );
     const proc = stepCumulativeRate(
         vid('totalProcessingDelay'),
         framesDecoded,
-        prev?.proc
+        prev === null ? undefined : prev.proc
     );
     const codecReport = lookupRecord(
         stats,
@@ -460,7 +451,7 @@ export function extractWebRtcStats(
         aud,
         inboundAudio,
         mediaPlayout,
-        prev?.audio ?? null
+        prev === null ? null : prev.audio
     );
     const rttSec = readNumber(activePair, 'currentRoundTripTime');
 
@@ -583,13 +574,13 @@ export function createMetaFrameTable(capacity = 256): MetaFrameTable {
                     const index = (latestIndex - step + limit) % limit;
 
                     if (rtpTimestamps[index] === target) {
-                        return expectDefined(drawTimes[index], 'drawMs');
+                        return expectDefined(drawTimes[index]);
                     }
                 }
             }
 
             return Number.isNaN(rtpTimestamps[latestIndex])
-                ? expectDefined(drawTimes[latestIndex], 'drawMs')
+                ? expectDefined(drawTimes[latestIndex])
                 : null;
         },
         record: (drawMs: number, rtpTs: number | null): void => {
@@ -607,10 +598,6 @@ export function createMetaFrameTable(capacity = 256): MetaFrameTable {
             if (count < limit) {
                 count += 1;
             }
-        },
-        reset: (): void => {
-            count = 0;
-            write = 0;
         }
     });
 }

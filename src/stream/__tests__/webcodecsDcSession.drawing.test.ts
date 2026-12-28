@@ -6,7 +6,6 @@ import {
     createFakeStreamEnv,
     createFakeVideoFrame,
     createFakeWebGl2,
-    createFakeWebGpu,
     type FakeStageBundle,
     type FakeStreamEnv,
     type FakeStreamEnvOptions
@@ -241,28 +240,6 @@ describe('webcodecs-dc is live when a picture is drawn', () => {
         webGl.setLost(false);
         rig.frame();
         expect(rig.events).toEqual(['picture']);
-    });
-
-    test('a WebGPU device that is lost draws nothing', async () => {
-        const gpu = createFakeWebGpu();
-        const rig = await startSession(
-            createFakeStage({ canvasContext: () => gpu.context }),
-            { frameKeepalive: true, render: 'webgpu' },
-            {
-                gpu: {
-                    getPreferredCanvasFormat: () => 'bgra8unorm',
-                    requestAdapter: async () => Promise.resolve(gpu.adapter)
-                }
-            }
-        );
-
-        rig.frame();
-        expect(rig.events).toEqual(['picture']);
-
-        gpu.loseDevice();
-        await flush();
-        rig.seconds(7, rig.frame);
-        expect(rig.events).toEqual(['picture', 'stalled']);
     });
 
     test('a generated track shows a picture once its video element has one and its frames are taken', async () => {

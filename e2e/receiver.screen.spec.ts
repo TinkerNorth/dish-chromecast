@@ -69,10 +69,13 @@ for (const size of SIZES) {
         const guards = await openReceiver(page);
         const glyph = page.locator('#screen svg.glyph');
         const status = page.locator('#status');
+        const hint = page.locator('#hint');
 
         await becomeReady(page);
         await expect(status).toBeEmpty();
+        await expect(hint).toBeHidden();
         await expect(page.locator('#streamOverlay')).toBeHidden();
+        await expect(page.locator('#streamNotice')).toBeHidden();
         await expect(page.locator('#screen')).toHaveCSS(
             'background-color',
             DEEP_SPACE
@@ -94,16 +97,22 @@ for (const size of SIZES) {
 
         await askForStream(page);
         await expect(status).toHaveText('Starting…');
+        await expect(hint).toHaveText('Use Dish for controllers');
         await loseOwner(page);
         await expect(status).toHaveText('Connection lost');
+        await expect(hint).toHaveText('Check Wi-Fi (UDP 9880)');
 
         const line = await status.boundingBox();
+        const hintBox = await hint.boundingBox();
 
         expect(Number(line?.y)).toBeGreaterThan(
             Number(mark?.y) + Number(mark?.height)
         );
         expect(Number(line?.height)).toBeGreaterThan(size.height * 0.05);
         expect(Number(line?.height)).toBeLessThan(size.height * 0.08);
+        expect(Number(hintBox?.y)).toBeGreaterThanOrEqual(
+            Number(line?.y) + Number(line?.height)
+        );
         expect(await glyph.boundingBox()).toEqual(mark);
         expect(
             await page.evaluate(() => window.__testCast?.applicationStates())
@@ -127,21 +136,27 @@ for (const words of SCREEN_LANGUAGES) {
 
         const guards = await openReceiver(page);
         const status = page.locator('#status');
+        const hint = page.locator('#hint');
 
         await becomeReady(page);
         await expect(page.locator('html')).toHaveAttribute('lang', words.lang);
+        await expect(hint).toBeHidden();
         await askForStream(page);
         await expect(status).toHaveText(words.starting);
+        await expect(hint).toHaveText(words.controllerHint);
 
         const oneLine = Number((await status.boundingBox())?.height);
 
         await page.clock.fastForward(STREAM_START_TIMEOUT_MS);
         await expect(status).toHaveText(words.unshown);
+        await expect(hint).toHaveText(words.checkNetwork);
         expect((await status.boundingBox())?.height).toBe(oneLine);
         await askForStream(page);
         await expect(status).toHaveText(words.starting);
+        await expect(hint).toHaveText(words.controllerHint);
         await loseOwner(page);
         await expect(status).toHaveText(words.lost);
+        await expect(hint).toHaveText(words.checkNetwork);
         expect((await status.boundingBox())?.height).toBe(oneLine);
         guards.assertClean();
         await context.close();

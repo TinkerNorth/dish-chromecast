@@ -48,7 +48,6 @@ export type DhwcCodecFamily = 'avc' | 'hevc' | 'vp9';
 export type DhwcCodecFormat = 'annexb' | 'avc' | 'hevc' | null;
 
 export interface DhwcCodecSpec {
-    readonly codec: string;
     readonly family: DhwcCodecFamily;
     readonly format: DhwcCodecFormat;
     readonly id: number;
@@ -59,7 +58,6 @@ export interface DhwcCodecSpec {
  * Construct a frozen DHWC codec map entry.
  * @param id - Wire codec id.
  * @param name - Canonical codec name.
- * @param codec - Default WebCodecs codec string.
  * @param family - Codec family.
  * @param format - Bitstream format, or null when unframed.
  * @returns Map key-value tuple.
@@ -67,46 +65,21 @@ export interface DhwcCodecSpec {
 function codecEntry(
     id: number,
     name: string,
-    codec: string,
     family: DhwcCodecFamily,
     format: DhwcCodecFormat
 ): readonly [number, DhwcCodecSpec] {
-    return [id, Object.freeze({ codec, family, format, id, name })];
+    return [id, Object.freeze({ family, format, id, name })];
 }
 
 const CODEC_TABLE: ReadonlyMap<number, DhwcCodecSpec> = new Map<
     number,
     DhwcCodecSpec
 >([
-    codecEntry(
-        DHWC_CODEC_ID.H264_ANNEXB,
-        'h264_annexb',
-        'avc1.64002a',
-        'avc',
-        'annexb'
-    ),
-    codecEntry(
-        DHWC_CODEC_ID.H264_AVCC,
-        'h264_avcc',
-        'avc1.64002a',
-        'avc',
-        'avc'
-    ),
-    codecEntry(DHWC_CODEC_ID.VP9, 'vp9', 'vp09.00.41.08', 'vp9', null),
-    codecEntry(
-        DHWC_CODEC_ID.HEVC_ANNEXB,
-        'hevc_annexb',
-        'hvc1.1.6.L120.90',
-        'hevc',
-        'annexb'
-    ),
-    codecEntry(
-        DHWC_CODEC_ID.HEVC_AVCC,
-        'hevc_avcc',
-        'hvc1.1.6.L120.90',
-        'hevc',
-        'hevc'
-    )
+    codecEntry(DHWC_CODEC_ID.H264_ANNEXB, 'h264_annexb', 'avc', 'annexb'),
+    codecEntry(DHWC_CODEC_ID.H264_AVCC, 'h264_avcc', 'avc', 'avc'),
+    codecEntry(DHWC_CODEC_ID.VP9, 'vp9', 'vp9', null),
+    codecEntry(DHWC_CODEC_ID.HEVC_ANNEXB, 'hevc_annexb', 'hevc', 'annexb'),
+    codecEntry(DHWC_CODEC_ID.HEVC_AVCC, 'hevc_avcc', 'hevc', 'hevc')
 ]);
 
 const CODEC_FALLBACKS: Record<DhwcCodecFamily, readonly string[]> = {

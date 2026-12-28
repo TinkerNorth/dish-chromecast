@@ -12,11 +12,13 @@ const ITERATIONS = 400;
 const PROTOTYPE_KEYS = objectPrototypeKeys();
 
 const COMMAND_TYPES: readonly string[] = [
+    'APP_PREPARE',
     'PING',
     'PROBE',
     'STOP',
     'STREAM_ANSWER',
     'STREAM_ICE',
+    'STREAM_NOTICE',
     'STREAM_OVERLAY',
     'STREAM_START',
     'STREAM_STATS',
@@ -66,6 +68,13 @@ const TEMPLATES: readonly Readonly<Record<string, unknown>>[] = [
     { requestId: 'x-1', type: 'STREAM_STOP' },
     { overlay: 'pinned', requestId: 'o-1', type: 'STREAM_OVERLAY' },
     { overlayMode: 'off', requestId: 'o-2', type: 'STREAM_OVERLAY' },
+    {
+        kind: 'audio-phone',
+        label: 'Pixel 9',
+        requestId: 'n-1',
+        type: 'STREAM_NOTICE'
+    },
+    { kind: 'controller', requestId: 'n-2', type: 'STREAM_NOTICE' },
     { requestId: 'd-1', type: 'STREAM_SYNC_DELAY', videoSyncDelayMs: 120 }
 ];
 

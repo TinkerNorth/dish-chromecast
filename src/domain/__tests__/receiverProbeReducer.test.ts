@@ -14,7 +14,7 @@ const PARTIAL_REPORT: CapabilityReport = {
     ...HEALTHY_REPORT,
     sections: {
         ...HEALTHY_REPORT.sections,
-        webCodecs: { error: 'no answer within 10000 ms', ok: false }
+        webCodecs: { error: 'timeout 10000 ms', ok: false }
     }
 };
 
@@ -172,7 +172,7 @@ describe('receiver machine: probing', () => {
             {
                 message: {
                     code: 'probe-busy',
-                    message: 'too many pending probe requests',
+                    message: 'probe busy',
                     requestId: 'overflow',
                     type: 'ERROR'
                 },

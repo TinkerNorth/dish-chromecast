@@ -10,8 +10,24 @@ export interface EncodeReportRuntime {
     readonly encodeUtf8: (text: string) => Uint8Array<ArrayBuffer>;
 }
 
-const BASE64URL_ALPHABET =
-    'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+/**
+ * Map a 6-bit value (0..63) to its RFC 4648 section 5 base64url character.
+ * @param sextet - 6-bit integer.
+ * @returns Single base64url character.
+ */
+function base64UrlChar(sextet: number): string {
+    let code = sextet === 62 ? 45 : 95;
+
+    if (sextet < 26) {
+        code = 65 + sextet;
+    } else if (sextet < 52) {
+        code = 71 + sextet;
+    } else if (sextet < 62) {
+        code = sextet - 4;
+    }
+
+    return String.fromCharCode(code);
+}
 
 /**
  * Encode bytes as unpadded base64url (RFC 4648 section 5) in pure ES2021 so
@@ -23,35 +39,19 @@ export function toBase64Url(bytes: Uint8Array): string {
     let output = '';
 
     for (let index = 0; index < bytes.length; index += 3) {
-        const b0 = expectDefined(bytes[index], 'byte');
+        const b0 = expectDefined(bytes[index]);
         const b1 = bytes[index + 1];
         const b2 = bytes[index + 2];
         const bits = (b0 << 16) | ((b1 ?? 0) << 8) | (b2 ?? 0);
 
         output +=
-            BASE64URL_ALPHABET.charAt((bits >> 18) & 0x3f) +
-            BASE64URL_ALPHABET.charAt((bits >> 12) & 0x3f) +
-            (b1 === undefined
-                ? ''
-                : BASE64URL_ALPHABET.charAt((bits >> 6) & 0x3f)) +
-            (b2 === undefined ? '' : BASE64URL_ALPHABET.charAt(bits & 0x3f));
+            base64UrlChar((bits >> 18) & 0x3f) +
+            base64UrlChar((bits >> 12) & 0x3f) +
+            (b1 === undefined ? '' : base64UrlChar((bits >> 6) & 0x3f)) +
+            (b2 === undefined ? '' : base64UrlChar(bits & 0x3f));
     }
 
     return output;
-}
-
-/**
- * Write bytes into a stream and close it.
- * @param writer - The stream's writer.
- * @param bytes - Bytes to write.
- * @returns A promise that settles once the stream is closed.
- */
-async function pump(
-    writer: WritableStreamDefaultWriter<BufferSource>,
-    bytes: Uint8Array<ArrayBuffer>
-): Promise<void> {
-    await writer.write(bytes);
-    await writer.close();
 }
 
 /**
@@ -105,7 +105,7 @@ async function deflate(
 
     try {
         const [, compressed] = await Promise.all([
-            pump(writer, bytes),
+            writer.write(bytes).then(async () => writer.close()),
             drain(reader)
         ]);
 

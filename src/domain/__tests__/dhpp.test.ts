@@ -81,15 +81,8 @@ describe('DHPP clock packets and createClockSync', () => {
         const sync = createClockSync(2);
 
         expect(Object.isFrozen(sync)).toBe(true);
-        expect(sync.bestSample()).toBeNull();
+        expect(sync.rttMinMs()).toBeNull();
         expect(sync.hostToClientMs(100)).toBeNull();
-        expect(sync.summary()).toEqual({
-            offsetMs: null,
-            rttMinMs: null,
-            rttP50Ms: null,
-            rttP95Ms: null,
-            samples: 0
-        });
 
         expect(sync.recordSample(100, 50, 90)).toBeNull();
         expect(sync.recordSample(Number.NaN, 50, 110)).toBeNull();
@@ -104,36 +97,26 @@ describe('DHPP clock packets and createClockSync', () => {
         const second = sync.recordSample(200, 1100, 204);
 
         expect(second?.rttMs).toBe(4);
-        expect(sync.bestSample()).toEqual(second);
+        expect(sync.rttMinMs()).toBe(4);
         expect(sync.hostToClientMs(1100)).toBe(202);
         expect(sync.hostToClientMs(Number.NaN)).toBeNull();
-        expect(sync.summary()).toEqual({
-            offsetMs: -898,
-            rttMinMs: 4,
-            rttP50Ms: 4,
-            rttP95Ms: 4,
-            samples: 2
-        });
 
         sync.recordSample(300, 1200, 320);
-        expect(sync.summary().samples).toBe(2);
-        expect(sync.bestSample()?.rttMs).toBe(4);
+        expect(sync.rttMinMs()).toBe(4);
 
         const fourth = sync.recordSample(400, 1300, 415);
 
-        expect(sync.summary().samples).toBe(2);
-        expect(sync.bestSample()).toEqual(fourth);
+        expect(fourth?.rttMs).toBe(15);
+        expect(sync.rttMinMs()).toBe(15);
+        expect(sync.hostToClientMs(1300)).toBe(407.5);
 
         const fifthTie = sync.recordSample(500, 1390, 515);
 
         expect(fifthTie?.rttMs).toBe(15);
-        expect(sync.bestSample()).toEqual(fourth);
-
-        sync.reset();
-        expect(sync.bestSample()).toBeNull();
+        expect(sync.hostToClientMs(1300)).toBe(407.5);
     });
 
-    test('counts every accepted sample for the life of the tracker, past its window and across reset', () => {
+    test('counts every accepted sample for the life of the tracker past its window', () => {
         const sync = createClockSync(2);
 
         expect(sync.totalSamples()).toBe(0);
@@ -145,11 +128,7 @@ describe('DHPP clock packets and createClockSync', () => {
         sync.recordSample(100, 1000, 110);
         sync.recordSample(200, 1100, 204);
         sync.recordSample(300, 1200, 320);
-        expect(sync.summary().samples).toBe(2);
-        expect(sync.totalSamples()).toBe(3);
-
-        sync.reset();
-        expect(sync.summary().samples).toBe(0);
+        expect(sync.rttMinMs()).toBe(4);
         expect(sync.totalSamples()).toBe(3);
 
         sync.recordSample(400, 1300, 415);

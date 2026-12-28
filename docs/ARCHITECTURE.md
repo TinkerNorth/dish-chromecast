@@ -98,6 +98,7 @@ The schedule lives on the machines, not in the coordinator, so it is pinned by u
 | `STREAM_START_TIMEOUT_MS`    |      12000 | The sender waits 6 s for the offer and 6 s for the connection, so the receiver does not give up first. That holds for every start after an ending: one that repeats a start still waiting has what is left. |
 | `STREAM_STALL_AFTER_MS`      |       5000 | How long neither a clock pong nor a frame (when frames are due: no frame) may arrive before the link counts as stalled.                                                                                     |
 | `STREAM_STALL_FAIL_AFTER_MS` |      15000 | How long a stalled stream may stay stalled before it is ended.                                                                                                                                              |
+| `STREAM_NOTICE_MS`           |       3500 | How long a cold-path stream notice pill stays visible over live video before auto-hiding.                                                                                                                   |
 
 ### Stream Stages and Failures
 
@@ -154,7 +155,7 @@ sequenceDiagram
     Receiver->>Sender: STREAM_METRICS {sessionId, mode, state, metrics, requestId}
     Sender->>Receiver: STREAM_STOP {requestId}
     Receiver->>Sender: STATUS {phase: 'ready', stream: null, streamFailure: null, protocol, display, version, requestId}
-    Receiver->>Stream: stop() (closes PeerConnection, VideoDecoder, AudioDecoder, audio sink, WebGL2/WebGPU, frames, HUD)
+    Receiver->>Stream: stop() (closes PeerConnection, VideoDecoder, AudioDecoder, audio sink, WebGL2, frames, HUD)
     Receiver->>Receiver: closes the Cast application
 ```
 
@@ -175,7 +176,7 @@ The frame path is everything that runs per video frame, per audio packet or per 
 
 These are enforced, not hoped for:
 
-- `src/stream/__tests__/framePath.laws.test.ts` pushes 600 frames through each session type (`webcodecs-dc` across `2d`, `webgl2`, `webgpu` and `mstg`, both presentation modes, with and without sync delay, `unorderedVideo`, multi-chunk frames, repeated `DESC` and audio packets, plus `webrtc-media` with and without `dcAudio`), and `src/app/__tests__/receiver.hotpath.test.ts` verifies the full `createReceiver` stack across 600 frames and mid-stream packet-loss `STREAM_KEYFRAME` recovery with zero `STATUS` broadcasts, zero DOM writes and zero receiver timers.
+- `src/stream/__tests__/framePath.laws.test.ts` pushes 600 frames through each session type (`webcodecs-dc` across `2d`, `webgl2` and `mstg`, both presentation modes, with and without sync delay, `unorderedVideo`, multi-chunk frames, repeated `DESC` and audio packets, plus `webrtc-media` with and without `dcAudio`), and `src/app/__tests__/receiver.hotpath.test.ts` verifies the full `createReceiver` stack across 600 frames and mid-stream packet-loss `STREAM_KEYFRAME` recovery with zero `STATUS` broadcasts, zero DOM writes and zero receiver timers.
 - ESLint forbids `src/stream` from importing `src/domain/receiver*.ts`, and the architecture test checks that boundary and that the relays never dispatch.
 - `e2e/bundle.spec.ts` keeps the stream engine, the renderers and the HUD out of the cold-boot chunk.
 
@@ -244,7 +245,7 @@ src/
 │   ├── receiverStreamEffects.ts # Stream engine effects and the snapshot-reading ICE/keyframe relays that never dispatch
 │   ├── streamHud.ts         # Stats HUD refresh loop over the engine's metrics, behind StreamHudPort
 │   ├── lazyStreamHud.ts     # HUD loaded on its first start, with start supersession
-│   ├── streamParts.ts       # The one module the stream and probe bundle is loaded through: engine, HUD and probe runner
+│   ├── streamBundle.ts      # The probe-free module the streaming engine and HUD are loaded through on STREAM_START
 │   ├── lazyProbeRunner.ts   # Probe runner loaded on first demand, shared, retried and cancellable
 │   ├── lazyStreamEngine.ts  # Stream engine loaded on first STREAM_START with start supersession
 │   └── probePage.ts         # Parameters, probe run, on-screen rows, report delivery and page boot
@@ -264,7 +265,7 @@ src/
 │   ├── overlay.ts           # Pure on-screen stats HUD phase transitions, bitrate/HDR10 accuracy, resolution labels and frozen view models
 │   ├── launchApp.ts         # Strict validation of sender-pushed hero launch splash metadata and inline data-URL artwork
 │   ├── protocol.ts          # Namespace, table-driven own-property command validation, streaming, launch splash, keyframe and status message types
-│   ├── words.ts             # The TV's three lines in six languages and the choice by browser language
+│   ├── words.ts             # The TV's status lines, hints and notices in six languages and the choice by browser language
 │   ├── display.ts           # The screen in physical pixels, refresh ceiling and HDR formats, read at start and on READY for STATUS
 │   ├── receiverState.ts     # Receiver life cycle state, events and effects as data, plus the schedule constants
 │   ├── receiverReducer.ts   # reduceReceiver: the pure, total life cycle machine (system, sender and command events)
@@ -289,9 +290,9 @@ src/
 │   └── summary.ts           # Code-point-safe one-line section summaries for the screen
 ├── stream/
 │   ├── types.ts             # StreamEnginePort, StreamScope and structural WebRTC/WebCodecs/Audio/GPU interfaces
-│   ├── guards.ts            # Chrome 90 feature-detection type guards, WebGPU adapter probe and latency hints
+│   ├── guards.ts            # Chrome 90 feature-detection type guards and latency hints
 │   ├── stage.ts             # Fullscreen #streamStage DOM adapter: fresh video/canvas and hidden audio per session, each unmounted only through its own handle
-│   ├── renderers.ts         # Auto (MSTG->WebGL2->2D), 2D, WebGL2 (zero-leak resize), WebGPU and MSTG video renderers
+│   ├── renderers.ts         # Auto (MSTG->WebGL2->2D), 2D, WebGL2 (zero-leak resize) and MSTG video renderers
 │   ├── audioRenderers.ts    # createWebCodecsAudioPipeline and audio metrics over the pipeline modules below
 │   ├── audioDecodePipeline.ts # DHWA packet submission, decoder output, pending-config queue and teardown
 │   ├── audioDecoderConfig.ts # DESC caching, synthesized OpusHead/AudioSpecificConfig and frame steps
@@ -317,10 +318,11 @@ src/
 ├── ui/
 │   ├── overlay.ts           # Text-only #streamOverlay HUD DOM projector (isolated from src/domain)
 │   ├── probeScreen.ts       # Probe page status, rows and version via textContent, createElement, replaceChildren & append
-│   └── screen.ts            # Receiver status line, inline hero launch splash and opacity fade visibility
+│   └── screen.ts            # Receiver status line, secondary hint, live notice pill, inline hero launch splash and opacity fade visibility
 ├── css/
-│   ├── dish-tokens.css      # Generated design tokens, a byte copy from dish-design; the build ships the ones screen.css uses
-│   └── screen.css           # TV-safe layout shared by both pages, every colour a token but the black behind a picture
+│   ├── dish-tokens.css      # Generated design tokens, a byte copy from dish-design; the build ships the ones screen.css and probe.css use
+│   ├── probe.css            # Probe-only page layout imported statically by probe.ts
+│   └── screen.css           # TV-safe receiver layout, every colour from design tokens
 └── test/                    # Fakes for the browser scope, Cast runtime, screen and timers, plus the seeded Mulberry32 fuzz PRNG
 e2e/
 ├── support/server.ts        # Serves dist/ and decodes reports
@@ -344,7 +346,7 @@ e2e/
 ├── probe.spec.ts            # Probe page delivering its report by navigation
 ├── notices.spec.ts          # The license texts and notices in dist/
 ├── cast-bridge.spec.ts      # A CASTV2 sender launches, streams to and stops the receiver through the bridge
-└── bundle.spec.ts           # Gzip budgets (38 KB total, 12 KB cold boot, 2 KB receiver page) and lazy chunk contracts
+└── bundle.spec.ts           # Gzip budgets (38 KB total, 32 KB streaming, 12 KB cold boot, 2 KB receiver page) and split stream/probe chunk contracts
 tools/
 ├── design-tokens/
 │   └── pruneTokens.ts       # Build step: keeps the custom properties of dish-tokens.css that screen.css uses

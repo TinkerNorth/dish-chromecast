@@ -4,6 +4,7 @@ import { reduceReceiver } from '../receiverReducer';
 import {
     INITIAL_RECEIVER_STATE,
     MAX_PROBE_WAITERS,
+    STREAM_NOTICE_MS,
     STREAM_STALL_FAIL_AFTER_MS,
     STREAM_START_TIMEOUT_MS,
     type ReceiverEffect,
@@ -33,6 +34,7 @@ const CLEAR_LEAVE: ReceiverEffect = { timer: 'leave', type: 'ClearTimer' };
 
 const STOP_STREAM: readonly ReceiverEffect[] = [
     { type: 'StopOverlay' },
+    { timer: 'notice', type: 'ClearTimer' },
     { timer: 'stall', type: 'ClearTimer' },
     { timer: 'start', type: 'ClearTimer' },
     { type: 'StopStream' }
@@ -63,6 +65,12 @@ const COMMANDS: readonly IncomingCommand[] = [
         sdpMLineIndex: null,
         sessionId: 's-1',
         type: 'STREAM_ICE'
+    },
+    {
+        kind: 'audio-phone',
+        label: 'Phone',
+        requestId: 'c10',
+        type: 'STREAM_NOTICE'
     },
     { requestId: 'c9', type: 'STREAM_SYNC_DELAY', videoSyncDelayMs: 40 }
 ];
@@ -95,6 +103,7 @@ const EVERY_EVENT: readonly ReceiverEvent[] = [
     { message: 'probe crashed', type: 'ProbeFailed' },
     ...[1, 99].flatMap((generation): ReceiverEvent[] => [
         { generation, type: 'StreamRendering' },
+        { type: 'StreamNoticeExpired' },
         { type: 'StreamStartTimedOut' },
         { generation, type: 'StreamStallTimedOut' },
         {
@@ -143,6 +152,7 @@ describe('receiver machine: the schedule', () => {
         expect(SENDER_GRACE_MS).toBe(30_000);
         expect(STREAM_START_TIMEOUT_MS).toBe(12_000);
         expect(STREAM_STALL_FAIL_AFTER_MS).toBe(15_000);
+        expect(STREAM_NOTICE_MS).toBe(3_500);
         expect(MAX_PROBE_WAITERS).toBe(16);
     });
 });
@@ -481,7 +491,7 @@ describe('receiver machine: commands', () => {
                         {
                             message: {
                                 code: 'not-owner',
-                                message: 'stream is owned by another sender',
+                                message: 'not owner',
                                 requestId: 'r2',
                                 type: 'ERROR'
                             },
@@ -644,7 +654,7 @@ describe('receiver machine: commands', () => {
             {
                 message: {
                     code: 'not-owner',
-                    message: 'stream is owned by another sender',
+                    message: 'not owner',
                     requestId: 'prep-2',
                     type: 'ERROR'
                 },

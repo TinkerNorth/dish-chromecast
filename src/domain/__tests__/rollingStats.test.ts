@@ -77,9 +77,6 @@ describe('computePercentiles and createSampleWindow', () => {
             p50: 30,
             p95: 30
         });
-
-        win.reset();
-        expect(win.percentiles().count).toBe(0);
     });
 });
 

@@ -64,7 +64,7 @@ describe('createReceiver probing', () => {
             ...REPORT,
             sections: {
                 ...REPORT.sections,
-                webCodecs: { error: 'no answer within 10000 ms', ok: false }
+                webCodecs: { error: 'timeout 10000 ms', ok: false }
             }
         };
         let calls = 0;
@@ -341,7 +341,7 @@ describe('createReceiver probing', () => {
             {
                 message: {
                     code: 'probe-busy',
-                    message: 'too many pending probe requests',
+                    message: 'probe busy',
                     requestId: 'overflow',
                     type: 'ERROR'
                 },
@@ -381,7 +381,7 @@ describe('createReceiver probing', () => {
 
         expect(cast.sent[afterFirstBatch]?.message).toEqual({
             code: 'probe-busy',
-            message: 'too many pending probe requests',
+            message: 'probe busy',
             requestId: 'overflow-2',
             type: 'ERROR'
         });

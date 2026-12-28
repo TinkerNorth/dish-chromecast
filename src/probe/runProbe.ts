@@ -122,7 +122,7 @@ function buildSectionsRecord(
     outcomes: ReadonlyMap<SectionName, SectionOutcome>
 ): Record<SectionName, SectionOutcome> {
     const readOutcome = (name: SectionName): SectionOutcome =>
-        expectDefined(outcomes.get(name), name);
+        expectDefined(outcomes.get(name));
 
     return {
         apis: readOutcome('apis'),
@@ -164,7 +164,7 @@ async function runSection(
         };
 
         timerId = scope.setTimeout(() => {
-            abort(`no answer within ${timeoutMs} ms`);
+            abort(`timeout ${timeoutMs} ms`);
         }, timeoutMs);
 
         if (parentSignal !== undefined) {
@@ -185,7 +185,10 @@ async function runSection(
     } catch (error) {
         return { error: describeError(error), ok: false };
     } finally {
-        unsubscribe?.();
+        if (unsubscribe !== undefined) {
+            unsubscribe();
+        }
+
         scope.clearTimeout(timerId);
     }
 }
@@ -208,16 +211,17 @@ export async function runProbe(
     const startedAt = options.now();
     const collectors = collectorsFor(scope, options);
     const outcomes = new Map<SectionName, SectionOutcome>();
+    const cancelled = (): boolean => options.signal?.isCancelled() === true;
 
     for (const phase of PROBE_PHASES) {
-        if (options.signal?.isCancelled() === true) {
+        if (cancelled()) {
             throw new Error('probe cancelled');
         }
 
         const tasks: Promise<readonly [SectionName, SectionOutcome]>[] = [];
 
         for (const name of phase) {
-            if (options.signal?.isCancelled() === true) {
+            if (cancelled()) {
                 break;
             }
 
@@ -238,7 +242,7 @@ export async function runProbe(
 
         const settled = await Promise.all(tasks);
 
-        if (options.signal?.isCancelled() === true) {
+        if (cancelled()) {
             throw new Error('probe cancelled');
         }
 

@@ -1,5 +1,4 @@
-import type { StreamState, WebGpuAdapterInfo } from '../domain/protocol';
-import { describeError } from '../domain/report';
+import type { StreamState } from '../domain/protocol';
 import type {
     StreamAudioContextCtor,
     StreamAudioDecoderStatic,
@@ -7,20 +6,14 @@ import type {
     StreamCanvas2dContextLike,
     StreamEncodedAudioChunkCtor,
     StreamEncodedVideoChunkCtor,
-    StreamGpuAdapterLike,
-    StreamGpuLike,
     StreamMediaStreamCtor,
     StreamMstgCtor,
     StreamPeerConnectionCtor,
     StreamPeerConnectionLike,
     StreamRtpReceiverLike,
-    StreamScope,
     StreamVideoDecoderStatic,
-    StreamWebGl2ContextLike,
-    StreamWebGpuContextLike
+    StreamWebGl2ContextLike
 } from './types';
-
-const GPU_RENDER_ATTACHMENT_FALLBACK = 0x10;
 
 const WEBGL2_METHODS =
     'createProgram createShader createTexture createVertexArray drawArrays isContextLost texImage2D'.split(
@@ -194,51 +187,6 @@ export function isWebGl2Context(
 }
 
 /**
- * Narrow navigator.gpu to the WebGPU entry point.
- * @param value - Value read from navigator.gpu.
- * @returns True when requestAdapter and getPreferredCanvasFormat exist.
- */
-export function isGpuLike(value: unknown): value is StreamGpuLike {
-    return (
-        hasMethod(value, 'requestAdapter') &&
-        hasMethod(value, 'getPreferredCanvasFormat')
-    );
-}
-
-/**
- * Narrow a canvas rendering context to WebGPU.
- * @param value - Value returned by canvas.getContext('webgpu').
- * @returns True when configure and getCurrentTexture are callable.
- */
-export function isWebGpuContext(
-    value: unknown
-): value is StreamWebGpuContextLike {
-    return (
-        hasMethod(value, 'configure') && hasMethod(value, 'getCurrentTexture')
-    );
-}
-
-/**
- * Read GPUTextureUsage.RENDER_ATTACHMENT without relying on globals.
- * @param gpuTextureUsage - Candidate GPUTextureUsage object from scope.
- * @returns Numeric RENDER_ATTACHMENT flag.
- */
-export function readRenderAttachmentUsage(gpuTextureUsage: unknown): number {
-    if (isObject(gpuTextureUsage)) {
-        const value: unknown = Reflect.get(
-            gpuTextureUsage,
-            'RENDER_ATTACHMENT'
-        );
-
-        if (typeof value === 'number' && Number.isFinite(value)) {
-            return value;
-        }
-    }
-
-    return GPU_RENDER_ATTACHMENT_FALLBACK;
-}
-
-/**
  * Convert an ArrayBuffer or ArrayBufferView DataChannel payload to Uint8Array.
  * @param data - Raw event.data delivered by RTCDataChannel.
  * @returns Uint8Array view over binary bytes, or null for non-binary payloads.
@@ -257,71 +205,6 @@ export function toBinaryBytes(data: unknown): Uint8Array | null {
     }
 
     return null;
-}
-
-/**
- * Extract frozen WebGPU adapter metadata from a resolved GPUAdapter.
- * @param adapter - Resolved WebGPU adapter.
- * @returns Frozen WebGpuAdapterInfo.
- */
-export function readWebGpuAdapterInfo(
-    adapter: StreamGpuAdapterLike
-): WebGpuAdapterInfo {
-    const info = adapter.info;
-
-    return Object.freeze({
-        architecture: info?.architecture ?? '',
-        available: true,
-        description: info?.description ?? '',
-        device: info?.device ?? '',
-        isFallbackAdapter:
-            adapter.isFallbackAdapter === true ||
-            info?.isFallbackAdapter === true,
-        reason: null,
-        vendor: info?.vendor ?? ''
-    });
-}
-
-/**
- * Build a frozen unavailable WebGpuAdapterInfo carrying a reason.
- * @param reason - Why WebGPU is unavailable.
- * @returns Frozen WebGpuAdapterInfo.
- */
-function unavailableAdapter(reason: string): WebGpuAdapterInfo {
-    return Object.freeze({
-        architecture: '',
-        available: false,
-        description: '',
-        device: '',
-        isFallbackAdapter: false,
-        reason,
-        vendor: ''
-    });
-}
-
-/**
- * Probe WebGPU adapter availability without throwing on unsupported platforms.
- * @param scope - Injected browser scope.
- * @returns Frozen WebGpuAdapterInfo.
- */
-export async function probeWebGpuAdapter(
-    scope: StreamScope
-): Promise<WebGpuAdapterInfo> {
-    if (!isGpuLike(scope.navigator.gpu)) {
-        return unavailableAdapter('navigator.gpu missing');
-    }
-
-    try {
-        const adapter = await scope.navigator.gpu.requestAdapter({
-            powerPreference: 'high-performance'
-        });
-
-        return adapter === null
-            ? unavailableAdapter('requestAdapter returned null')
-            : readWebGpuAdapterInfo(adapter);
-    } catch (error) {
-        return unavailableAdapter(describeError(error));
-    }
 }
 
 /**
@@ -478,8 +361,8 @@ export async function startVideoPlayback(
     try {
         await video.play();
     } catch (error) {
-        if (!isStopped()) {
-            onPlayError?.(error);
+        if (!isStopped() && onPlayError !== undefined) {
+            onPlayError(error);
         }
     }
 }
@@ -533,7 +416,7 @@ export function createMstgPump<T extends MstgFrameLike>(
         push: (frame: T): void => {
             if (
                 isMstgWriterSaturated(writer, inFlightWrites) ||
-                admit?.(frame) === false
+                (admit !== undefined && !admit(frame))
             ) {
                 droppedCount += 1;
 

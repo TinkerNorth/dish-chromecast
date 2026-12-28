@@ -165,7 +165,7 @@ describe('startWebCodecsDcSession', () => {
             audioChannels: null,
             audioCodec: null,
             audioDecodeP50Ms: null,
-            audioError: 'AudioDecoder is not supported on this device',
+            audioError: 'AudioDecoder unsupported',
             audioFramesDecoded: 0,
             audioFramesDropped: 0,
             audioOutputLatencyMs: null,

@@ -65,7 +65,7 @@ function requireDcCtors(
     request: StreamStartRequest
 ): DcCtors {
     if (!isPeerConnectionCtor(scope.RTCPeerConnection)) {
-        throw unsupportedError('WebRTC is not supported on this device');
+        throw unsupportedError('WebRTC unsupported');
     }
 
     if (
@@ -76,9 +76,7 @@ function requireDcCtors(
     }
 
     if (request.render === 'video') {
-        throw unsupportedError(
-            `Unsupported WebCodecs renderer: ${request.render}`
-        );
+        throw unsupportedError(`unsupported render: ${request.render}`);
     }
 
     return {
@@ -109,7 +107,10 @@ function runOrRelease<T>(step: () => T, release: () => void): T {
  * @param deps - Session dependencies.
  */
 function releaseDcDeps(deps: DcDeps): void {
-    deps.audio.pipeline?.destroy();
+    if (deps.audio.pipeline !== null) {
+        deps.audio.pipeline.destroy();
+    }
+
     deps.renderer.destroy();
 }
 
@@ -161,13 +162,13 @@ export async function startWebCodecsDcSession(
     const ctors = requireDcCtors(scope, request);
     let stopped = false;
     const health = createSessionHealth(request.onHealth, () => stopped);
-    const renderer = await createWebCodecsRenderer(
+    const renderer = createWebCodecsRenderer(
         ctors.renderRequest,
         scope,
         stage,
-        (error): void => {
+        (reason): void => {
             health.reportFailed(
-                isNotSupportedError(error) ? 'unsupported' : 'start-failed'
+                isNotSupportedError(reason) ? 'unsupported' : 'start-failed'
             );
         }
     );

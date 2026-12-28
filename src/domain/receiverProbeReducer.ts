@@ -79,12 +79,7 @@ export function reduceProbeCommand(
 
     if (state.probeWaiters.length >= MAX_PROBE_WAITERS) {
         return reduction(state, [
-            sendError(
-                senderId,
-                requestId,
-                'too many pending probe requests',
-                'probe-busy'
-            )
+            sendError(senderId, requestId, 'probe busy', 'probe-busy')
         ]);
     }
 
@@ -169,7 +164,7 @@ export function reduceProbeFailed(
 export function cancelProbe(state: ReceiverState): Reduction {
     const { effects, state: next } = reduceProbeFailed(
         state,
-        'probe cancelled by a stream'
+        'probe cancelled'
     );
 
     return next === state

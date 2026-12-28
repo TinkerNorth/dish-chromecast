@@ -9,16 +9,14 @@ import {
     type StreamStage,
     type StreamStatus
 } from './protocol';
-import {
-    INITIAL_RECEIVER_STATE,
-    withState,
-    type ReceiverState
-} from './receiverState';
+import type { ReceiverState } from './receiverState';
 import type { ScreenWords } from './words';
 
 export interface ScreenView {
     readonly app: LaunchAppMetadata | null;
     readonly hidden: boolean;
+    readonly hint: string;
+    readonly notice: string;
     readonly status: string;
 }
 
@@ -110,12 +108,95 @@ export function deriveApplicationState(
     state: ReceiverState,
     words: ScreenWords
 ): string {
-    return visibleLaunchApp(state)?.title ?? deriveStatusText(state, words);
+    const app = visibleLaunchApp(state);
+
+    return app === null ? deriveStatusText(state, words) : app.title;
+}
+
+/**
+ * Say what action or explanation belongs on the secondary hint line for a
+ * stream failure, or empty when no extra hint helps.
+ * @param reason - Machine-readable failure reason.
+ * @param words - The TV's words.
+ * @returns Secondary hint text, or empty string.
+ */
+function failureHint(reason: StreamFailureReason, words: ScreenWords): string {
+    switch (reason) {
+        case 'connection-failed':
+        case 'start-timeout':
+            return words.checkNetwork;
+        case 'stall-timeout':
+            return words.streamPaused;
+        case 'decoder-failed':
+        case 'unsupported':
+            return words.decoderUnsupported;
+        case 'sender-failed':
+        case 'start-failed':
+            return '';
+    }
+}
+
+/**
+ * Derive the secondary hint line shown below #status on startup or failure.
+ * Empty on bare cold boot and while a stream is live.
+ * @param state - Receiver state.
+ * @param words - The TV's words.
+ * @returns Hint line text, or empty string.
+ */
+export function deriveHintText(
+    state: ReceiverState,
+    words: ScreenWords
+): string {
+    if (state.session !== null) {
+        if (state.session.stage === 'starting') {
+            return words.controllerHint;
+        }
+
+        return state.session.stage === 'stalled' ? words.streamPaused : '';
+    }
+
+    if (state.streamFailure !== null) {
+        return failureHint(state.streamFailure.reason, words);
+    }
+
+    return state.launchApp === null ? '' : words.controllerHint;
+}
+
+/**
+ * Derive the transient cold-path notification pill shown over live video.
+ * @param state - Receiver state.
+ * @param words - The TV's words.
+ * @returns Notice pill text, or empty string when hidden.
+ */
+export function deriveNoticeText(
+    state: ReceiverState,
+    words: ScreenWords
+): string {
+    if (state.session?.stage !== 'live' || state.notice === null) {
+        return '';
+    }
+
+    const { kind, label } = state.notice;
+
+    if (kind === 'audio-tv') {
+        return words.noticeAudioTv;
+    }
+
+    if (kind === 'audio-phone') {
+        return label === null
+            ? words.noticeAudioPhone
+            : `${words.noticeAudio}: ${label}`;
+    }
+
+    return label === null
+        ? words.noticeController
+        : `${words.noticeController}: ${label}`;
 }
 
 /**
  * Derive what the TV shows when it is not the picture, which hides it only
- * while a stream is live: the glyph, optional launch splash and status line.
+ * while a stream is live: the glyph, optional launch splash, status line,
+ * secondary hint and live notice pill.
  * @param state - Receiver state.
  * @param words - The TV's words.
  * @returns Frozen screen view.
@@ -127,6 +208,8 @@ export function deriveScreenView(
     return Object.freeze({
         app: visibleLaunchApp(state),
         hidden: state.session?.stage === 'live',
+        hint: deriveHintText(state, words),
+        notice: deriveNoticeText(state, words),
         status: deriveStatusText(state, words)
     });
 }
@@ -137,16 +220,13 @@ export function deriveScreenView(
  * @returns Frozen screen view.
  */
 export function deriveBootFailureView(words: ScreenWords): ScreenView {
-    return deriveScreenView(
-        withState(INITIAL_RECEIVER_STATE, {
-            streamFailure: {
-                message: null,
-                reason: 'start-failed',
-                sessionId: ''
-            }
-        }),
-        words
-    );
+    return Object.freeze({
+        app: null,
+        hidden: false,
+        hint: '',
+        notice: '',
+        status: words.unshown
+    });
 }
 
 /**
@@ -192,12 +272,16 @@ export function deriveStatus(state: ReceiverState): StatusSnapshot {
  * @returns True when both are null or all fields match.
  */
 function sameStream(a: StreamStatus | null, b: StreamStatus | null): boolean {
+    if (a === null || b === null) {
+        return a === b;
+    }
+
     return (
-        a?.sessionId === b?.sessionId &&
-        a?.stage === b?.stage &&
-        a?.overlayMode === b?.overlayMode &&
-        a?.captureStrategy === b?.captureStrategy &&
-        a?.hdr10 === b?.hdr10
+        a.sessionId === b.sessionId &&
+        a.stage === b.stage &&
+        a.overlayMode === b.overlayMode &&
+        a.captureStrategy === b.captureStrategy &&
+        a.hdr10 === b.hdr10
     );
 }
 

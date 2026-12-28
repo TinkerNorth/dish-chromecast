@@ -158,8 +158,6 @@ function wrapCanvasElement(
     return Object.freeze({
         getContext: (contextId: string, options?: object): unknown =>
             canvas.getContext(contextId, options),
-        getHeight: (): number => canvas.height,
-        getWidth: (): number => canvas.width,
         resize: (width: number, height: number): void => {
             canvas.width = width;
             canvas.height = height;
@@ -177,7 +175,7 @@ export function requireStreamStage(doc: Document): HTMLElement {
     const stage = doc.getElementById('streamStage');
 
     if (stage === null) {
-        throw new Error('the page has no #streamStage element');
+        throw new Error('missing #streamStage');
     }
 
     return stage;

@@ -4,9 +4,9 @@ export const REPORT_PATH = '/result';
 
 const AUTHORITY_CREDENTIALS_PATTERN = /^\s*http:[/\\]*[^/?#\\]*@/iu;
 const CANONICAL_TARGET_PATTERN =
-    /^http:\/\/(?:0|[1-9][0-9]{0,2})(?:\.(?:0|[1-9][0-9]{0,2})){3}(?::[1-9][0-9]{0,4})?\/result$/u;
+    /^http:\/\/(?:0|[1-9]\d{0,2})(?:\.(?:0|[1-9]\d{0,2})){3}(?::[1-9]\d{0,4})?\/result$/u;
 const LABEL_PATTERN = /^[A-Za-z0-9_-]{1,32}$/u;
-const OCTET_PATTERN = /^(?:0|[1-9][0-9]{0,2})$/u;
+const OCTET_PATTERN = /^(?:0|[1-9]\d{0,2})$/u;
 
 export type ReportTarget =
     | { readonly host: string; readonly ok: true; readonly url: string }
@@ -44,8 +44,8 @@ export function isPrivateIpv4(host: string): boolean {
     }
 
     const octets = parts.map(Number);
-    const first = expectDefined(octets[0], 'first octet');
-    const second = expectDefined(octets[1], 'second octet');
+    const first = expectDefined(octets[0]);
+    const second = expectDefined(octets[1]);
 
     if (first === 172) {
         return second >= 16 && second <= 31;
@@ -81,11 +81,11 @@ export function parseReportTarget(raw: string | null): ReportTarget | null {
     try {
         url = new URL(raw);
     } catch {
-        return refuseTarget('it is not a URL');
+        return refuseTarget('not a URL');
     }
 
     if (url.protocol !== 'http:') {
-        return refuseTarget('it must use http');
+        return refuseTarget('must use http');
     }
 
     if (
@@ -93,7 +93,7 @@ export function parseReportTarget(raw: string | null): ReportTarget | null {
         url.password !== '' ||
         AUTHORITY_CREDENTIALS_PATTERN.test(raw)
     ) {
-        return refuseTarget('it must not carry credentials');
+        return refuseTarget('no credentials');
     }
 
     if (!isPrivateIpv4(url.hostname)) {
@@ -101,17 +101,15 @@ export function parseReportTarget(raw: string | null): ReportTarget | null {
     }
 
     if (url.pathname !== REPORT_PATH) {
-        return refuseTarget(`its path must be exactly ${REPORT_PATH}`);
+        return refuseTarget(`path must be ${REPORT_PATH}`);
     }
 
     if (raw.includes('?') || raw.includes('#')) {
-        return refuseTarget('it must not carry a query or fragment');
+        return refuseTarget('no query or fragment');
     }
 
     if (!CANONICAL_TARGET_PATTERN.test(raw)) {
-        return refuseTarget(
-            `it must be a canonical http://<private-ipv4>[:port]${REPORT_PATH} URL`
-        );
+        return refuseTarget(`non-canonical ${REPORT_PATH} URL`);
     }
 
     return Object.freeze({

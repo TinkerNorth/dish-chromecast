@@ -40,43 +40,6 @@ function isLoseContextExtension(value: unknown): value is LoseContextExtension {
 export { roundFixed as roundTo };
 
 /**
- * Wait for a number of milliseconds on the scope's timer, clearing the timer
- * and resolving immediately when cancelled.
- * @param scope - Browser scope.
- * @param ms - Milliseconds to wait.
- * @param signal - Optional cancellation signal.
- * @returns A promise that settles after the wait or on cancellation.
- */
-async function delay(
-    scope: ProbeScope,
-    ms: number,
-    signal?: ProbeCancelSignal
-): Promise<void> {
-    if (signal?.isCancelled() === true) {
-        return Promise.resolve();
-    }
-
-    return new Promise((resolve) => {
-        let settled = false;
-        const isSettled = (): boolean => settled;
-        let unsubscribe: (() => void) | null = null;
-        const timerId = scope.setTimeout(() => {
-            settled = true;
-            unsubscribe?.();
-            resolve();
-        }, ms);
-
-        if (!isSettled() && signal !== undefined) {
-            unsubscribe = signal.onCancel(() => {
-                settled = true;
-                scope.clearTimeout(timerId);
-                resolve();
-            });
-        }
-    });
-}
-
-/**
  * Collect what the device says about itself. A rejecting high-entropy hint
  * request is recorded in highEntropyError instead of failing the section.
  * @param scope - Browser scope.
@@ -93,10 +56,13 @@ export async function collectIdentity(scope: ProbeScope): Promise<JsonValue> {
         userAgent: navigator.userAgent
     };
 
-    if (typeof userAgentData?.getHighEntropyValues === 'function') {
+    if (
+        userAgentData !== undefined &&
+        typeof userAgentData.getHighEntropyValues === 'function'
+    ) {
         try {
             identity['highEntropy'] = toJsonValue(
-                await userAgentData.getHighEntropyValues([...USER_AGENT_HINTS])
+                await userAgentData.getHighEntropyValues(USER_AGENT_HINTS)
             );
         } catch (error) {
             identity['highEntropyError'] = describeError(error);
@@ -166,7 +132,7 @@ export function summarizeFrameStamps(stamps: readonly number[]): JsonValue {
     gaps.sort((left, right) => left - right);
 
     const at = (list: readonly number[], index: number): number =>
-        expectDefined(list[index], 'stamp');
+        expectDefined(list[index]);
     const spanMs = at(stamps, stamps.length - 1) - at(stamps, 0);
     const middle = Math.floor(gaps.length / 2);
     const upperMedian = at(gaps, middle);
@@ -220,7 +186,11 @@ export async function measureFrameRate(
             }
 
             settled = true;
-            unsubscribe?.();
+
+            if (unsubscribe !== null) {
+                unsubscribe();
+            }
+
             resolve(collected);
         };
 
@@ -311,7 +281,10 @@ export function collectWebGl(scope: ProbeScope): JsonValue {
                 webgl2: candidate === webgl2
             };
         } finally {
-            const extension = context?.getExtension('WEBGL_lose_context');
+            const extension =
+                context === null
+                    ? null
+                    : context.getExtension('WEBGL_lose_context');
 
             if (isLoseContextExtension(extension)) {
                 extension.loseContext();
@@ -337,10 +310,11 @@ export interface AudioTiming {
 }
 
 /**
- * Race an async operation against a bounded timer and optional cancellation
- * signal, cleaning up timer and cancel subscriptions in finally.
+ * Race an optional async operation against a bounded timer and optional
+ * cancellation signal, clearing the timer synchronously on cancel and cleaning
+ * up timer and cancel subscriptions in finally.
  * @param scope - Browser scope, for its timer.
- * @param work - Async operation to race.
+ * @param startWork - Async operation starter, or null for a pure delay.
  * @param waitMs - Timeout in milliseconds.
  * @param onTimeout - Value resolved when waitMs elapses first.
  * @param onCancel - Value resolved when signal fires first.
@@ -349,31 +323,45 @@ export interface AudioTiming {
  */
 async function raceBounded<T>(
     scope: ProbeScope,
-    work: Promise<T>,
+    startWork: (() => Promise<T>) | null,
     waitMs: number,
     onTimeout: T,
     onCancel: T,
     signal?: ProbeCancelSignal
 ): Promise<T> {
+    if (signal?.isCancelled() === true) {
+        return onCancel;
+    }
+
     let timerId = 0;
+    let timerEnded = false;
+    const isTimerEnded = (): boolean => timerEnded;
     let unsubscribe: (() => void) | undefined;
     const gaveUp = new Promise<T>((resolve) => {
         timerId = scope.setTimeout(() => {
+            timerEnded = true;
             resolve(onTimeout);
         }, waitMs);
 
-        if (signal !== undefined) {
+        if (!isTimerEnded() && signal !== undefined) {
             unsubscribe = signal.onCancel(() => {
+                timerEnded = true;
+                scope.clearTimeout(timerId);
                 resolve(onCancel);
             });
         }
     });
 
     try {
-        return await Promise.race([work, gaveUp]);
+        return await (startWork === null
+            ? gaveUp
+            : Promise.race([startWork(), gaveUp]));
     } finally {
         unsubscribe?.();
-        scope.clearTimeout(timerId);
+
+        if (!isTimerEnded()) {
+            scope.clearTimeout(timerId);
+        }
     }
 }
 
@@ -393,20 +381,16 @@ async function tryResume(
     waitMs: number,
     signal?: ProbeCancelSignal
 ): Promise<string | null> {
-    if (signal?.isCancelled() === true) {
-        return 'cancelled';
-    }
-
     try {
         return await raceBounded<string | null>(
             scope,
-            (async (): Promise<null> => {
+            async (): Promise<null> => {
                 await context.resume();
 
                 return null;
-            })(),
+            },
             waitMs,
-            `did not start within ${waitMs} ms`,
+            `timeout ${waitMs} ms`,
             'cancelled',
             signal
         );
@@ -429,7 +413,13 @@ async function safeClose(
     waitMs: number
 ): Promise<void> {
     try {
-        await raceBounded(scope, context.close(), waitMs, undefined, undefined);
+        await raceBounded(
+            scope,
+            async () => context.close(),
+            waitMs,
+            undefined,
+            undefined
+        );
     } catch {
         // Ignore close errors during probe teardown.
     }
@@ -465,7 +455,14 @@ export async function collectAudio(
         );
 
         if (resumeError === null) {
-            await delay(scope, timing.settleMs, signal);
+            await raceBounded(
+                scope,
+                null,
+                timing.settleMs,
+                undefined,
+                undefined,
+                signal
+            );
         }
 
         return {
@@ -494,11 +491,11 @@ function lowLatencyCanvas(scope: ProbeScope): boolean {
     try {
         return withTempCanvas(scope, false, (canvas) => {
             const context = canvas.getContext('2d', { desynchronized: true });
+            const attrs = isCanvas2d(context)
+                ? context.getContextAttributes()
+                : null;
 
-            return (
-                isCanvas2d(context) &&
-                context.getContextAttributes()?.desynchronized === true
-            );
+            return attrs?.desynchronized === true;
         });
     } catch {
         return false;

@@ -21,19 +21,23 @@ function mount(id: string): HTMLElement {
 }
 
 describe('createScreenRenderer', () => {
-    test('throws when #screen or #status is missing', () => {
-        expect(() => createScreenRenderer(document)).toThrow(
-            'the page has no #screen element'
-        );
+    test('throws when #screen, #status, #hint or #streamNotice is missing', () => {
+        expect(() => createScreenRenderer(document)).toThrow('missing #screen');
         mount('screen');
+        expect(() => createScreenRenderer(document)).toThrow('missing #status');
+        mount('status');
+        expect(() => createScreenRenderer(document)).toThrow('missing #hint');
+        mount('hint');
         expect(() => createScreenRenderer(document)).toThrow(
-            'the page has no #status element'
+            'missing #streamNotice'
         );
     });
 
-    test('is frozen, writes the status as plain text and hides and shows the screen', () => {
+    test('is frozen, writes status, hint and notice as plain text and toggles visibility cleanly', () => {
         const screen = mount('screen');
         const status = mount('status');
+        const hint = mount('hint');
+        const notice = mount('streamNotice');
         const renderer = createScreenRenderer(document);
 
         expect(Object.isFrozen(renderer)).toBe(true);
@@ -42,6 +46,23 @@ describe('createScreenRenderer', () => {
             '<img src=x onerror=alert(1)><b>Ready</b>'
         );
         expect(status.childElementCount).toBe(0);
+
+        renderer.setHint('<b>Controller hint</b>');
+        expect(hint.hidden).toBe(false);
+        expect(hint.textContent).toBe('<b>Controller hint</b>');
+        expect(hint.childElementCount).toBe(0);
+        renderer.setHint('');
+        expect(hint.hidden).toBe(true);
+        expect(hint.textContent).toBe('');
+
+        renderer.setNotice('<script>alert(1)</script>');
+        expect(notice.hidden).toBe(false);
+        expect(notice.textContent).toBe('<script>alert(1)</script>');
+        expect(notice.childElementCount).toBe(0);
+        renderer.setNotice('');
+        expect(notice.hidden).toBe(true);
+        expect(notice.textContent).toBe('');
+
         renderer.setHidden(true);
         expect(screen.hidden).toBe(true);
         renderer.setHidden(false);
@@ -51,6 +72,10 @@ describe('createScreenRenderer', () => {
     test('renders hero launch splash metadata, replaces or clears it, and fades smoothly on hide', () => {
         const screen = mount('screen');
         const status = mount('status');
+
+        mount('hint');
+        mount('streamNotice');
+
         const renderer = createScreenRenderer(document);
         const art = 'data:image/png;base64,iVBORw0KGgo=';
 
@@ -122,6 +147,8 @@ describe('createScreenRenderer', () => {
             const screen = mount('screen');
 
             mount('status');
+            mount('hint');
+            mount('streamNotice');
 
             const renderer = createScreenRenderer(document);
 
@@ -151,10 +178,19 @@ describe('createScreenRenderer', () => {
         const detached = document.implementation.createHTMLDocument('detached');
         const detachedScreen = detached.createElement('div');
         const detachedStatus = detached.createElement('div');
+        const detachedHint = detached.createElement('div');
+        const detachedNotice = detached.createElement('div');
 
         detachedScreen.id = 'screen';
         detachedStatus.id = 'status';
-        detached.body.append(detachedScreen, detachedStatus);
+        detachedHint.id = 'hint';
+        detachedNotice.id = 'streamNotice';
+        detached.body.append(
+            detachedScreen,
+            detachedStatus,
+            detachedHint,
+            detachedNotice
+        );
 
         const detachedRenderer = createScreenRenderer(detached);
 

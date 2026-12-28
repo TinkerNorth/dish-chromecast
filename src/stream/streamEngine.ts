@@ -40,7 +40,9 @@ export function createStreamEngine(
 
         active = null;
 
-        current?.stop();
+        if (current !== null) {
+            current.stop();
+        }
     };
 
     const requireActive = (sessionId?: string): ActiveStreamSession => {
@@ -48,7 +50,7 @@ export function createStreamEngine(
             active === null ||
             (sessionId !== undefined && active.sessionId !== sessionId)
         ) {
-            throw new Error('unknown or inactive stream session');
+            throw new Error('inactive session');
         }
 
         return active;
@@ -82,7 +84,7 @@ export function createStreamEngine(
 
             if (token !== startToken) {
                 started.session.stop();
-                throw new Error('stream start superseded');
+                throw new Error('start superseded');
             }
 
             active = started.session;
