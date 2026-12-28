@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Existing release tag to build and deploy (e.g. 1.0.0)'
+        description: 'Existing release tag matching the selected workflow ref (e.g. 1.0.0)'
         required: true
         type: string
 
@@ -38,7 +38,6 @@ jobs:
     outputs:
       tag: ${{ steps.resolve.outputs.tag }}
       version: ${{ steps.resolve.outputs.version }}
-      commit_sha: ${{ steps.resolve_commit.outputs.commit_sha }}
     steps:
       - name: Resolve release tag
         id: resolve
@@ -57,34 +56,53 @@ jobs:
           echo "tag=${tag}" >> "$GITHUB_OUTPUT"
           echo "version=${tag}" >> "$GITHUB_OUTPUT"
 
-      - name: Checkout release tag
+      - name: Checkout workflow commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: refs/tags/${{ steps.resolve.outputs.tag }}
           persist-credentials: false
 
-      - name: Resolve immutable tag commit SHA
-        id: resolve_commit
+      - name: Verify release tag resolves to workflow commit
         shell: bash
         env:
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ steps.resolve.outputs.tag }}
         run: |
           set -euo pipefail
-          commit_sha="$(git rev-parse "refs/tags/${RELEASE_TAG}^{commit}")"
           head_sha="$(git rev-parse HEAD)"
-          if [ "${commit_sha}" != "${head_sha}" ]; then
-            echo "::error::Checked out HEAD (${head_sha}) does not match refs/tags/${RELEASE_TAG} (${commit_sha})" >&2
+          if [ "${head_sha}" != "${GITHUB_SHA}" ]; then
+            echo "::error::Checked out HEAD (${head_sha}) does not match GITHUB_SHA (${GITHUB_SHA})" >&2
             exit 1
           fi
-          if [ "${commit_sha}" != "${GITHUB_SHA}" ]; then
+
+          ref_info="$(gh api "repos/${GH_REPO}/git/ref/tags/${RELEASE_TAG}" --jq 'if type == "object" then [.ref, .object.type, .object.sha] | @tsv else "" end')"
+          IFS=$'\t' read -r ref_name obj_type obj_sha <<< "${ref_info}"
+          if [ "${ref_name}" != "refs/tags/${RELEASE_TAG}" ]; then
+            echo "::error::Remote tag refs/tags/${RELEASE_TAG} was not found as an exact ref." >&2
+            exit 1
+          fi
+          peel_depth=0
+          while [ "${obj_type}" = "tag" ]; do
+            peel_depth=$((peel_depth + 1))
+            if [ "${peel_depth}" -gt 10 ]; then
+              echo "::error::Remote tag refs/tags/${RELEASE_TAG} exceeded tag-peel depth limit." >&2
+              exit 1
+            fi
+            tag_info="$(gh api "repos/${GH_REPO}/git/tags/${obj_sha}" --jq '[.object.type, .object.sha] | @tsv')"
+            IFS=$'\t' read -r obj_type obj_sha <<< "${tag_info}"
+          done
+          if [ "${obj_type}" != "commit" ]; then
+            echo "::error::Remote tag refs/tags/${RELEASE_TAG} resolves to ${obj_type}:${obj_sha}, expected a commit." >&2
+            exit 1
+          fi
+          if [ "${obj_sha}" != "${GITHUB_SHA}" ]; then
             if [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ]; then
-              echo "::error::Tag refs/tags/${RELEASE_TAG} (${commit_sha}) does not match GITHUB_SHA (${GITHUB_SHA}). Trigger workflow_dispatch from the tag ref (or exact commit SHA) so the _security.yml gates audit the exact commit being released." >&2
+              echo "::error::Tag refs/tags/${RELEASE_TAG} (${obj_sha}) does not match GITHUB_SHA (${GITHUB_SHA}). Trigger workflow_dispatch from the tag ref (or exact commit SHA) so the _security.yml gates audit the exact commit being released." >&2
             else
-              echo "::error::Tag refs/tags/${RELEASE_TAG} (${commit_sha}) does not match GITHUB_SHA (${GITHUB_SHA})" >&2
+              echo "::error::Tag refs/tags/${RELEASE_TAG} (${obj_sha}) does not match GITHUB_SHA (${GITHUB_SHA})" >&2
             fi
             exit 1
           fi
-          echo "commit_sha=${commit_sha}" >> "${GITHUB_OUTPUT}"
 
       - name: Ensure release is not already published
         shell: bash
@@ -145,7 +163,6 @@ jobs:
       - name: Checkout immutable release commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.version-consistency.outputs.commit_sha }}
           persist-credentials: false
 
       - name: Set up Node.js
@@ -260,7 +277,6 @@ jobs:
       - name: Checkout immutable release commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.version-consistency.outputs.commit_sha }}
           persist-credentials: false
 
       - name: Set up Node.js
@@ -329,7 +345,7 @@ jobs:
       - name: Verify checksums and publish GitHub Release atomically
         shell: bash
         env:
-          EXPECTED_COMMIT_SHA: ${{ needs.version-consistency.outputs.commit_sha }}
+          EXPECTED_COMMIT_SHA: ${{ github.sha }}
           GH_REPO: ${{ github.repository }}
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ needs.version-consistency.outputs.tag }}
