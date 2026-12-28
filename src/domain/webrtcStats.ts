@@ -7,28 +7,25 @@ export interface StatsReportLike {
     readonly has: (key: string) => boolean;
 }
 
+export interface RateCursor {
+    readonly count: number | null;
+    readonly rate: number | null;
+    readonly total: number | null;
+}
+
 export interface WebRtcAudioCursor {
-    readonly jbDelay: number | null;
-    readonly jbEmitted: number | null;
-    readonly jbMinDelay: number | null;
-    readonly lastAudioJbDelayMs: number | null;
-    readonly lastAudioJbMinDelayMs: number | null;
-    readonly lastAudioPlayoutDelayMs: number | null;
-    readonly playoutDelay: number | null;
-    readonly playoutSamples: number | null;
+    readonly jb: RateCursor;
+    readonly jbMin: RateCursor;
+    readonly playout: RateCursor;
 }
 
 export interface WebRtcStatsCursor {
     readonly audio: WebRtcAudioCursor | null;
-    readonly framesDecoded: number | null;
-    readonly jbDelay: number | null;
-    readonly jbEmitted: number | null;
-    readonly lastDecodeMs: number | null;
-    readonly lastJbDelayMs: number | null;
-    readonly lastProcessingDelayMs: number | null;
+    readonly bytes: RateCursor;
+    readonly decode: RateCursor;
+    readonly jb: RateCursor;
+    readonly proc: RateCursor;
     readonly timestamp: number;
-    readonly totalDecode: number | null;
-    readonly totalProc: number | null;
 }
 
 export interface ExtractedWebRtcStats {
@@ -38,6 +35,7 @@ export interface ExtractedWebRtcStats {
     readonly audioPacketsLost: number | null;
     readonly audioPacketsReceived: number | null;
     readonly audioPlayoutDelayMs: number | null;
+    readonly bitrateKbps: number | null;
     readonly codec: string | null;
     readonly cursor: WebRtcStatsCursor;
     readonly decodeMs: number | null;
@@ -71,6 +69,15 @@ export interface MetaFrameTable {
 }
 
 /**
+ * Tell whether an unknown value is a finite number.
+ * @param value - Candidate value.
+ * @returns True when value is a finite number.
+ */
+function isFiniteNumber(value: unknown): value is number {
+    return typeof value === 'number' && Number.isFinite(value);
+}
+
+/**
  * Read a finite numeric property from an object, or null.
  * @param source - Candidate record or null.
  * @param key - Property name.
@@ -86,7 +93,7 @@ function readNumber(
 
     const value = source[key];
 
-    return typeof value === 'number' && Number.isFinite(value) ? value : null;
+    return isFiniteNumber(value) ? value : null;
 }
 
 /**
@@ -134,16 +141,18 @@ function pickNum(
  */
 export function computeDeltaPerCount(
     currTotal: number | null,
-    prevTotal: number | null,
+    prevTotal: number | null | undefined,
     currCount: number | null,
-    prevCount: number | null,
+    prevCount: number | null | undefined,
     scale = 1
 ): number | null {
     if (
         currTotal === null ||
         prevTotal === null ||
+        prevTotal === undefined ||
         currCount === null ||
-        prevCount === null
+        prevCount === null ||
+        prevCount === undefined
     ) {
         return null;
     }
@@ -160,11 +169,13 @@ export function computeDeltaPerCount(
     return Number.isFinite(rate) ? rate : null;
 }
 
-interface CumulativeRateStep {
-    readonly count: number | null;
-    readonly rate: number | null;
-    readonly total: number | null;
+interface CumulativeRateScale {
+    readonly decimals: number;
+    readonly scale: number;
 }
+
+const MS_PER_UNIT: CumulativeRateScale = { decimals: 3, scale: 1000 };
+const KBPS_PER_MS: CumulativeRateScale = { decimals: 1, scale: 8 };
 
 /**
  * Advance one cumulative (total, count) stats counter pair while preserving
@@ -172,45 +183,48 @@ interface CumulativeRateStep {
  * Resets cleanly to null when either counter is missing or moves backwards.
  * @param currTotal - Current cumulative numerator.
  * @param currCount - Current cumulative denominator.
- * @param prevTotal - Previous cumulative numerator, or null.
- * @param prevCount - Previous cumulative denominator, or null.
- * @param prevRate - Last computed per-unit rate, or null.
- * @returns Updated counter pair and rounded rate.
+ * @param prev - Previous counter snapshot, or null/undefined.
+ * @param unit - Scale multiplier and rounding precision.
+ * @returns Frozen updated counter pair and rounded rate.
  */
 function stepCumulativeRate(
     currTotal: number | null,
     currCount: number | null,
-    prevTotal: number | null,
-    prevCount: number | null,
-    prevRate: number | null
-): CumulativeRateStep {
+    prev?: RateCursor,
+    unit: CumulativeRateScale = MS_PER_UNIT
+): RateCursor {
     if (
+        prev === undefined ||
         currTotal === null ||
         currCount === null ||
-        prevTotal === null ||
-        prevCount === null
+        prev.total === null ||
+        prev.count === null
     ) {
-        return { count: currCount, rate: null, total: currTotal };
+        return Object.freeze({
+            count: currCount,
+            rate: null,
+            total: currTotal
+        });
     }
 
-    if (currCount === prevCount && currTotal >= prevTotal) {
-        return { count: prevCount, rate: prevRate, total: prevTotal };
+    if (currCount === prev.count && currTotal >= prev.total) {
+        return prev;
     }
 
-    return {
+    return Object.freeze({
         count: currCount,
         rate: roundOrNull(
             computeDeltaPerCount(
                 currTotal,
-                prevTotal,
+                prev.total,
                 currCount,
-                prevCount,
-                1000
+                prev.count,
+                unit.scale
             ),
-            3
+            unit.decimals
         ),
         total: currTotal
-    };
+    });
 }
 
 type StatsRecord = Readonly<Record<string, unknown>>;
@@ -326,35 +340,6 @@ function collectReports(stats: StatsReportLike): FoundReports {
     return found;
 }
 
-/**
- * Derive a frame rate from decoded-frame and timestamp deltas when the stats
- * report carries no framesPerSecond.
- * @param prev - Previous stats cursor, or null.
- * @param timestamp - Current report timestamp in milliseconds.
- * @param framesDecoded - Current cumulative decoded frame count, or null.
- * @returns Derived frames per second, or null when it cannot be computed.
- */
-function deriveFps(
-    prev: WebRtcStatsCursor | null,
-    timestamp: number,
-    framesDecoded: number | null
-): number | null {
-    if (
-        prev !== null &&
-        timestamp > prev.timestamp &&
-        framesDecoded !== null &&
-        prev.framesDecoded !== null &&
-        framesDecoded >= prev.framesDecoded
-    ) {
-        return (
-            (framesDecoded - prev.framesDecoded) /
-            ((timestamp - prev.timestamp) / 1000)
-        );
-    }
-
-    return null;
-}
-
 interface AudioExtraction {
     readonly audioJbDelayMs: number | null;
     readonly audioJbMinDelayMs: number | null;
@@ -370,47 +355,15 @@ const NO_AUDIO: AudioExtraction = {
 };
 
 /**
- * Advance one cumulative counter pair reading previous fields from a cursor
- * record (or null on the first stats sample).
- * @param currTotal - Current cumulative numerator.
- * @param currCount - Current cumulative denominator.
- * @param prev - Previous cursor record, or null.
- * @param totalKey - Previous numerator key on prev.
- * @param countKey - Previous denominator key on prev.
- * @param rateKey - Previous rate key on prev.
- * @returns Updated counter pair and rounded rate.
- */
-function stepFromCursor<
-    K1 extends string,
-    K2 extends string,
-    K3 extends string
->(
-    currTotal: number | null,
-    currCount: number | null,
-    prev: Readonly<Record<K1 | K2 | K3, number | null>> | null,
-    totalKey: K1,
-    countKey: K2,
-    rateKey: K3
-): CumulativeRateStep {
-    return prev === null
-        ? { count: currCount, rate: null, total: currTotal }
-        : stepCumulativeRate(
-              currTotal,
-              currCount,
-              prev[totalKey],
-              prev[countKey],
-              prev[rateKey]
-          );
-}
-
-/**
  * Advance the audio jitter-buffer and playout-delay counters.
+ * @param aud - Reader for inbound audio numeric fields.
  * @param inboundAudio - Inbound audio stats report, or null.
  * @param mediaPlayout - Media playout stats report, or null.
  * @param prevAudio - Previous audio cursor, or null.
  * @returns Audio delay rates and next audio cursor, all null when no audio report exists.
  */
 function extractAudio(
+    aud: (key: string) => number | null,
     inboundAudio: StatsRecord | null,
     mediaPlayout: StatsRecord | null,
     prevAudio: WebRtcAudioCursor | null
@@ -419,94 +372,28 @@ function extractAudio(
         return NO_AUDIO;
     }
 
-    const audioEmitted = readNumber(inboundAudio, 'jitterBufferEmittedCount');
-    const jbStep = stepFromCursor(
-        readNumber(inboundAudio, 'jitterBufferDelay'),
+    const audioEmitted = aud('jitterBufferEmittedCount');
+    const jb = stepCumulativeRate(
+        aud('jitterBufferDelay'),
         audioEmitted,
-        prevAudio,
-        'jbDelay',
-        'jbEmitted',
-        'lastAudioJbDelayMs'
+        prevAudio?.jb
     );
-    const jbMinStep = stepFromCursor(
-        readNumber(inboundAudio, 'jitterBufferMinimumDelay'),
+    const jbMin = stepCumulativeRate(
+        aud('jitterBufferMinimumDelay'),
         audioEmitted,
-        prevAudio,
-        'jbMinDelay',
-        'jbEmitted',
-        'lastAudioJbMinDelayMs'
+        prevAudio?.jbMin
     );
-    const playoutStep = stepFromCursor(
+    const playout = stepCumulativeRate(
         readNumber(mediaPlayout, 'totalPlayoutDelay'),
         readNumber(mediaPlayout, 'totalSamplesCount'),
-        prevAudio,
-        'playoutDelay',
-        'playoutSamples',
-        'lastAudioPlayoutDelayMs'
+        prevAudio?.playout
     );
 
     return {
-        audioJbDelayMs: jbStep.rate,
-        audioJbMinDelayMs: jbMinStep.rate,
-        audioPlayoutDelayMs: playoutStep.rate,
-        cursor: Object.freeze({
-            jbDelay: jbStep.total,
-            jbEmitted: jbStep.count,
-            jbMinDelay: jbMinStep.total,
-            lastAudioJbDelayMs: jbStep.rate,
-            lastAudioJbMinDelayMs: jbMinStep.rate,
-            lastAudioPlayoutDelayMs: playoutStep.rate,
-            playoutDelay: playoutStep.total,
-            playoutSamples: playoutStep.count
-        })
-    };
-}
-
-interface VideoSteps {
-    readonly decode: CumulativeRateStep;
-    readonly jb: CumulativeRateStep;
-    readonly proc: CumulativeRateStep;
-}
-
-/**
- * Advance the video jitter-buffer, decode and processing-delay counters.
- * @param inboundVideo - Inbound video stats report, or null.
- * @param legacyTrack - Legacy remote track stats report, or null.
- * @param prev - Previous stats cursor, or null.
- * @returns The three counter steps.
- */
-function stepVideoCounters(
-    inboundVideo: StatsRecord | null,
-    legacyTrack: StatsRecord | null,
-    prev: WebRtcStatsCursor | null
-): VideoSteps {
-    const framesDecoded = pickNum(inboundVideo, legacyTrack, 'framesDecoded');
-
-    return {
-        decode: stepFromCursor(
-            pickNum(inboundVideo, legacyTrack, 'totalDecodeTime'),
-            framesDecoded,
-            prev,
-            'totalDecode',
-            'framesDecoded',
-            'lastDecodeMs'
-        ),
-        jb: stepFromCursor(
-            pickNum(inboundVideo, legacyTrack, 'jitterBufferDelay'),
-            pickNum(inboundVideo, legacyTrack, 'jitterBufferEmittedCount'),
-            prev,
-            'jbDelay',
-            'jbEmitted',
-            'lastJbDelayMs'
-        ),
-        proc: stepFromCursor(
-            pickNum(inboundVideo, legacyTrack, 'totalProcessingDelay'),
-            framesDecoded,
-            prev,
-            'totalProc',
-            'framesDecoded',
-            'lastProcessingDelayMs'
-        )
+        audioJbDelayMs: jb.rate,
+        audioJbMinDelayMs: jbMin.rate,
+        audioPlayoutDelayMs: playout.rate,
+        cursor: Object.freeze({ jb, jbMin, playout })
     };
 }
 
@@ -530,17 +417,47 @@ export function extractWebRtcStats(
         legacyTrack,
         mediaPlayout
     } = collectReports(stats);
+    const vid = (key: string): number | null =>
+        pickNum(inboundVideo, legacyTrack, key);
+    const aud = (key: string): number | null => readNumber(inboundAudio, key);
     const timestamp = readNumber(inboundVideo, 'timestamp') ?? nowMs;
-    const framesDecoded = pickNum(inboundVideo, legacyTrack, 'framesDecoded');
+    const bytes = stepCumulativeRate(
+        vid('bytesReceived'),
+        timestamp,
+        prev?.bytes,
+        KBPS_PER_MS
+    );
+    const framesDecoded = vid('framesDecoded');
     const fps =
-        pickNum(inboundVideo, legacyTrack, 'framesPerSecond') ??
-        deriveFps(prev, timestamp, framesDecoded);
-    const steps = stepVideoCounters(inboundVideo, legacyTrack, prev);
+        vid('framesPerSecond') ??
+        computeDeltaPerCount(
+            framesDecoded,
+            prev?.decode.count,
+            timestamp,
+            prev?.timestamp,
+            1000
+        );
+    const decode = stepCumulativeRate(
+        vid('totalDecodeTime'),
+        framesDecoded,
+        prev?.decode
+    );
+    const jb = stepCumulativeRate(
+        vid('jitterBufferDelay'),
+        vid('jitterBufferEmittedCount'),
+        prev?.jb
+    );
+    const proc = stepCumulativeRate(
+        vid('totalProcessingDelay'),
+        framesDecoded,
+        prev?.proc
+    );
     const codecReport = lookupRecord(
         stats,
         readString(inboundVideo, 'codecId')
     );
     const { cursor: audioCursor, ...audioDelays } = extractAudio(
+        aud,
         inboundAudio,
         mediaPlayout,
         prev?.audio ?? null
@@ -549,31 +466,28 @@ export function extractWebRtcStats(
 
     return Object.freeze({
         ...audioDelays,
-        audioConcealedSamples: readNumber(inboundAudio, 'concealedSamples'),
-        audioPacketsLost: readNumber(inboundAudio, 'packetsLost'),
-        audioPacketsReceived: readNumber(inboundAudio, 'packetsReceived'),
+        audioConcealedSamples: aud('concealedSamples'),
+        audioPacketsLost: aud('packetsLost'),
+        audioPacketsReceived: aud('packetsReceived'),
+        bitrateKbps: bytes.rate,
         codec: readString(codecReport, 'mimeType'),
         cursor: Object.freeze({
             audio: audioCursor,
-            framesDecoded: steps.decode.count,
-            jbDelay: steps.jb.total,
-            jbEmitted: steps.jb.count,
-            lastDecodeMs: steps.decode.rate,
-            lastJbDelayMs: steps.jb.rate,
-            lastProcessingDelayMs: steps.proc.rate,
-            timestamp,
-            totalDecode: steps.decode.total,
-            totalProc: steps.proc.total
+            bytes,
+            decode,
+            jb,
+            proc,
+            timestamp
         }),
-        decodeMs: steps.decode.rate,
+        decodeMs: decode.rate,
         fps: roundOrNull(fps, 2),
-        frameHeight: pickNum(inboundVideo, legacyTrack, 'frameHeight'),
+        frameHeight: vid('frameHeight'),
         framesDecoded,
-        framesDropped: pickNum(inboundVideo, legacyTrack, 'framesDropped'),
-        framesReceived: pickNum(inboundVideo, legacyTrack, 'framesReceived'),
-        frameWidth: pickNum(inboundVideo, legacyTrack, 'frameWidth'),
-        jbDelayMs: steps.jb.rate,
-        processingDelayMs: steps.proc.rate,
+        framesDropped: vid('framesDropped'),
+        framesReceived: vid('framesReceived'),
+        frameWidth: vid('frameWidth'),
+        jbDelayMs: jb.rate,
+        processingDelayMs: proc.rate,
         rttMs: rttSec === null ? null : roundOrNull(rttSec * 1000, 3)
     });
 }
@@ -608,12 +522,7 @@ export function parseMetaChannelMessage(
         const senderNowMs = readOwn(parsed, 'senderNowMs');
         const t0 = readOwn(parsed, 't0');
 
-        if (
-            typeof t0 !== 'number' ||
-            !Number.isFinite(t0) ||
-            typeof senderNowMs !== 'number' ||
-            !Number.isFinite(senderNowMs)
-        ) {
+        if (!isFiniteNumber(t0) || !isFiniteNumber(senderNowMs)) {
             return null;
         }
 
@@ -627,15 +536,12 @@ export function parseMetaChannelMessage(
     if (kind === 'frame') {
         const drawMs = readOwn(parsed, 'drawMs');
 
-        if (typeof drawMs !== 'number' || !Number.isFinite(drawMs)) {
+        if (!isFiniteNumber(drawMs)) {
             return null;
         }
 
         const rtpTsRaw = readOwn(parsed, 'rtpTs');
-        const rtpTs =
-            typeof rtpTsRaw === 'number' && Number.isFinite(rtpTsRaw)
-                ? rtpTsRaw >>> 0
-                : null;
+        const rtpTs = isFiniteNumber(rtpTsRaw) ? rtpTsRaw >>> 0 : null;
 
         return {
             drawMs,

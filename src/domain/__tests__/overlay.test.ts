@@ -20,6 +20,7 @@ const BASE_WC_METRICS: WebCodecsDcMetrics = {
     audioFramesDropped: 0,
     audioOutputLatencyMs: null,
     audioRender: null,
+    bitrateKbps: null,
     channelsRefused: 0,
     codec: 'h264_avcc',
     decodeP50Ms: 2.3,
@@ -62,6 +63,7 @@ const BASE_WEBRTC_METRICS: WebRtcMediaMetrics = {
     audioPacketsReceived: 500,
     audioPlayoutDelayMs: 24.3,
     audioRender: null,
+    bitrateKbps: null,
     channelsRefused: 0,
     codec: 'video/H264',
     decodeMs: 3.1,
@@ -223,7 +225,7 @@ describe('buildOverlayViewModel', () => {
         expect(fullAudioMstg).toEqual({
             badges: ['WC-DC U', 'WEBGL2', 'H264', '4K', 'OPUS 5.1 \u00b7 MSTG'],
             lines: [
-                'FPS 59.9  E2E 14.4ms  RTT 1.8ms',
+                'FPS 59.9  BIT --  E2E 14.4ms  RTT 1.8ms',
                 'DEC 2.3ms  DRAW 0.9ms  DROP 1  Q 3  IDR 2',
                 'AUD DEC 0.7ms  E2E 9.4ms  DROP 1'
             ],
@@ -264,7 +266,7 @@ describe('buildOverlayViewModel', () => {
             'AAC 2.0 \u00b7 WA'
         ]);
         expect(webAudioAac.lines).toEqual([
-            'FPS 59.9  E2E 11.2ms  RTT 1.8ms',
+            'FPS 59.9  BIT --  E2E 11.2ms  RTT 1.8ms',
             'DEC 2.3ms  DRAW 0.9ms  DROP 1  Q 3  IDR 2',
             'AUD DEC 1.1ms  E2E 12.1ms  DROP 0  OUT 25.4ms'
         ]);
@@ -300,7 +302,7 @@ describe('buildOverlayViewModel', () => {
             'VP9',
             'OPUS 2.0'
         ]);
-        expect(audioNoSink.lines[0]).toBe('FPS --  E2E --  RTT --');
+        expect(audioNoSink.lines[0]).toBe('FPS --  BIT --  E2E --  RTT --');
         expect(audioNoSink.lines[1]).toBe(
             'DEC --  DRAW --  DROP 1  Q 3  IDR 2'
         );
@@ -351,7 +353,7 @@ describe('buildOverlayViewModel', () => {
         expect(full).toEqual({
             badges: ['WEBRTC', 'VIDEO', 'H264', '1440p'],
             lines: [
-                'FPS 60.0  E2E 16.4ms  RTT 2.0ms',
+                'FPS 60.0  BIT --  E2E 16.4ms  RTT 2.0ms',
                 'DEC 3.1ms  JB 6.2ms  DROP 2',
                 'AUD JB 18.5ms  OUT 24.3ms'
             ],
@@ -419,7 +421,7 @@ describe('buildOverlayViewModel', () => {
                 'OPUS 5.1 \u00b7 MSTG'
             ],
             lines: [
-                'FPS 60.0  E2E 16.4ms  RTT 2.0ms',
+                'FPS 60.0  BIT --  E2E 16.4ms  RTT 2.0ms',
                 'DEC 3.1ms  JB 6.2ms  DROP 2',
                 'AUD DEC 0.8ms  E2E 8.5ms  DROP 1'
             ],
@@ -453,7 +455,10 @@ describe('buildOverlayViewModel', () => {
 
         expect(sparse).toEqual({
             badges: ['WEBRTC', 'VIDEO'],
-            lines: ['FPS 59.5  E2E --  RTT --', 'DEC --  JB --  DROP 0'],
+            lines: [
+                'FPS 59.5  BIT --  E2E --  RTT --',
+                'DEC --  JB --  DROP 0'
+            ],
             phase: 'visible',
             title: 'Dish'
         });
@@ -509,7 +514,7 @@ describe('buildOverlayViewModel', () => {
         ).toEqual(['WEBRTC', 'VIDEO', 'H264 \u00b7 Mirror', '1440p']);
     });
 
-    test('surfaces HDR10 badge across pending, webcodecs-dc and webrtc-media views while remaining hidden when off', () => {
+    test('surfaces accurate HDR10 vs HDR->SDR badges and bitrate formatting without latching static streamHdr10', () => {
         expect(
             buildOverlayViewModel(
                 'off',
@@ -534,14 +539,17 @@ describe('buildOverlayViewModel', () => {
             ).badges
         ).toEqual(['WC-DC', 'HDR10']);
 
+        // 8-bit SDR canvas renderers report HDR->SDR accurately instead of HDR10.
         expect(
             buildOverlayViewModel(
                 'pinned',
                 {
                     metrics: {
                         ...BASE_WC_METRICS,
+                        bitrateKbps: 24_500,
                         codec: 'hevc_avcc',
-                        hdr10: true
+                        hdr10: true,
+                        render: 'webgl2'
                     },
                     mode: 'webcodecs-dc',
                     state: 'connected'
@@ -549,22 +557,58 @@ describe('buildOverlayViewModel', () => {
                 0,
                 'virtual',
                 false
-            ).badges
-        ).toEqual([
-            'WC-DC U',
-            'WEBGL2',
-            'HEVC \u00b7 Virtual',
-            '4K \u00b7 HDR10'
-        ]);
+            )
+        ).toMatchObject({
+            badges: [
+                'WC-DC U',
+                'WEBGL2',
+                'HEVC \u00b7 Virtual',
+                '4K \u00b7 HDR->SDR'
+            ],
+            lines: [
+                'FPS 59.9  BIT 24.5Mbps  E2E 14.4ms  RTT 1.8ms',
+                'DEC 2.3ms  DRAW 0.9ms  DROP 1  Q 3  IDR 2'
+            ]
+        });
 
+        // MSTG preserves 10-bit PQ and reports HDR10; bitrate < 1000 formats in kbps.
         expect(
             buildOverlayViewModel(
                 'pinned',
                 {
                     metrics: {
                         ...BASE_WC_METRICS,
+                        bitrateKbps: 850.4,
                         frameHeight: null,
-                        frameWidth: null
+                        frameWidth: null,
+                        hdr10: true,
+                        render: 'mstg'
+                    },
+                    mode: 'webcodecs-dc',
+                    state: 'connected'
+                },
+                0,
+                null,
+                false
+            )
+        ).toMatchObject({
+            badges: ['WC-DC U', 'MSTG', 'H264', 'HDR10'],
+            lines: [
+                'FPS 59.9  BIT 850kbps  E2E 14.4ms  RTT 1.8ms',
+                'DEC 2.3ms  DRAW 0.9ms  DROP 1  Q 3  IDR 2'
+            ]
+        });
+
+        // Live SDR metrics clear the badge even when STREAM_START requested hdr10: true.
+        expect(
+            buildOverlayViewModel(
+                'pinned',
+                {
+                    metrics: {
+                        ...BASE_WC_METRICS,
+                        bitrateKbps: -10,
+                        hdr10: false,
+                        render: 'mstg'
                     },
                     mode: 'webcodecs-dc',
                     state: 'connected'
@@ -572,19 +616,36 @@ describe('buildOverlayViewModel', () => {
                 0,
                 null,
                 true
-            ).badges
-        ).toEqual(['WC-DC U', 'WEBGL2', 'H264', 'HDR10']);
+            )
+        ).toMatchObject({
+            badges: ['WC-DC U', 'MSTG', 'H264', '4K'],
+            lines: [
+                'FPS 59.9  BIT --  E2E 14.4ms  RTT 1.8ms',
+                'DEC 2.3ms  DRAW 0.9ms  DROP 1  Q 3  IDR 2'
+            ]
+        });
 
         expect(
             buildOverlayViewModel(
                 'pinned',
                 {
-                    metrics: { ...BASE_WEBRTC_METRICS, hdr10: true },
+                    metrics: {
+                        ...BASE_WEBRTC_METRICS,
+                        bitrateKbps: 12_340,
+                        hdr10: true
+                    },
                     mode: 'webrtc-media',
                     state: 'connected'
                 },
                 0
-            ).badges
-        ).toEqual(['WEBRTC', 'VIDEO', 'H264', '1440p \u00b7 HDR10']);
+            )
+        ).toMatchObject({
+            badges: ['WEBRTC', 'VIDEO', 'H264', '1440p \u00b7 HDR10'],
+            lines: [
+                'FPS 60.0  BIT 12.3Mbps  E2E 16.4ms  RTT 2.0ms',
+                'DEC 3.1ms  JB 6.2ms  DROP 2',
+                'AUD JB 18.5ms  OUT 24.3ms'
+            ]
+        });
     });
 });

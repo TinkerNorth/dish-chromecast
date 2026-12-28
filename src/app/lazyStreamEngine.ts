@@ -17,50 +17,38 @@ const IDLE_STREAM_METRICS: StreamMetricsSnapshot = Object.freeze({
 
 const INACTIVE_SESSION = 'unknown or inactive stream session';
 
-interface LazyEngineState {
-    loaded: StreamEnginePort | null;
-    pending: Promise<StreamEnginePort> | null;
+export interface LazyLoaderState<T> {
+    loaded: T | null;
+    pending: Promise<T> | null;
     startToken: number;
 }
 
 /**
- * Record the engine once its load succeeds, or forget a failed load so the next
- * STREAM_START retries. Never rejects.
- * @param state - Lazy engine state.
- * @param pending - In-flight engine load.
- * @returns A promise that always resolves once the load settles.
+ * Load and cache a lazy port once, clearing pending on failure so subsequent
+ * calls can retry.
+ * @param state - Lazy loader state.
+ * @param load - Async loader resolving the port.
+ * @returns Loaded port.
  */
-async function watchEngineLoad(
-    state: LazyEngineState,
-    pending: Promise<StreamEnginePort>
-): Promise<void> {
+export async function loadLazyResource<T>(
+    state: LazyLoaderState<T>,
+    load: () => Promise<T>
+): Promise<T> {
+    const pending = (state.pending ??= load());
+
     try {
-        state.loaded = await pending;
-    } catch {
-        state.pending = null;
+        const value = await pending;
+
+        state.loaded = value;
+
+        return value;
+    } catch (error) {
+        if (state.pending === pending) {
+            state.pending = null;
+        }
+
+        throw error;
     }
-}
-
-/**
- * Return the cached engine load, starting and watching it on first demand.
- * @param state - Lazy engine state.
- * @param load - Engine loader.
- * @returns The engine load.
- */
-async function getEngine(
-    state: LazyEngineState,
-    load: StreamEngineLoader
-): Promise<StreamEnginePort> {
-    if (state.pending !== null) {
-        return state.pending;
-    }
-
-    const pending = load();
-
-    state.pending = pending;
-    void watchEngineLoad(state, pending);
-
-    return pending;
 }
 
 /**
@@ -73,12 +61,12 @@ async function getEngine(
  * @returns The engine offer.
  */
 async function startAfterLoad(
-    state: LazyEngineState,
+    state: LazyLoaderState<StreamEnginePort>,
     load: StreamEngineLoader,
     request: StreamStartRequest,
     token: number
 ): Promise<StreamOfferResult> {
-    const engine = await getEngine(state, load);
+    const engine = await loadLazyResource(state, load);
 
     if (token !== state.startToken) {
         throw new Error('stream start superseded');
@@ -93,7 +81,9 @@ async function startAfterLoad(
  * @returns The loaded engine.
  * @throws {Error} When no engine has loaded, so no session can exist.
  */
-function requireLoaded(state: LazyEngineState): StreamEnginePort {
+function requireLoaded(
+    state: LazyLoaderState<StreamEnginePort>
+): StreamEnginePort {
     if (state.loaded === null) {
         throw new Error(INACTIVE_SESSION);
     }
@@ -113,7 +103,7 @@ function requireLoaded(state: LazyEngineState): StreamEnginePort {
 export function createLazyStreamEngine(
     load: StreamEngineLoader
 ): StreamEnginePort {
-    const state: LazyEngineState = {
+    const state: LazyLoaderState<StreamEnginePort> = {
         loaded: null,
         pending: null,
         startToken: 0

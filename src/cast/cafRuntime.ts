@@ -1,28 +1,57 @@
-import type { OutgoingMessage } from '../domain/protocol';
+import type { HdrFormat, OutgoingMessage } from '../domain/protocol';
 import type { DisconnectKind } from '../domain/senderPresence';
 import type {
     CafContextLike,
     CafEventType,
     CafGlobal,
     CafMessageLike,
-    CafSenderLike,
     CastCustomMessage,
     CastRuntimePort,
     CastSystemCallbacks
 } from './types';
 
-const UHD_CAN_DISPLAY_TYPES: readonly (readonly [string, string])[] = [
-    ['video/mp4', 'avc1.640033'],
-    ['video/mp4', 'hev1.1.6.L150.B0'],
-    ['video/webm', 'vp09.00.51.08']
+const MP4 = 'video/mp4';
+const WEBM = 'video/webm';
+const HEVC_51 = 'hev1.1.6.L153.B0';
+const UHD_DIMS: readonly [number, number] = [3840, 2160];
+const FHD_DIMS: readonly [number, number] = [1920, 1080];
+const DEFAULT_REFRESH_RATE_HZ = 60;
+const REFRESH_RATE_CANDIDATES = [120, 60, 30] as const;
+
+type DisplayTypeEntry = readonly [string, string];
+
+const mp4 = (...codecs: readonly string[]): readonly DisplayTypeEntry[] =>
+    codecs.map((codec) => [MP4, codec]);
+
+const UHD_CAN_DISPLAY_TYPES: readonly DisplayTypeEntry[] = [
+    ...mp4('avc1.640033', 'hev1.1.6.L150.B0'),
+    [WEBM, 'vp09.00.51.08']
 ];
 
-const HDR10_MIME = 'video/mp4; eotf=smpte2084';
-
-const HDR10_CAN_DISPLAY_TYPES: readonly (readonly [string, string])[] = [
-    [HDR10_MIME, 'hev1.2.4.L153.B0'],
-    [HDR10_MIME, 'hvc1.2.4.L153.B0']
+const UHD_120_CAN_DISPLAY_TYPES: readonly DisplayTypeEntry[] = [
+    ...mp4('hev1.1.6.L156.B0', HEVC_51, 'av01.0.14M.08'),
+    [WEBM, 'vp09.00.52.08']
 ];
+
+const FHD_CAN_DISPLAY_TYPES = mp4('avc1.64002a', 'hev1.1.6.L123.B0');
+
+const FHD_120_CAN_DISPLAY_TYPES = mp4('avc1.640034', HEVC_51, 'av01.0.13M.08');
+
+const withEotf = (eotf: string): readonly DisplayTypeEntry[] => {
+    const mime = `${MP4}; eotf=${eotf}`;
+
+    return [
+        [mime, 'hev1.2.4.L153.B0'],
+        [mime, 'hvc1.2.4.L153.B0']
+    ];
+};
+
+const HDR10_CAN_DISPLAY_TYPES = withEotf('smpte2084');
+const HLG_CAN_DISPLAY_TYPES = withEotf('arib-std-b67');
+
+const DV_CAN_DISPLAY_TYPES = mp4('dvh1.05.06', 'dvhe.05.06');
+
+const EMPTY_HDR_FORMATS: readonly HdrFormat[] = Object.freeze([]);
 
 /**
  * Read a boolean capability flag from CAF's getDeviceCapabilities(), when exposed.
@@ -60,13 +89,15 @@ function readCapabilityFlag(
  * @param context - CAF receiver context.
  * @param types - Candidate [mimeType, codec] pairs.
  * @param dims - Optional [width, height] pixel dimensions.
+ * @param framerate - Optional refresh rate in Hz.
  * @returns True when any candidate type is displayable on Cast hardware.
  */
 function canDisplayTypes(
     caf: CafGlobal,
     context: CafContextLike,
-    types: readonly (readonly [string, string])[],
-    dims?: readonly [number, number]
+    types: readonly DisplayTypeEntry[],
+    dims?: readonly [number, number],
+    framerate?: number
 ): boolean {
     const platform: unknown = Reflect.get(caf, '__platform__');
     const check = context.canDisplayType;
@@ -80,11 +111,34 @@ function canDisplayTypes(
         return false;
     }
 
-    return types.some(([mime, codec]) =>
-        dims === undefined
-            ? check.call(context, mime, codec)
-            : check.call(context, mime, codec, dims[0], dims[1])
-    );
+    return types.some(([mime, codec]) => {
+        if (dims === undefined) {
+            return check.call(context, mime, codec);
+        }
+
+        return framerate === undefined
+            ? check.call(context, mime, codec, dims[0], dims[1])
+            : check.call(context, mime, codec, dims[0], dims[1], framerate);
+    });
+}
+
+/**
+ * Run a CAF context read safely, returning a fallback if CAF throws.
+ * @param caf - Injected Google Cast CAF global namespace.
+ * @param fallback - Value returned if getInstance or the reader throws.
+ * @param read - Reader invoked with the live CAF context.
+ * @returns Reader result or fallback.
+ */
+function withCafContext<T>(
+    caf: CafGlobal,
+    fallback: T,
+    read: (context: CafContextLike) => T
+): T {
+    try {
+        return read(caf.framework.CastReceiverContext.getInstance());
+    } catch {
+        return fallback;
+    }
 }
 
 /**
@@ -99,19 +153,16 @@ function canDisplayTypes(
 function readCafDisplayCapability(
     caf: CafGlobal,
     enumKey: string,
-    types: readonly (readonly [string, string])[],
+    types: readonly DisplayTypeEntry[],
     dims?: readonly [number, number]
 ): boolean {
-    try {
-        const context = caf.framework.CastReceiverContext.getInstance();
-
-        return (
+    return withCafContext(
+        caf,
+        false,
+        (context) =>
             readCapabilityFlag(caf, context, enumKey) ??
             canDisplayTypes(caf, context, types, dims)
-        );
-    } catch {
-        return false;
-    }
+    );
 }
 
 /**
@@ -126,7 +177,7 @@ export function readCaf4kSupport(caf: CafGlobal): boolean {
         caf,
         'IS_4K_SUPPORTED',
         UHD_CAN_DISPLAY_TYPES,
-        [3840, 2160]
+        UHD_DIMS
     );
 }
 
@@ -147,6 +198,73 @@ export function readCafHdr10Support(caf: CafGlobal): boolean {
 }
 
 /**
+ * Probe the highest display refresh rate supported by the Cast device and TV
+ * at cold boot using native canDisplayType() framerate checks across 4K and
+ * 1080p modes, falling back to 60 Hz when native probing is unavailable.
+ * @param caf - Injected Google Cast CAF global namespace.
+ * @param is4kSupported - Whether 4K display output is supported.
+ * @returns Probed maximum refresh rate in Hz (120, 60 or 30; fallback 60).
+ */
+export function readCafMaxRefreshRateHz(
+    caf: CafGlobal,
+    is4kSupported = false
+): number {
+    return withCafContext(caf, DEFAULT_REFRESH_RATE_HZ, (context) => {
+        for (const hz of REFRESH_RATE_CANDIDATES) {
+            const uhdTypes =
+                hz > 60 ? UHD_120_CAN_DISPLAY_TYPES : UHD_CAN_DISPLAY_TYPES;
+            const fhdTypes =
+                hz > 60 ? FHD_120_CAN_DISPLAY_TYPES : FHD_CAN_DISPLAY_TYPES;
+
+            if (
+                (is4kSupported &&
+                    canDisplayTypes(caf, context, uhdTypes, UHD_DIMS, hz)) ||
+                canDisplayTypes(caf, context, fhdTypes, FHD_DIMS, hz)
+            ) {
+                return hz;
+            }
+        }
+
+        return DEFAULT_REFRESH_RATE_HZ;
+    });
+}
+
+/**
+ * Probe HDR formats supported by the Cast device and TV at cold boot across
+ * HDR10 (SMPTE ST 2084), HLG (ARIB STD-B67) and Dolby Vision (dvh1/dvhe),
+ * combining CAF device capability flags with native canDisplayType().
+ * @param caf - Injected Google Cast CAF global namespace.
+ * @returns Frozen canonical list of supported HDR formats.
+ */
+export function readCafHdrFormats(caf: CafGlobal): readonly HdrFormat[] {
+    return withCafContext(caf, EMPTY_HDR_FORMATS, (context) => {
+        const hdrFlag = readCapabilityFlag(caf, context, 'IS_HDR_SUPPORTED');
+        const dvFlag = readCapabilityFlag(caf, context, 'IS_DV_SUPPORTED');
+        const canHdr = hdrFlag !== false;
+        const formats: HdrFormat[] = [];
+
+        if (hdrFlag ?? canDisplayTypes(caf, context, HDR10_CAN_DISPLAY_TYPES)) {
+            formats.push('hdr10');
+        }
+
+        if (canHdr && canDisplayTypes(caf, context, HLG_CAN_DISPLAY_TYPES)) {
+            formats.push('hlg');
+        }
+
+        if (
+            dvFlag ??
+            (canHdr && canDisplayTypes(caf, context, DV_CAN_DISPLAY_TYPES))
+        ) {
+            formats.push('dv');
+        }
+
+        return formats.length === 0
+            ? EMPTY_HDR_FORMATS
+            : Object.freeze(formats);
+    });
+}
+
+/**
  * Map a CAF SENDER_DISCONNECTED event to a domain disconnect kind. CAF hands
  * every system listener the base event type, so the reason is read at run time.
  * @param event - The SENDER_DISCONNECTED event.
@@ -163,62 +281,12 @@ export function readDisconnectKind(
 }
 
 /**
- * Read the departing sender id from a CAF SENDER_DISCONNECTED event.
- * @param event - The SENDER_DISCONNECTED event.
- * @returns Non-empty sender id, or null when absent.
- */
-function readDepartedSenderId(event: object): string | null {
-    const departedId: unknown = Reflect.get(event, 'senderId');
-
-    return typeof departedId === 'string' && departedId.length > 0
-        ? departedId
-        : null;
-}
-
-/**
- * Count senders still connected after a disconnect event, excluding the
- * departed sender's id in case CAF fires SENDER_DISCONNECTED before removing
- * that sender from getSenders().
- * @param senders - Connected senders reported by CAF.
- * @param departedId - Departing sender id, or null when absent.
- * @returns Remaining connected sender count.
- */
-function countRemainingSenders(
-    senders: readonly CafSenderLike[],
-    departedId: string | null
-): number {
-    if (departedId === null) {
-        return senders.length;
-    }
-
-    return senders.filter((sender) => sender.id !== departedId).length;
-}
-
-/**
- * Wrap a namespace listener so messages without a sender id are dropped and
- * the rest reach the listener as frozen CastCustomMessage values.
- * @param listener - Receiver message listener.
- * @returns CAF custom message handler.
- */
-function createMessageHandler(
-    listener: (message: CastCustomMessage) => void
-): (event: CafMessageLike) => void {
-    return (event: CafMessageLike): void => {
-        if (typeof event.senderId !== 'string' || event.senderId.length === 0) {
-            return;
-        }
-
-        listener(Object.freeze({ data: event.data, senderId: event.senderId }));
-    };
-}
-
-/**
- * Subscribe receiver callbacks to the CAF READY, SENDER_CONNECTED,
- * SENDER_DISCONNECTED and SHUTDOWN system events.
- * @param caf - Injected Google Cast CAF global namespace.
- * @param context - CAF receiver context.
- * @param callbacks - Receiver system callbacks.
- * @returns Unsubscribe function removing all four listeners.
+ * Subscribe to CAF READY, SENDER_CONNECTED, SENDER_DISCONNECTED and SHUTDOWN
+ * events and return an idempotent cleanup callback.
+ * @param caf - CAF global namespace.
+ * @param context - Active CAF receiver context.
+ * @param callbacks - Receiver lifecycle callbacks.
+ * @returns Unsubscribe callback.
  */
 function subscribeCafSystemEvents(
     caf: CafGlobal,
@@ -236,16 +304,21 @@ function subscribeCafSystemEvents(
                 callbacks.onReady(context.getSenders().length);
             }
         ],
-        [
-            EventType.SENDER_CONNECTED,
-            (): void => {
-                callbacks.onSenderConnected();
-            }
-        ],
+        [EventType.SENDER_CONNECTED, callbacks.onSenderConnected],
         [
             EventType.SENDER_DISCONNECTED,
             (event: object): void => {
-                const departedId = readDepartedSenderId(event);
+                const rawId: unknown = Reflect.get(event, 'senderId');
+                const departedId =
+                    typeof rawId === 'string' && rawId.length > 0
+                        ? rawId
+                        : null;
+                const senders = context.getSenders();
+                const remainingSenders =
+                    departedId === null
+                        ? senders.length
+                        : senders.filter((sender) => sender.id !== departedId)
+                              .length;
 
                 callbacks.onSenderDisconnected(
                     Object.freeze({
@@ -253,21 +326,13 @@ function subscribeCafSystemEvents(
                             event,
                             DisconnectReason.REQUESTED_BY_SENDER
                         ),
-                        remainingSenders: countRemainingSenders(
-                            context.getSenders(),
-                            departedId
-                        ),
+                        remainingSenders,
                         senderId: departedId
                     })
                 );
             }
         ],
-        [
-            EventType.SHUTDOWN,
-            (): void => {
-                callbacks.onShutdown();
-            }
-        ]
+        [EventType.SHUTDOWN, callbacks.onShutdown]
     ];
 
     for (const [type, listener] of listeners) {
@@ -282,6 +347,20 @@ function subscribeCafSystemEvents(
 }
 
 /**
+ * Run a CAF teardown or fire-and-forget call, swallowing runtime throws when
+ * no sender remains or the receiver is shutting down.
+ * @param action - CAF side effect to execute.
+ */
+function ignoreCafThrow(action: () => void): void {
+    try {
+        action();
+    } catch {
+        // CAF throws while shutting down, when no sender remains, or when a
+        // namespace is already inactive.
+    }
+}
+
+/**
  * Create the live Google Cast CAF v3 runtime adapter. Empty sender ids are
  * rejected before calling CAF so replies never broadcast to every sender (a
  * broadcast is its own explicit call), send failures caused by a sender
@@ -293,59 +372,62 @@ function subscribeCafSystemEvents(
  */
 export function createCafRuntime(caf: CafGlobal): CastRuntimePort {
     const context = caf.framework.CastReceiverContext.getInstance();
+    const send = (
+        namespace: string,
+        senderId: string | undefined,
+        message: OutgoingMessage
+    ): void => {
+        ignoreCafThrow(() => {
+            context.sendCustomMessage(namespace, senderId, message);
+        });
+    };
 
     return Object.freeze({
         addCustomMessageListener: (
             namespace: string,
             listener: (message: CastCustomMessage) => void
         ): (() => void) => {
-            const handler = createMessageHandler(listener);
+            const handler = (event: CafMessageLike): void => {
+                if (
+                    typeof event.senderId === 'string' &&
+                    event.senderId.length > 0
+                ) {
+                    listener(
+                        Object.freeze({
+                            data: event.data,
+                            senderId: event.senderId
+                        })
+                    );
+                }
+            };
 
             context.addCustomMessageListener(namespace, handler);
 
             return (): void => {
-                try {
+                ignoreCafThrow(() => {
                     context.removeCustomMessageListener(namespace, handler);
-                } catch {
-                    // CAF throws when the system is not ready or the
-                    // namespace is already inactive; nothing is left to remove.
-                }
+                });
             };
         },
         broadcastCustomMessage: (
             namespace: string,
             message: OutgoingMessage
         ): void => {
-            try {
-                context.sendCustomMessage(namespace, undefined, message);
-            } catch {
-                // CAF throws with no sender connected or while shutting
-                // down; a status nobody can receive is not an error.
-            }
+            send(namespace, undefined, message);
         },
         sendCustomMessage: (
             namespace: string,
             senderId: string,
             message: OutgoingMessage
         ): void => {
-            if (senderId.length === 0) {
-                return;
-            }
-
-            try {
-                context.sendCustomMessage(namespace, senderId, message);
-            } catch {
-                // CAF throws when the sender left before the reply; no
-                // recipient remains to receive or report the failure.
+            if (senderId.length > 0) {
+                send(namespace, senderId, message);
             }
         },
         setApplicationState: (text: string): void => {
-            try {
+            ignoreCafThrow(() => {
                 context.setApplicationState(text);
-            } catch {
-                // CAF throws while shutting down; the sender card then keeps
-                // the text it already shows.
-            }
+            });
         },
         start: (namespace: string): void => {
             const options = new caf.framework.CastReceiverOptions();

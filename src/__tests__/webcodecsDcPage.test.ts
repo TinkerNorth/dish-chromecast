@@ -312,7 +312,12 @@ describe('how docs/WEBCODECS_DC.md lays the messages out', () => {
         const flags = (heading: string): readonly number[] =>
             inlineCodeSpans(valueOf(heading, 'flags')).map(Number);
 
-        expect(flags(PICTURE)).toEqual([DHWC_FLAG.KEY, DHWC_FLAG.DESC, 0]);
+        expect(flags(PICTURE)).toEqual([
+            DHWC_FLAG.KEY,
+            DHWC_FLAG.DESC,
+            DHWC_FLAG.HDR10,
+            0
+        ]);
         expect(flags(SOUND)).toEqual([DHWA_FLAG.KEY, DHWA_FLAG.DESC]);
     });
 

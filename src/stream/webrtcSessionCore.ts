@@ -20,6 +20,7 @@ import {
     unsupportedError
 } from './guards';
 import {
+    clearIntervals,
     closeDataChannels,
     closePeerConnection,
     createRafTracker,
@@ -191,10 +192,7 @@ export function stopWebRtcSession(core: WebRtcSessionCore): void {
         scope.clearTimeout(id);
     }
 
-    for (const id of core.intervals.splice(0)) {
-        scope.clearInterval(id);
-    }
-
+    clearIntervals(scope, core.intervals);
     closeDataChannels(core.channels);
 
     for (const track of core.mediaStream.getTracks()) {

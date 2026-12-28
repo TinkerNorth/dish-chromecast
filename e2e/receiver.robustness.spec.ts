@@ -261,7 +261,7 @@ test('tells every sender its status and sets the Cast application state as its l
 
     expect(await broadcastStatuses(page)).toEqual([
         {
-            display: { height: 720, width: 1280 },
+            display: { height: 720, maxRefreshRateHz: 60, width: 1280 },
             phase: 'ready',
             protocol: 1,
             requestId: null,
@@ -312,7 +312,7 @@ test('ends a stream that renders nothing within its start bound and names why on
     await expect(page.locator('#streamStage')).toBeHidden();
     expect((await broadcastStatuses(page)).slice(-1)).toEqual([
         {
-            display: { height: 720, width: 1280 },
+            display: { height: 720, maxRefreshRateHz: 60, width: 1280 },
             phase: 'ready',
             protocol: 1,
             requestId: null,

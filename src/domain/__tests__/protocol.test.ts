@@ -251,6 +251,7 @@ describe('parseCommand', () => {
 
         expect(mediaDefault).toEqual({
             command: {
+                app: null,
                 audio: false,
                 audioRender: 'auto',
                 captureStrategy: null,
@@ -294,6 +295,7 @@ describe('parseCommand', () => {
             })
         ).toEqual({
             command: {
+                app: null,
                 audio: true,
                 audioRender: 'webaudio',
                 captureStrategy: 'virtual',
@@ -322,6 +324,7 @@ describe('parseCommand', () => {
             })
         ).toEqual({
             command: {
+                app: null,
                 audio: false,
                 audioRender: 'auto',
                 captureStrategy: 'mirror',
@@ -360,6 +363,7 @@ describe('parseCommand', () => {
             })
         ).toEqual({
             command: {
+                app: null,
                 audio: false,
                 audioRender: 'auto',
                 captureStrategy: null,
@@ -397,6 +401,7 @@ describe('parseCommand', () => {
                 })
             ).toEqual({
                 command: {
+                    app: null,
                     audio: false,
                     audioRender: 'mstg',
                     captureStrategy: null,
@@ -859,6 +864,100 @@ describe('parseCommand', () => {
             error: 'sdpMLineIndex must be an integer between 0 and 65535',
             ok: false,
             requestId: null
+        });
+    });
+
+    test('parses APP_PREPARE (nested or flat) and STREAM_START.app, refusing invalid metadata', () => {
+        const artDataUrl = 'data:image/webp;base64,UklGRh4AAABXRUJQ';
+
+        expect(
+            parseCommand({
+                app: {
+                    artDataUrl,
+                    badge: 'PC',
+                    subtitle: '4K \u00b7 60 Hz',
+                    title: 'Elden Ring'
+                },
+                requestId: 'prep-1',
+                type: 'APP_PREPARE'
+            })
+        ).toEqual({
+            command: {
+                app: {
+                    artDataUrl,
+                    badge: 'PC',
+                    subtitle: '4K \u00b7 60 Hz',
+                    title: 'Elden Ring'
+                },
+                requestId: 'prep-1',
+                type: 'APP_PREPARE'
+            },
+            ok: true
+        });
+
+        expect(
+            parseCommand({
+                subtitle: '1080p \u00b7 120 Hz',
+                title: 'Hades',
+                type: 'APP_PREPARE'
+            })
+        ).toEqual({
+            command: {
+                app: {
+                    artDataUrl: null,
+                    badge: null,
+                    subtitle: '1080p \u00b7 120 Hz',
+                    title: 'Hades'
+                },
+                requestId: null,
+                type: 'APP_PREPARE'
+            },
+            ok: true
+        });
+
+        expect(
+            parseCommand({
+                app: { artDataUrl: 'https://evil.example/a.png', title: 'Bad' },
+                requestId: 'prep-bad',
+                type: 'APP_PREPARE'
+            })
+        ).toEqual({
+            error: 'invalid app.artDataUrl',
+            ok: false,
+            requestId: 'prep-bad'
+        });
+
+        expect(
+            parseCommand({
+                app: { artDataUrl, title: 'Control' },
+                mode: 'webcodecs-dc',
+                type: 'STREAM_START'
+            })
+        ).toMatchObject({
+            command: {
+                app: {
+                    artDataUrl,
+                    badge: null,
+                    subtitle: null,
+                    title: 'Control'
+                },
+                mode: 'webcodecs-dc',
+                type: 'STREAM_START'
+            },
+            ok: true
+        });
+
+        expect(
+            parseCommand({
+                app: { title: '' },
+                mode: 'webcodecs-dc',
+                requestId: 'start-bad-app',
+                type: 'STREAM_START'
+            })
+        ).toEqual({
+            error: 'invalid app.title',
+            ok: false,
+            requestId: 'start-bad-app'
         });
     });
 });

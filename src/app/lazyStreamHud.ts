@@ -1,13 +1,8 @@
 import type { CaptureStrategy } from '../domain/protocol';
+import { loadLazyResource, type LazyLoaderState } from './lazyStreamEngine';
 import type { HudMode, StreamHudPort } from './streamHud';
 
 export type StreamHudLoader = () => Promise<StreamHudPort>;
-
-interface LazyHudState {
-    loaded: StreamHudPort | null;
-    pending: Promise<StreamHudPort> | null;
-    startToken: number;
-}
 
 /**
  * Start the HUD once it has loaded, unless a later start or stop superseded
@@ -21,29 +16,19 @@ interface LazyHudState {
  * @returns A promise that always resolves once the request is handled.
  */
 async function startAfterLoad(
-    state: LazyHudState,
+    state: LazyLoaderState<StreamHudPort>,
     load: StreamHudLoader,
     token: number,
     apply: (hud: StreamHudPort) => void
 ): Promise<void> {
-    const pending = (state.pending ??= load());
-    let hud: StreamHudPort;
-
     try {
-        hud = await pending;
-    } catch {
-        if (state.pending === pending) {
-            state.pending = null;
+        const hud = await loadLazyResource(state, load);
+
+        if (token === state.startToken) {
+            apply(hud);
         }
-
-        return;
-    }
-
-    state.loaded = hud;
-    state.pending = null;
-
-    if (token === state.startToken) {
-        apply(hud);
+    } catch {
+        // Leave pending cleared so the next start retries.
     }
 }
 
@@ -57,7 +42,11 @@ async function startAfterLoad(
  * @returns Frozen lazy StreamHudPort.
  */
 export function createLazyStreamHud(load: StreamHudLoader): StreamHudPort {
-    const state: LazyHudState = { loaded: null, pending: null, startToken: 0 };
+    const state: LazyLoaderState<StreamHudPort> = {
+        loaded: null,
+        pending: null,
+        startToken: 0
+    };
 
     return Object.freeze({
         start: (

@@ -11,9 +11,13 @@ import {
     type MutableDhwcChunkMessage
 } from '../domain/dhwc';
 import { serialDistance } from '../domain/serialNumber';
-import { dispatchDhwaAudioData } from './audioRenderers';
+import { attachAudioDataChannel } from './audioRenderers';
 import { toBinaryBytes } from './guards';
-import { takeRemoteChannels } from './peerControl';
+import {
+    runWhenChannelOpen,
+    takeRemoteChannels,
+    UNORDERED_CHANNEL_INIT
+} from './peerControl';
 import { FRAME_CHECK_INTERVAL_MS } from './sessionHealth';
 import { breakChain, sendOwedKeyframeRequest } from './webcodecsDcChain';
 import { onCompleteFrame } from './webcodecsDcConfig';
@@ -221,6 +225,8 @@ function handleVideoMessage(
         return;
     }
 
+    ctx.state.videoBytesReceived += bytes.byteLength;
+
     const complete = ctx.reassembler.push(CHUNK_SCRATCH, arrivalMs, isReliable);
 
     CHUNK_SCRATCH.payload = EMPTY_BYTES;
@@ -284,33 +290,9 @@ function attachClockChannel(
         handleClockMessage(ctx, event.data);
     };
 
-    if (channel.readyState === 'open') {
+    runWhenChannelOpen(channel, () => {
         startClockPings(ctx, channel);
-    } else {
-        channel.onopen = (): void => {
-            startClockPings(ctx, channel);
-        };
-    }
-}
-
-/**
- * Attach the DHWA audio DataChannel.
- * @param ctx - Session context.
- * @param channel - Audio DataChannel.
- */
-function attachAudioChannel(
-    ctx: DcContext,
-    channel: StreamDataChannelLike
-): void {
-    trackChannel(ctx, channel);
-    channel.onmessage = (event): void => {
-        dispatchDhwaAudioData(
-            ctx.state.stopped,
-            ctx.audio.pipeline,
-            ctx.scope.performance,
-            event.data
-        );
-    };
+    });
 }
 
 /**
@@ -332,26 +314,33 @@ export function openDcChannels(
         };
     const attachVideo = bind(attachVideoChannel);
     const attachClock = bind(attachClockChannel);
-    const attachAudio = bind(attachAudioChannel);
+    const attachAudio = (channel: StreamDataChannelLike): void => {
+        attachAudioDataChannel(
+            ctx.channels,
+            channel,
+            () => ctx.state.stopped,
+            () => ctx.audio.pipeline,
+            ctx.scope.performance
+        );
+    };
     const remote = new Map([
         ['video', attachVideo],
         ['video-u', attachVideo],
         ['clock', attachClock]
     ]);
-    const unordered = { maxRetransmits: 0, ordered: false };
 
     attachVideo(pc.createDataChannel('video', { ordered: true }));
 
     // Unordered, zero-retransmit avoids SCTP head-of-line stalls on packet loss;
     // wire frame and chunk numbers handle ordering and reassembly.
     if (ctx.request.unorderedVideo) {
-        attachVideo(pc.createDataChannel('video-u', unordered));
+        attachVideo(pc.createDataChannel('video-u', UNORDERED_CHANNEL_INIT));
     }
 
-    attachClock(pc.createDataChannel('clock', unordered));
+    attachClock(pc.createDataChannel('clock', UNORDERED_CHANNEL_INIT));
 
     if (ctx.request.audio) {
-        attachAudio(pc.createDataChannel('audio', unordered));
+        attachAudio(pc.createDataChannel('audio', UNORDERED_CHANNEL_INIT));
         remote.set('audio', attachAudio);
     }
 

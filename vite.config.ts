@@ -19,9 +19,19 @@ const LICENSE_TEXTS = Object.entries({
  * What both pages load at once, in one chunk: apart, these small modules cost
  * more in requests and gzip headers than they hold.
  */
+const PRELOAD_HELPER_ID = '\0vite/preload-helper.js';
 const BOTH_PAGES_CHUNK = {
     name: 'screen',
-    test: /\/(?:package\.json|src\/(?:domain\/(?:opusHead|report)|probe\/cancel|ui\/screen)\.ts)$/u
+    test: /\/(?:package\.json|src\/(?:domain\/report|probe\/cancel)\.ts)$/u
+};
+/**
+ * Everything index.html loads only on demand (STREAM_START or PROBE): keeping
+ * the lazy runtime in one chunk avoids paying a second gzip dictionary while
+ * leaving index.html cold boot free of probe, WebRTC, WebCodecs and HUD code.
+ */
+const LAZY_CHUNK = {
+    name: 'lazy',
+    test: /\/src\/(?:app\/(?:probePage|stream(?:Hud|Parts))|domain\/(?:bytes|dhpp|dhwa|dhwc|dhwcReassembly|jsonValue|monotonicTimestamp|opusHead|overlay|reportTarget|rollingStats|serialNumber|streamLiveness|webrtcStats)|probe\/(?!cancel\.ts)|stream\/|ui\/(?:overlay|probeScreen))/u
 };
 const CSP_META_RE =
     /(<meta\b[^>]*http-equiv="Content-Security-Policy"[^>]*content=")([^"]*)(")/i;
@@ -144,6 +154,66 @@ function noticesPlugin(): Plugin {
     };
 }
 
+/**
+ * Replaces Vite's runtime __vitePreload helper with a direct passthrough when
+ * dynamic imports carry no JS preload deps and no lazy CSS assets. Fails the
+ * build if any dynamically imported chunk ever acquires CSS so styles can
+ * never be silently skipped.
+ * @returns Build-only Vite plugin.
+ */
+function directDynamicImportPlugin(): Plugin {
+    return {
+        apply: 'build',
+        enforce: 'pre',
+        generateBundle(_options, bundle): void {
+            for (const item of Object.values(bundle)) {
+                if (
+                    item.type === 'chunk' &&
+                    item.isDynamicEntry &&
+                    (item.viteMetadata?.importedCss.size ?? 0) > 0
+                ) {
+                    this.error(
+                        `Dynamic chunk ${item.fileName} imports CSS; directDynamicImportPlugin cannot strip preload helper`
+                    );
+                }
+            }
+        },
+        load(id: string): string | null {
+            if (id !== PRELOAD_HELPER_ID) {
+                return null;
+            }
+
+            return 'export const __vitePreload = (baseModule) => baseModule();';
+        },
+        name: 'direct-dynamic-import'
+    };
+}
+
+/**
+ * Strips Vite's empty-CSS placeholder comments emitted after CSS extraction.
+ * @returns Build-only post Vite plugin.
+ */
+function stripEmptyCssCommentsPlugin(): Plugin {
+    return {
+        apply: 'build',
+        enforce: 'post',
+        generateBundle(_options, bundle): void {
+            for (const item of Object.values(bundle)) {
+                if (
+                    item.type === 'chunk' &&
+                    item.code.includes('/* empty css')
+                ) {
+                    item.code = item.code.replace(
+                        /\/\* empty css\s*\*\//gu,
+                        ''
+                    );
+                }
+            }
+        },
+        name: 'strip-empty-css-comments'
+    };
+}
+
 export default defineConfig({
     base: './',
     build: {
@@ -165,13 +235,19 @@ export default defineConfig({
                 probe: resolve(import.meta.dirname, 'src/probe.html')
             },
             output: {
-                codeSplitting: { groups: [BOTH_PAGES_CHUNK] }
+                codeSplitting: { groups: [BOTH_PAGES_CHUNK, LAZY_CHUNK] }
             }
         },
         target: 'chrome90'
     },
     cacheDir: '../node_modules/.vite',
-    plugins: [designTokensPlugin(), noticesPlugin(), probeDevCspPlugin()],
+    plugins: [
+        designTokensPlugin(),
+        directDynamicImportPlugin(),
+        noticesPlugin(),
+        probeDevCspPlugin(),
+        stripEmptyCssCommentsPlugin()
+    ],
     root: 'src',
     server: {
         port: 9000

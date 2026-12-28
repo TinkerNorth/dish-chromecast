@@ -5,12 +5,8 @@ import {
     POLLUTION_KEYS,
     type Prng
 } from '../../test/prng';
-import {
-    deepFreeze,
-    describeError,
-    toJsonValue,
-    type JsonValue
-} from '../report';
+import { toJsonValue } from '../jsonValue';
+import { deepFreeze, describeError, type JsonValue } from '../report';
 import {
     buildReportUrl,
     isPrivateIpv4,

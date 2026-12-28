@@ -244,15 +244,15 @@ src/
 │   ├── receiverStreamEffects.ts # Stream engine effects and the snapshot-reading ICE/keyframe relays that never dispatch
 │   ├── streamHud.ts         # Stats HUD refresh loop over the engine's metrics, behind StreamHudPort
 │   ├── lazyStreamHud.ts     # HUD loaded on its first start, with start supersession
-│   ├── streamParts.ts       # The one module the stream bundle is loaded through: engine, HUD and HUD renderer
+│   ├── streamParts.ts       # The one module the stream and probe bundle is loaded through: engine, HUD and probe runner
 │   ├── lazyProbeRunner.ts   # Probe runner loaded on first demand, shared, retried and cancellable
 │   ├── lazyStreamEngine.ts  # Stream engine loaded on first STREAM_START with start supersession
-│   └── probePage.ts         # Parameters, probe run, on-screen rows, report delivery
+│   └── probePage.ts         # Parameters, probe run, on-screen rows, report delivery and page boot
 ├── cast/
-│   ├── cafRuntime.ts        # Adapter over cast.framework.CastReceiverContext (skipPlayersLoad, empty-sender guard)
+│   ├── cafRuntime.ts        # Adapter over cast.framework.CastReceiverContext (skipPlayersLoad, empty-sender guard, cold-boot 4K/refresh/HDR probing)
 │   └── types.ts             # CastRuntimePort and CAF structural interfaces
 ├── domain/
-│   ├── dhwc.ts              # 24-byte DHWC video framing, chunking and 4K60 codec candidates
+│   ├── dhwc.ts              # 24-byte DHWC video framing, chunking, HDR10 flag and 4K60 codec candidates
 │   ├── dhwcReassembly.ts    # Timed bounded frame reassembler that hands deltas on in the order of their ids and knows whether a keyframe is arriving, and the keyframe request gate
 │   ├── serialNumber.ts      # The distance between two u32 frame ids, across their wrap, and whether one was overtaken
 │   ├── dhwa.ts              # 24-byte DHWA audio packets, AAC AudioSpecificConfig and Opus TOC durations
@@ -261,16 +261,18 @@ src/
 │   ├── monotonicTimestamp.ts # Strictly increasing microsecond timestamps from host milliseconds
 │   ├── bytes.ts             # Byte equality, zero-copy views, magic checks and little-endian header readers
 │   ├── opusHead.ts          # RFC 7845 OpusHead identification header builder for multichannel Opus WebCodecs
-│   ├── overlay.ts           # Pure on-screen stats HUD phase transitions, resolution labels and frozen view models
-│   ├── protocol.ts          # Namespace, table-driven own-property command validation, streaming, keyframe and status message types
+│   ├── overlay.ts           # Pure on-screen stats HUD phase transitions, bitrate/HDR10 accuracy, resolution labels and frozen view models
+│   ├── launchApp.ts         # Strict validation of sender-pushed hero launch splash metadata and inline data-URL artwork
+│   ├── protocol.ts          # Namespace, table-driven own-property command validation, streaming, launch splash, keyframe and status message types
 │   ├── words.ts             # The TV's three lines in six languages and the choice by browser language
-│   ├── display.ts           # The screen in physical pixels, read once at start for STATUS
+│   ├── display.ts           # The screen in physical pixels, refresh ceiling and HDR formats, read at start and on READY for STATUS
 │   ├── receiverState.ts     # Receiver life cycle state, events and effects as data, plus the schedule constants
 │   ├── receiverReducer.ts   # reduceReceiver: the pure, total life cycle machine (system, sender and command events)
 │   ├── receiverStreamReducer.ts # Stream transitions: ownership, generations, the start and stall bounds, failures
 │   ├── receiverProbeReducer.ts # Probe transitions: shared run, waiter cap, healthy-report cache, cancelling for a stream
-│   ├── receiverView.ts      # Pure projections: status line, the screen without a picture, STATUS snapshot and message
-│   ├── report.ts            # Report schema, section names, deepFreeze, cycle-safe JSON conversion
+│   ├── receiverView.ts      # Pure projections: status line, launch splash visibility, STATUS snapshot and Cast application state
+│   ├── jsonValue.ts         # Cycle-safe JSON value conversion for capability probe reports
+│   ├── report.ts            # Report schema, section names, error formatting and deepFreeze
 │   ├── reportTarget.ts      # Device label, canonical private-IPv4 report policy, ordered report URL
 │   ├── senderPresence.ts    # When the receiver closes
 │   ├── streamLiveness.ts    # Transport liveness monitor: stalled only after 5 s with no clock pong and no frame, or no frame alone when frames are due
@@ -307,15 +309,15 @@ src/
 │   ├── webcodecsDcContext.ts # DC session state record and safe decoder close
 │   ├── webcodecsDcChain.ts  # The one place that breaks and mends the chain of deltas, and owes the sender keyframe requests
 │   ├── webcodecsDcChannels.ts # 'video'/'video-u'/'clock'/'audio' DataChannels, reassembly sweep, clock pings and the liveness check
-│   ├── webcodecsDcConfig.ts # DESC handling, codec candidates, isConfigSupported, decoder (re)configuration and when a decoder lags
-│   ├── webcodecsDcDecoder.ts # VideoDecoder lifecycle, recovery from five errors without ten good seconds between them, chunk submission, and emptying a decoder that lagged
+│   ├── webcodecsDcConfig.ts # DESC handling, cached codec support probing, bidirectional HDR10/SDR (re)configuration and when a decoder lags
+│   ├── webcodecsDcDecoder.ts # VideoDecoder lifecycle, bidirectional VideoFrame colorSpace tracking, recovery, chunk submission, and emptying a decoder that lagged
 │   ├── webcodecsDcPresent.ts # Immediate/raf presentation, the 32-frame sync delay FIFO and render-failure drops
-│   ├── webcodecsDcMetrics.ts # STREAM_METRICS snapshot for webcodecs-dc
+│   ├── webcodecsDcMetrics.ts # STREAM_METRICS snapshot and bitrate sampling for webcodecs-dc
 │   └── streamEngine.ts      # Single-session coordinator with clean restart and cancellation
 ├── ui/
 │   ├── overlay.ts           # Text-only #streamOverlay HUD DOM projector (isolated from src/domain)
 │   ├── probeScreen.ts       # Probe page status, rows and version via textContent, createElement, replaceChildren & append
-│   └── screen.ts            # Receiver status line and visibility
+│   └── screen.ts            # Receiver status line, inline hero launch splash and opacity fade visibility
 ├── css/
 │   ├── dish-tokens.css      # Generated design tokens, a byte copy from dish-design; the build ships the ones screen.css uses
 │   └── screen.css           # TV-safe layout shared by both pages, every colour a token but the black behind a picture
@@ -336,6 +338,7 @@ e2e/
 ├── receiver.webcodecs-dc.spec.ts # Live WebCodecs-over-DataChannel sessions
 ├── receiver.audio.spec.ts   # Live WebCodecs Opus audio over DataChannel (mstg and webaudio)
 ├── receiver.hud.spec.ts     # Intro overlay HUD lifecycle
+├── receiver.d103-d104.spec.ts # Cold-boot 120 Hz/HDR display probing, HUD bitrate/HDR->SDR accuracy and inline hero launch splash
 ├── receiver.cast-os.spec.ts # Chrome 90 Cast OS profile without WebCodecs or MSTG
 ├── receiver.robustness.spec.ts # Status broadcasts, the 12 s start bound and a real stall and resume over a WebRTC loopback
 ├── probe.spec.ts            # Probe page delivering its report by navigation

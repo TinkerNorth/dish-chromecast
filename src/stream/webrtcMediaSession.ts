@@ -1,6 +1,6 @@
 import { isNotSupportedError } from '../domain/report';
 import { applyReceiverLatencyHint, startVideoPlayback } from './guards';
-import { createPeerIceControl, type PeerIceControl } from './peerControl';
+import { createPeerIceControl } from './peerControl';
 import type {
     ActiveStreamSession,
     StreamMediaTrackLike,
@@ -36,26 +36,6 @@ interface WebRtcTransceivers {
 interface WebRtcTrackEvent {
     readonly receiver?: StreamRtpReceiverLike;
     readonly track: StreamMediaTrackLike;
-}
-
-/**
- * Add the recvonly video transceiver and, for RTP audio, the recvonly audio
- * transceiver pinned to a 0 ms latency floor.
- * @param core - WebRTC session core.
- * @returns Transceiver pair.
- */
-function addMediaTransceivers(core: WebRtcSessionCore): WebRtcTransceivers {
-    const { pc, request } = core;
-    const video = pc.addTransceiver('video', { direction: 'recvonly' });
-    const audio =
-        request.audio && !core.useDcAudio
-            ? pc.addTransceiver('audio', { direction: 'recvonly' })
-            : null;
-    const transceivers = { audio, video };
-
-    reapplyLatencyHints(core, transceivers);
-
-    return transceivers;
 }
 
 /**
@@ -120,44 +100,6 @@ function handleRemoteTrack(
 }
 
 /**
- * Build the frozen ActiveStreamSession handle for a negotiated session.
- * @param core - WebRTC session core.
- * @param transceivers - Session transceivers.
- * @param peerControl - Offer/answer and ICE control.
- * @returns Frozen ActiveStreamSession.
- */
-function createSessionHandle(
-    core: WebRtcSessionCore,
-    transceivers: WebRtcTransceivers,
-    peerControl: PeerIceControl
-): ActiveStreamSession {
-    return Object.freeze({
-        addIceCandidate: peerControl.addIceCandidate,
-        applyAnswer: async (answerSdp: string): Promise<void> => {
-            await peerControl.applyAnswer(answerSdp);
-            reapplyLatencyHints(core, transceivers);
-        },
-        getMetrics: async (): Promise<StreamMetricsSnapshot> =>
-            collectWebRtcMediaMetrics(core),
-        sessionId: core.request.sessionId,
-        setSyncDelay: (nextDelayMs: number): void => {
-            if (core.state.stopped) {
-                return;
-            }
-
-            core.state.videoSyncDelayMs = nextDelayMs;
-            applyReceiverLatencyHint(
-                transceivers.video.receiver,
-                effectiveVideoHintMs(core)
-            );
-        },
-        stop: (): void => {
-            stopWebRtcSession(core);
-        }
-    });
-}
-
-/**
  * Wire transceivers, connection health, DataChannels, track handling,
  * rVFC/rAF loops and ICE control, then create and apply the local SDP offer.
  * @param core - WebRTC session core.
@@ -167,8 +109,14 @@ async function negotiateWebRtcSession(
     core: WebRtcSessionCore
 ): Promise<StartedStreamSession> {
     const { pc, request } = core;
-    const transceivers = addMediaTransceivers(core);
+    const video = pc.addTransceiver('video', { direction: 'recvonly' });
+    const audio =
+        request.audio && !core.useDcAudio
+            ? pc.addTransceiver('audio', { direction: 'recvonly' })
+            : null;
+    const transceivers: WebRtcTransceivers = { audio, video };
 
+    reapplyLatencyHints(core, transceivers);
     core.health.watchPeer(pc);
     attachSessionChannels(core);
     pc.ontrack = (event): void => {
@@ -194,7 +142,30 @@ async function negotiateWebRtcSession(
 
     return Object.freeze({
         offer: Object.freeze({ sdp, sessionId: request.sessionId }),
-        session: createSessionHandle(core, transceivers, peerControl)
+        session: Object.freeze({
+            addIceCandidate: peerControl.addIceCandidate,
+            applyAnswer: async (answerSdp: string): Promise<void> => {
+                await peerControl.applyAnswer(answerSdp);
+                reapplyLatencyHints(core, transceivers);
+            },
+            getMetrics: async (): Promise<StreamMetricsSnapshot> =>
+                collectWebRtcMediaMetrics(core),
+            sessionId: request.sessionId,
+            setSyncDelay: (nextDelayMs: number): void => {
+                if (core.state.stopped) {
+                    return;
+                }
+
+                core.state.videoSyncDelayMs = nextDelayMs;
+                applyReceiverLatencyHint(
+                    transceivers.video.receiver,
+                    effectiveVideoHintMs(core)
+                );
+            },
+            stop: (): void => {
+                stopWebRtcSession(core);
+            }
+        })
     });
 }
 

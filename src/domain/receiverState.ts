@@ -1,6 +1,7 @@
 import type {
     CaptureStrategy,
     IncomingCommand,
+    LaunchAppMetadata,
     OutgoingMessage,
     StreamFailure,
     StreamHealth,
@@ -51,6 +52,8 @@ export interface StreamSessionState {
 export interface ReceiverState {
     readonly cachedReport: CapabilityReport | null;
     readonly generation: number;
+    readonly launchApp: LaunchAppMetadata | null;
+    readonly launchAppSenderId: string | null;
     readonly lifecycle: ReceiverLifecycle;
     readonly probe: 'idle' | 'running';
     readonly probeWaiters: readonly ProbeWaiter[];
@@ -84,10 +87,10 @@ export type ReceiverSystemEvent =
       }
     | {
           readonly type:
-              | 'LeaveGraceElapsed'
-              | 'SenderConnected'
-              | 'ShutdownRequested'
-              | 'Started';
+              'LeaveGraceElapsed' | 'SenderConnected' | 'ShutdownRequested';
+      }
+    | {
+          readonly type: 'Started';
       };
 
 /** Events raised by a probe run or a stream session. */
@@ -122,25 +125,6 @@ export type ReceiverWorkEvent =
 
 export type ReceiverEvent = ReceiverSystemEvent | ReceiverWorkEvent;
 
-const WORK_EVENT_TYPES: Readonly<Record<ReceiverWorkEvent['type'], true>> = {
-    ProbeFailed: true,
-    ProbeSucceeded: true,
-    StreamHealthChanged: true,
-    StreamRendering: true,
-    StreamStallTimedOut: true,
-    StreamStartFailed: true,
-    StreamStartTimedOut: true
-};
-
-/**
- * Tell a probe or stream event from one about the receiver and its senders.
- * @param event - Any receiver event.
- * @returns True for a probe or stream event.
- */
-export function isWorkEvent(event: ReceiverEvent): event is ReceiverWorkEvent {
-    return event.type in WORK_EVENT_TYPES;
-}
-
 /** Effects on the Cast runtime, the timers, the probe and the listeners. */
 export type ReceiverCoreEffect =
     | {
@@ -164,11 +148,13 @@ export type ReceiverCoreEffect =
           readonly type: 'Send';
       }
     | {
-          readonly type:
-              | 'CancelProbe'
-              | 'ReleaseListeners'
-              | 'StartProbe'
-              | 'StopApplication';
+          readonly type: 'CancelProbe';
+      }
+    | {
+          readonly type: 'ReleaseListeners';
+      }
+    | {
+          readonly type: 'StartProbe' | 'StopApplication';
       };
 
 /** Effects on the stream engine and the HUD. */
@@ -223,30 +209,6 @@ export type ReceiverStreamEffect =
 
 export type ReceiverEffect = ReceiverCoreEffect | ReceiverStreamEffect;
 
-const STREAM_EFFECT_TYPES: Readonly<
-    Record<ReceiverStreamEffect['type'], true>
-> = {
-    AddIceCandidate: true,
-    ApplyAnswer: true,
-    ReplyMetrics: true,
-    SetSyncDelay: true,
-    StartOverlay: true,
-    StartStream: true,
-    StopOverlay: true,
-    StopStream: true
-};
-
-/**
- * Tell a stream engine or HUD effect from the rest.
- * @param effect - Any receiver effect.
- * @returns True for a stream effect.
- */
-export function isStreamEffect(
-    effect: ReceiverEffect
-): effect is ReceiverStreamEffect {
-    return effect.type in STREAM_EFFECT_TYPES;
-}
-
 export interface Reduction {
     readonly effects: readonly ReceiverEffect[];
     readonly state: ReceiverState;
@@ -254,7 +216,13 @@ export interface Reduction {
 
 export const NO_WAITERS: readonly ProbeWaiter[] = Object.freeze([]);
 
+export const NO_LAUNCH_APP = Object.freeze({
+    launchApp: null,
+    launchAppSenderId: null
+});
+
 export const INITIAL_RECEIVER_STATE: ReceiverState = Object.freeze({
+    ...NO_LAUNCH_APP,
     cachedReport: null,
     generation: 0,
     lifecycle: 'created',

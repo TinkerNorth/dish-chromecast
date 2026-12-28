@@ -1,6 +1,10 @@
 import { parseMetaChannelMessage } from '../domain/webrtcStats';
-import { dispatchDhwaAudioData } from './audioRenderers';
-import { takeRemoteChannels } from './peerControl';
+import { attachAudioDataChannel } from './audioRenderers';
+import {
+    runWhenChannelOpen,
+    takeRemoteChannels,
+    UNORDERED_CHANNEL_INIT
+} from './peerControl';
 import { FRAME_CHECK_INTERVAL_MS } from './sessionHealth';
 import type { StreamDataChannelLike } from './types';
 import type { WebRtcSessionCore } from './webrtcSessionCore';
@@ -149,34 +153,9 @@ function attachMetaChannel(
         handleMetaMessage(core, event.data);
     };
 
-    if (channel.readyState === 'open') {
+    runWhenChannelOpen(channel, () => {
         startMetaPings(core, channel);
-    } else {
-        channel.onopen = (): void => {
-            startMetaPings(core, channel);
-        };
-    }
-}
-
-/**
- * Track a binary audio channel and route its messages to the audio pipeline.
- * @param core - WebRTC session core.
- * @param channel - Local or remote audio DataChannel.
- */
-function attachAudioChannel(
-    core: WebRtcSessionCore,
-    channel: StreamDataChannelLike
-): void {
-    core.channels.add(channel);
-    channel.binaryType = 'arraybuffer';
-    channel.onmessage = (event): void => {
-        dispatchDhwaAudioData(
-            core.state.stopped,
-            core.state.audioPipeline,
-            core.scope.performance,
-            event.data
-        );
-    };
+    });
 }
 
 /**
@@ -190,15 +169,20 @@ export function attachSessionChannels(core: WebRtcSessionCore): void {
         attachMetaChannel(core, channel);
     };
     const attachAudio = (channel: StreamDataChannelLike): void => {
-        attachAudioChannel(core, channel);
+        attachAudioDataChannel(
+            core.channels,
+            channel,
+            () => core.state.stopped,
+            () => core.state.audioPipeline,
+            core.scope.performance
+        );
     };
     const remote = new Map([['meta', attachMeta]]);
-    const unordered = { maxRetransmits: 0, ordered: false };
 
-    attachMeta(pc.createDataChannel('meta', unordered));
+    attachMeta(pc.createDataChannel('meta', UNORDERED_CHANNEL_INIT));
 
     if (core.useDcAudio) {
-        attachAudio(pc.createDataChannel('audio', unordered));
+        attachAudio(pc.createDataChannel('audio', UNORDERED_CHANNEL_INIT));
         remote.set('audio', attachAudio);
     }
 

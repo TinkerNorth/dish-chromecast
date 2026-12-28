@@ -3,11 +3,11 @@ import type {
     WebGpuAdapterInfo
 } from '../domain/protocol';
 import {
+    createMstgPump,
     isCanvas2dContext,
     isGpuLike,
     isMediaStreamCtor,
     isMstgCtor,
-    isMstgWriterSaturated,
     isWebGl2Context,
     isWebGpuContext,
     readRenderAttachmentUsage,
@@ -30,16 +30,16 @@ import type {
 } from './types';
 
 const WEBGL2_VERT = `#version 300 es
-out vec2 vUv;void main(){vec2 a[3]=vec2[3](vec2(-1.,-1.),vec2(3.,-1.),vec2(-1.,3.));vec2 p=a[gl_VertexID];vUv=vec2((p.x+1.)*.5,1.-(p.y+1.)*.5);gl_Position=vec4(p,0.,1.);}`;
+out vec2 v;void main(){vec2 a[3]=vec2[3](vec2(-1.),vec2(3.,-1.),vec2(-1.,3.));vec2 p=a[gl_VertexID];v=vec2(p.x*.5+.5,.5-p.y*.5);gl_Position=vec4(p,0.,1.);}`;
 
 const WEBGL2_FRAG = `#version 300 es
-precision mediump float;in vec2 vUv;uniform sampler2D uTex;out vec4 fragColor;void main(){fragColor=texture(uTex,vUv);}`;
+precision mediump float;in vec2 v;uniform sampler2D u;out vec4 c;void main(){c=texture(u,v);}`;
 
 const WEBGPU_SHADER =
-    'struct V{@builtin(position) p:vec4<f32>,@location(0) u:vec2<f32>};' +
-    '@vertex fn vsMain(@builtin(vertex_index) i:u32)->V{var a=array<vec2<f32>,3>(vec2<f32>(-1.0,-1.0),vec2<f32>(3.0,-1.0),vec2<f32>(-1.0,3.0));let p=a[i];return V(vec4<f32>(p,0.0,1.0),vec2<f32>((p.x+1.0)*0.5,1.0-(p.y+1.0)*0.5));}' +
-    '@group(0) @binding(0) var s:sampler;@group(0) @binding(1) var t:texture_external;' +
-    '@fragment fn fsMain(v:V)->@location(0) vec4<f32>{return textureSampleBaseClampToEdge(t,s,v.u);}';
+    'alias f2=vec2<f32>;struct V{@builtin(position) p:vec4<f32>,@location(0) u:f2};' +
+    '@vertex fn v(@builtin(vertex_index) i:u32)->V{var a=array<f2,3>(f2(-1,-1),f2(3,-1),f2(-1,3));let p=a[i];return V(vec4<f32>(p,0,1),f2((p.x+1)*0.5,1-(p.y+1)*0.5));}' +
+    '@group(0)@binding(0)var s:sampler;@group(0)@binding(1)var t:texture_external;' +
+    '@fragment fn f(i:V)->@location(0)vec4<f32>{return textureSampleBaseClampToEdge(t,s,i.u);}';
 
 const WEBGPU_CLEAR_COLOR = Object.freeze({ a: 1, b: 0, g: 0, r: 0 });
 
@@ -268,7 +268,7 @@ function createWebGl2Renderer(canvas: StreamCanvasHandle): StreamFrameRenderer {
     rawGl.useProgram(program);
     rawGl.bindVertexArray(vao);
     configureWebGl2Texture(rawGl, texture);
-    rawGl.uniform1i(rawGl.getUniformLocation(program, 'uTex'), 0);
+    rawGl.uniform1i(rawGl.getUniformLocation(program, 'u'), 0);
 
     return Object.freeze({
         destroy: (): void => {
@@ -320,50 +320,13 @@ function createWebGl2Renderer(canvas: StreamCanvasHandle): StreamFrameRenderer {
 }
 
 /**
- * Build the fullscreen-triangle WebGPU pipeline and linear sampler for a
- * canvas format.
- * @param device - WebGPU device.
- * @param format - Preferred canvas texture format.
- * @returns Pipeline, bind group layout and linear sampler.
- */
-function createWebGpuPipeline(
-    device: StreamGpuDeviceLike,
-    format: string
-): {
-    readonly bindGroupLayout: unknown;
-    readonly pipeline: ReturnType<StreamGpuDeviceLike['createRenderPipeline']>;
-    readonly sampler: unknown;
-} {
-    const shaderModule = device.createShaderModule({ code: WEBGPU_SHADER });
-    const pipeline = device.createRenderPipeline({
-        fragment: {
-            entryPoint: 'fsMain',
-            module: shaderModule,
-            targets: [{ format }]
-        },
-        layout: 'auto',
-        primitive: { topology: 'triangle-list' },
-        vertex: { entryPoint: 'vsMain', module: shaderModule }
-    });
-
-    return {
-        bindGroupLayout: pipeline.getBindGroupLayout(0),
-        pipeline,
-        sampler: device.createSampler({
-            magFilter: 'linear',
-            minFilter: 'linear'
-        })
-    };
-}
-
-/**
- * Build the WebGPU renderer on a mounted canvas.
- * @param gpu - The browser's WebGPU entry point.
- * @param usage - Texture usage of the canvas.
- * @param device - WebGPU device, owned by the renderer from here on.
- * @param canvas - Mounted canvas.
- * @param webgpuAdapter - WebGPU adapter metadata.
- * @returns Frozen StreamFrameRenderer.
+ * Configure a WebGPU canvas context and build the external-texture video renderer.
+ * @param gpu - WebGPU interface providing the preferred canvas format.
+ * @param usage - Texture usage flag for render attachments.
+ * @param device - Active WebGPU device.
+ * @param canvas - Mounted stage canvas handle.
+ * @param webgpuAdapter - Adapter metadata for telemetry, or null.
+ * @returns Frozen StreamFrameRenderer backed by WebGPU.
  */
 function buildWebGpuRenderer(
     gpu: StreamGpuLike,
@@ -383,10 +346,21 @@ function buildWebGpuRenderer(
 
     rawContext.configure(canvasConfig);
 
-    const { bindGroupLayout, pipeline, sampler } = createWebGpuPipeline(
-        device,
-        format
-    );
+    const shaderModule = device.createShaderModule({ code: WEBGPU_SHADER });
+    const pipeline = device.createRenderPipeline({
+        fragment: {
+            entryPoint: 'f',
+            module: shaderModule,
+            targets: [{ format }]
+        },
+        layout: 'auto',
+        primitive: { topology: 'triangle-list' },
+        vertex: { entryPoint: 'v', module: shaderModule }
+    });
+    const sampler = device.createSampler({
+        magFilter: 'linear',
+        minFilter: 'linear'
+    });
     const extTexDesc: { source: StreamVideoFrameLike | null } = {
         source: null
     };
@@ -396,7 +370,7 @@ function buildWebGpuRenderer(
     };
     const bindGroupDesc = {
         entries: [{ binding: 0, resource: sampler }, extTexEntry],
-        layout: bindGroupLayout
+        layout: pipeline.getBindGroupLayout(0)
     };
     const colorAttachment: {
         readonly clearValue: typeof WEBGPU_CLEAR_COLOR;
@@ -534,14 +508,12 @@ function createMstgRenderer(
 
     const generator = new scope.MediaStreamTrackGenerator({ kind: 'video' });
     const writer = generator.writable.getWriter();
+    const pump = createMstgPump(writer);
     const stream = new scope.MediaStream([generator]);
     const video = stage.mountVideo(true);
 
     let destroyed = false;
-    let dropped = 0;
     let hasPicture = false;
-    let inFlightWrites = 0;
-    let written = 0;
 
     video.setSrcObject(stream);
     void startVideoPlayback(video, () => destroyed, onPlayError);
@@ -549,20 +521,6 @@ function createMstgRenderer(
     video.onFirstPicture(() => {
         hasPicture = true;
     });
-
-    const writeMstgFrame = async (
-        clone: StreamVideoFrameLike
-    ): Promise<void> => {
-        try {
-            await writer.write(clone);
-            written += 1;
-        } catch {
-            clone.close();
-            dropped += 1;
-        } finally {
-            inFlightWrites -= 1;
-        }
-    };
 
     return Object.freeze({
         destroy: (): void => {
@@ -574,6 +532,8 @@ function createMstgRenderer(
             stopMstgMedia(writer, generator, video);
         },
         drawnCount: (): number => {
+            const written = pump.written();
+
             if (!hasPicture || written === 0) {
                 return 0;
             }
@@ -582,25 +542,14 @@ function createMstgRenderer(
 
             return total > 0 ? total : written;
         },
-        droppedCount: (): number => dropped,
+        droppedCount: pump.dropped,
         getPlaybackQuality: (): VideoPlaybackQualityLike | null =>
             video.getPlaybackQuality(),
         kind: 'mstg',
         render: (frame: StreamVideoFrameLike): void => {
-            if (destroyed) {
-                return;
+            if (!destroyed) {
+                pump.push(frame);
             }
-
-            if (isMstgWriterSaturated(writer, inFlightWrites)) {
-                dropped += 1;
-
-                return;
-            }
-
-            const clone = frame.clone();
-
-            inFlightWrites += 1;
-            void writeMstgFrame(clone);
         },
         webgpuAdapter: null
     });
@@ -619,15 +568,10 @@ function createAutoRenderer(
     stage: StreamStagePort,
     onPlayError?: (error: unknown) => void
 ): StreamFrameRenderer {
-    if (
-        isMstgCtor(scope.MediaStreamTrackGenerator) &&
-        isMediaStreamCtor(scope.MediaStream)
-    ) {
-        try {
-            return createMstgRenderer(scope, stage, onPlayError);
-        } catch {
-            // Fall through to WebGL2 when video MSTG initialization fails.
-        }
+    try {
+        return createMstgRenderer(scope, stage, onPlayError);
+    } catch {
+        // Fall through to WebGL2 when video MSTG is unavailable or fails.
     }
 
     try {
@@ -653,21 +597,16 @@ export async function createWebCodecsRenderer(
     stage: StreamStagePort,
     onPlayError?: (error: unknown) => void
 ): Promise<StreamFrameRenderer> {
-    if (kind === 'auto') {
-        return createAutoRenderer(scope, stage, onPlayError);
+    switch (kind) {
+        case 'auto':
+            return createAutoRenderer(scope, stage, onPlayError);
+        case '2d':
+            return onCanvas(stage, create2dRenderer);
+        case 'webgl2':
+            return onCanvas(stage, createWebGl2Renderer);
+        case 'webgpu':
+            return createWebGpuRenderer(scope, stage);
+        case 'mstg':
+            return createMstgRenderer(scope, stage, onPlayError);
     }
-
-    if (kind === '2d') {
-        return onCanvas(stage, create2dRenderer);
-    }
-
-    if (kind === 'webgl2') {
-        return onCanvas(stage, createWebGl2Renderer);
-    }
-
-    if (kind === 'webgpu') {
-        return createWebGpuRenderer(scope, stage);
-    }
-
-    return createMstgRenderer(scope, stage, onPlayError);
 }

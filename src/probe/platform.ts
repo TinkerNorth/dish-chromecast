@@ -1,26 +1,20 @@
-import {
-    describeError,
-    expectDefined,
-    toJsonValue,
-    type JsonValue
-} from '../domain/report';
+import { toJsonValue } from '../domain/jsonValue';
+import { describeError, expectDefined, type JsonValue } from '../domain/report';
+import { roundFixed } from '../domain/rollingStats';
 import {
     hasMethod,
     isCanvas,
     isCanvas2d,
     isGlContext,
+    type CanvasLike,
     type GlContextLike
 } from './guards';
 import type { AudioContextLike, ProbeCancelSignal, ProbeScope } from './types';
 
-const USER_AGENT_HINTS = [
-    'architecture',
-    'bitness',
-    'fullVersionList',
-    'model',
-    'platform',
-    'platformVersion'
-] as const;
+const USER_AGENT_HINTS =
+    'architecture bitness fullVersionList model platform platformVersion'.split(
+        ' '
+    );
 
 const UNMASKED_VENDOR_WEBGL = 0x9245;
 const UNMASKED_RENDERER_WEBGL = 0x9246;
@@ -43,18 +37,7 @@ function isLoseContextExtension(value: unknown): value is LoseContextExtension {
     return hasMethod(value, 'loseContext');
 }
 
-/**
- * Round a number to a fixed count of decimals, normalising negative zero to 0.
- * @param value - Number to round.
- * @param decimals - Decimals to keep.
- * @returns The rounded number.
- */
-export function roundTo(value: number, decimals: number): number {
-    const scale = 10 ** decimals;
-    const rounded = Math.round(value * scale) / scale;
-
-    return rounded === 0 ? 0 : rounded;
-}
+export { roundFixed as roundTo };
 
 /**
  * Wait for a number of milliseconds on the scope's timer, clearing the timer
@@ -110,10 +93,7 @@ export async function collectIdentity(scope: ProbeScope): Promise<JsonValue> {
         userAgent: navigator.userAgent
     };
 
-    if (
-        userAgentData !== undefined &&
-        typeof userAgentData.getHighEntropyValues === 'function'
-    ) {
+    if (typeof userAgentData?.getHighEntropyValues === 'function') {
         try {
             identity['highEntropy'] = toJsonValue(
                 await userAgentData.getHighEntropyValues([...USER_AGENT_HINTS])
@@ -134,15 +114,23 @@ export async function collectIdentity(scope: ProbeScope): Promise<JsonValue> {
  */
 export function collectScreen(scope: ProbeScope): JsonValue {
     const { matchMedia } = scope;
-    const display: JsonValue =
-        matchMedia === undefined
-            ? null
-            : {
-                  hdr: matchMedia('(dynamic-range: high)').matches,
-                  p3: matchMedia('(color-gamut: p3)').matches,
-                  rec2020: matchMedia('(color-gamut: rec2020)').matches,
-                  videoHdr: matchMedia('(video-dynamic-range: high)').matches
-              };
+    let display: JsonValue = null;
+
+    if (matchMedia !== undefined) {
+        const mm = (query: string): boolean => matchMedia(query).matches;
+        const hdr = mm('(dynamic-range: high)');
+        const p3 = mm('(color-gamut: p3)');
+        const rec2020 = mm('(color-gamut: rec2020)');
+        const videoHdr = mm('(video-dynamic-range: high)');
+
+        display = {
+            hdr,
+            hdr10: videoHdr && rec2020,
+            p3,
+            rec2020,
+            videoHdr
+        };
+    }
 
     return {
         colorDepth: scope.screen.colorDepth,
@@ -177,28 +165,23 @@ export function summarizeFrameStamps(stamps: readonly number[]): JsonValue {
 
     gaps.sort((left, right) => left - right);
 
-    const first = expectDefined(stamps[0], 'first frame stamp');
-    const last = expectDefined(stamps[stamps.length - 1], 'last frame stamp');
-    const spanMs = last - first;
+    const at = (list: readonly number[], index: number): number =>
+        expectDefined(list[index], 'stamp');
+    const spanMs = at(stamps, stamps.length - 1) - at(stamps, 0);
     const middle = Math.floor(gaps.length / 2);
-    const upperMedian = expectDefined(gaps[middle], 'median frame gap');
+    const upperMedian = at(gaps, middle);
     const median =
         gaps.length % 2 === 1
             ? upperMedian
-            : (expectDefined(gaps[middle - 1], 'lower median frame gap') +
-                  upperMedian) /
-              2;
+            : (at(gaps, middle - 1) + upperMedian) / 2;
     const p95Index = Math.max(0, Math.ceil(0.95 * gaps.length) - 1);
 
     return {
-        fps: spanMs > 0 ? roundTo((gaps.length * 1000) / spanMs, 1) : null,
+        fps: spanMs > 0 ? roundFixed((gaps.length * 1000) / spanMs, 1) : null,
         frames: stamps.length,
-        gapMaxMs: roundTo(
-            expectDefined(gaps[gaps.length - 1], 'maximum frame gap'),
-            2
-        ),
-        gapP50Ms: roundTo(median, 2),
-        gapP95Ms: roundTo(expectDefined(gaps[p95Index], 'p95 frame gap'), 2)
+        gapMaxMs: roundFixed(at(gaps, gaps.length - 1), 2),
+        gapP50Ms: roundFixed(median, 2),
+        gapP95Ms: roundFixed(at(gaps, p95Index), 2)
     };
 }
 
@@ -256,15 +239,32 @@ export async function measureFrameRate(
 }
 
 /**
- * Release a temporary WebGL context so repeated probe runs do not exhaust the
- * browser's active context limit.
- * @param context - Active WebGL context.
+ * Run a callback against a temporary 1x1 canvas, zeroing its backing store in
+ * finally so GPU/DOM memory is never leaked.
+ * @param scope - Browser scope.
+ * @param fallback - Value returned when canvas creation fails.
+ * @param run - Callback using the sized temporary canvas.
+ * @returns Callback result or fallback.
  */
-function releaseGlContext(context: GlContextLike): void {
-    const extension = context.getExtension('WEBGL_lose_context');
+function withTempCanvas<T>(
+    scope: ProbeScope,
+    fallback: T,
+    run: (canvas: CanvasLike) => T
+): T {
+    const canvas = scope.document.createElement('canvas');
 
-    if (isLoseContextExtension(extension)) {
-        extension.loseContext();
+    if (!isCanvas(canvas)) {
+        return fallback;
+    }
+
+    canvas.width = 1;
+    canvas.height = 1;
+
+    try {
+        return run(canvas);
+    } finally {
+        canvas.width = 0;
+        canvas.height = 0;
     }
 }
 
@@ -276,55 +276,48 @@ function releaseGlContext(context: GlContextLike): void {
  * @returns WebGL version, GPU names, limits and compressed texture flags, or available false.
  */
 export function collectWebGl(scope: ProbeScope): JsonValue {
-    const canvas = scope.document.createElement('canvas');
+    return withTempCanvas<JsonValue>(scope, { available: false }, (canvas) => {
+        let context: GlContextLike | null = null;
 
-    if (!isCanvas(canvas)) {
-        return { available: false };
-    }
+        try {
+            const webgl2 = canvas.getContext('webgl2', WEBGL_CONTEXT_OPTIONS);
+            const candidate = isGlContext(webgl2)
+                ? webgl2
+                : canvas.getContext('webgl', WEBGL_CONTEXT_OPTIONS);
 
-    canvas.width = 1;
-    canvas.height = 1;
+            if (!isGlContext(candidate)) {
+                return { available: false };
+            }
 
-    let context: GlContextLike | null = null;
+            context = candidate;
 
-    try {
-        const webgl2 = canvas.getContext('webgl2', WEBGL_CONTEXT_OPTIONS);
-        const candidate = isGlContext(webgl2)
-            ? webgl2
-            : canvas.getContext('webgl', WEBGL_CONTEXT_OPTIONS);
+            const hasExt = (name: string): boolean =>
+                candidate.getExtension(name) !== null;
+            const param = (id: number): JsonValue =>
+                toJsonValue(candidate.getParameter(id));
+            const compressed = 'WEBGL_compressed_texture_';
+            const debug = hasExt('WEBGL_debug_renderer_info');
 
-        if (!isGlContext(candidate)) {
-            return { available: false };
+            return {
+                astc: hasExt(`${compressed}astc`),
+                available: true,
+                maxTextureSize: param(candidate.MAX_TEXTURE_SIZE),
+                renderer: param(
+                    debug ? UNMASKED_RENDERER_WEBGL : candidate.RENDERER
+                ),
+                s3tc: hasExt(`${compressed}s3tc`),
+                vendor: param(debug ? UNMASKED_VENDOR_WEBGL : candidate.VENDOR),
+                version: param(candidate.VERSION),
+                webgl2: candidate === webgl2
+            };
+        } finally {
+            const extension = context?.getExtension('WEBGL_lose_context');
+
+            if (isLoseContextExtension(extension)) {
+                extension.loseContext();
+            }
         }
-
-        context = candidate;
-
-        const hasExt = (name: string): boolean =>
-            candidate.getExtension(name) !== null;
-        const param = (id: number): JsonValue =>
-            toJsonValue(candidate.getParameter(id));
-        const debug = hasExt('WEBGL_debug_renderer_info');
-
-        return {
-            astc: hasExt('WEBGL_compressed_texture_astc'),
-            available: true,
-            maxTextureSize: param(candidate.MAX_TEXTURE_SIZE),
-            renderer: param(
-                debug ? UNMASKED_RENDERER_WEBGL : candidate.RENDERER
-            ),
-            s3tc: hasExt('WEBGL_compressed_texture_s3tc'),
-            vendor: param(debug ? UNMASKED_VENDOR_WEBGL : candidate.VENDOR),
-            version: param(candidate.VERSION),
-            webgl2: candidate === webgl2
-        };
-    } finally {
-        if (context !== null) {
-            releaseGlContext(context);
-        }
-
-        canvas.width = 0;
-        canvas.height = 0;
-    }
+    });
 }
 
 /**
@@ -334,7 +327,7 @@ export function collectWebGl(scope: ProbeScope): JsonValue {
  */
 function toMs(seconds: number | undefined): number | null {
     return typeof seconds === 'number' && Number.isFinite(seconds)
-        ? roundTo(seconds * 1000, 1)
+        ? roundFixed(seconds * 1000, 1)
         : null;
 }
 
@@ -344,14 +337,44 @@ export interface AudioTiming {
 }
 
 /**
- * Start an audio context and say so.
- * @param context - The audio context.
- * @returns Null once it started.
+ * Race an async operation against a bounded timer and optional cancellation
+ * signal, cleaning up timer and cancel subscriptions in finally.
+ * @param scope - Browser scope, for its timer.
+ * @param work - Async operation to race.
+ * @param waitMs - Timeout in milliseconds.
+ * @param onTimeout - Value resolved when waitMs elapses first.
+ * @param onCancel - Value resolved when signal fires first.
+ * @param signal - Optional cancellation signal.
+ * @returns Operation result, timeout value or cancel value.
  */
-async function resumed(context: AudioContextLike): Promise<null> {
-    await context.resume();
+async function raceBounded<T>(
+    scope: ProbeScope,
+    work: Promise<T>,
+    waitMs: number,
+    onTimeout: T,
+    onCancel: T,
+    signal?: ProbeCancelSignal
+): Promise<T> {
+    let timerId = 0;
+    let unsubscribe: (() => void) | undefined;
+    const gaveUp = new Promise<T>((resolve) => {
+        timerId = scope.setTimeout(() => {
+            resolve(onTimeout);
+        }, waitMs);
 
-    return null;
+        if (signal !== undefined) {
+            unsubscribe = signal.onCancel(() => {
+                resolve(onCancel);
+            });
+        }
+    });
+
+    try {
+        return await Promise.race([work, gaveUp]);
+    } finally {
+        unsubscribe?.();
+        scope.clearTimeout(timerId);
+    }
 }
 
 /**
@@ -374,32 +397,21 @@ async function tryResume(
         return 'cancelled';
     }
 
-    let timerId = 0;
-    const unsubscribers: (() => void)[] = [];
-    const gaveUp = new Promise<string>((resolve) => {
-        timerId = scope.setTimeout(() => {
-            resolve(`did not start within ${String(waitMs)} ms`);
-        }, waitMs);
-
-        if (signal !== undefined) {
-            unsubscribers.push(
-                signal.onCancel(() => {
-                    resolve('cancelled');
-                })
-            );
-        }
-    });
-
     try {
-        return await Promise.race([resumed(context), gaveUp]);
+        return await raceBounded<string | null>(
+            scope,
+            (async (): Promise<null> => {
+                await context.resume();
+
+                return null;
+            })(),
+            waitMs,
+            `did not start within ${waitMs} ms`,
+            'cancelled',
+            signal
+        );
     } catch (error) {
         return describeError(error);
-    } finally {
-        for (const unsubscribe of unsubscribers) {
-            unsubscribe();
-        }
-
-        scope.clearTimeout(timerId);
     }
 }
 
@@ -416,17 +428,10 @@ async function safeClose(
     context: AudioContextLike,
     waitMs: number
 ): Promise<void> {
-    let timerId = 0;
-    const gaveUp = new Promise<void>((resolve) => {
-        timerId = scope.setTimeout(resolve, waitMs);
-    });
-
     try {
-        await Promise.race([context.close(), gaveUp]);
+        await raceBounded(scope, context.close(), waitMs, undefined, undefined);
     } catch {
-        return;
-    } finally {
-        scope.clearTimeout(timerId);
+        // Ignore close errors during probe teardown.
     }
 }
 
@@ -487,26 +492,14 @@ export async function collectAudio(
  */
 function lowLatencyCanvas(scope: ProbeScope): boolean {
     try {
-        const canvas = scope.document.createElement('canvas');
-
-        if (!isCanvas(canvas)) {
-            return false;
-        }
-
-        canvas.width = 1;
-        canvas.height = 1;
-
-        try {
+        return withTempCanvas(scope, false, (canvas) => {
             const context = canvas.getContext('2d', { desynchronized: true });
 
             return (
                 isCanvas2d(context) &&
                 context.getContextAttributes()?.desynchronized === true
             );
-        } finally {
-            canvas.width = 0;
-            canvas.height = 0;
-        }
+        });
     } catch {
         return false;
     }

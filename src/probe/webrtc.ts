@@ -13,39 +13,6 @@ function hasProperty(target: unknown, property: string): boolean {
 }
 
 /**
- * Name an audio codec with its channel count when it has one.
- * @param codec - Codec from RTCRtpReceiver.getCapabilities.
- * @returns For example audio/opus/2.
- */
-function audioCodecName(codec: RtpCodecLike): string {
-    return codec.channels === undefined
-        ? codec.mimeType
-        : `${codec.mimeType}/${String(codec.channels)}`;
-}
-
-/**
- * Collect unique, non-empty H.264 SDP format parameter lines from video codecs,
- * matching the MIME type case-insensitively.
- * @param codecs - Video codecs from RTCRtpReceiver.getCapabilities.
- * @returns Deduplicated non-empty sdpFmtpLine strings.
- */
-function h264ProfilesFrom(codecs: readonly RtpCodecLike[]): string[] {
-    const profiles = new Set<string>();
-
-    for (const codec of codecs) {
-        if (
-            codec.mimeType.toLowerCase() === 'video/h264' &&
-            codec.sdpFmtpLine !== undefined &&
-            codec.sdpFmtpLine !== ''
-        ) {
-            profiles.add(codec.sdpFmtpLine);
-        }
-    }
-
-    return [...profiles];
-}
-
-/**
  * Collect what a WebRTC receiver on this device can take.
  * @param scope - Browser scope.
  * @returns Codecs, H.264 profiles and the receiver's latency controls, or available false.
@@ -65,13 +32,33 @@ export function collectWebRtc(scope: ProbeScope): JsonValue {
         audioCodecs = receiver.getCapabilities('audio')?.codecs ?? [];
     }
 
+    const profiles = new Set<string>();
+
+    for (const codec of videoCodecs) {
+        if (
+            codec.mimeType.toLowerCase() === 'video/h264' &&
+            codec.sdpFmtpLine !== undefined &&
+            codec.sdpFmtpLine !== ''
+        ) {
+            profiles.add(codec.sdpFmtpLine);
+        }
+    }
+
     const prototype = receiver.prototype;
 
     return {
-        audioCodecs: [...new Set(audioCodecs.map(audioCodecName))],
+        audioCodecs: [
+            ...new Set(
+                audioCodecs.map((codec) =>
+                    codec.channels === undefined
+                        ? codec.mimeType
+                        : `${codec.mimeType}/${String(codec.channels)}`
+                )
+            )
+        ],
         available: true,
         encodedStreams: hasProperty(prototype, 'createEncodedStreams'),
-        h264Profiles: h264ProfilesFrom(videoCodecs),
+        h264Profiles: [...profiles],
         jitterBufferTarget: hasProperty(prototype, 'jitterBufferTarget'),
         playoutDelayHint: hasProperty(prototype, 'playoutDelayHint'),
         scriptTransform: scope.RTCRtpScriptTransform !== undefined,

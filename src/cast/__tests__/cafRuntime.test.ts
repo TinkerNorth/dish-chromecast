@@ -4,6 +4,8 @@ import {
     createCafRuntime,
     readCaf4kSupport,
     readCafHdr10Support,
+    readCafHdrFormats,
+    readCafMaxRefreshRateHz,
     readDisconnectKind
 } from '../cafRuntime';
 import type {
@@ -735,5 +737,141 @@ describe('readCafHdr10Support', () => {
             ['video/mp4; eotf=smpte2084', 'hev1.2.4.L153.B0'],
             ['video/mp4; eotf=smpte2084', 'hvc1.2.4.L153.B0']
         ]);
+    });
+});
+
+describe('readCafMaxRefreshRateHz and readCafHdrFormats', () => {
+    test('probes 120/60/30 Hz across 4K and 1080p modes and falls back to 60 Hz', () => {
+        const base = createFakeCaf();
+
+        const makeNativeCaf = (
+            canDisplayType: (
+                mime: string,
+                codec?: string,
+                width?: number,
+                height?: number,
+                framerate?: number
+            ) => boolean
+        ): CafGlobal => {
+            const caf: CafGlobal = {
+                framework: {
+                    ...base.caf.framework,
+                    CastReceiverContext: {
+                        getInstance: () => ({
+                            ...base.caf.framework.CastReceiverContext.getInstance(),
+                            canDisplayType
+                        })
+                    }
+                }
+            };
+
+            Reflect.set(caf, '__platform__', { canDisplayType: () => true });
+
+            return caf;
+        };
+
+        // 4K 120 Hz device matches UHD 120 using genuine 120 Hz codec levels (not L5.0/L4.1).
+        const uhd120Calls: unknown[][] = [];
+        const uhd120 = makeNativeCaf((mime, codec, width, height, hz) => {
+            uhd120Calls.push([mime, codec, width, height, hz]);
+
+            return (
+                width === 3840 &&
+                hz === 120 &&
+                (codec === 'hev1.1.6.L156.B0' || codec === 'av01.0.14M.08')
+            );
+        });
+
+        expect(readCafMaxRefreshRateHz(uhd120, true)).toBe(120);
+        expect(uhd120Calls).toEqual([
+            ['video/mp4', 'hev1.1.6.L156.B0', 3840, 2160, 120]
+        ]);
+        // Without 4K support, UHD queries are skipped so the same stub falls back to 60.
+        expect(readCafMaxRefreshRateHz(uhd120, false)).toBe(60);
+
+        // 1080p 120 Hz device matches FHD 120 with genuine 1080p120 codec levels.
+        const fhd120Calls: unknown[][] = [];
+        const fhd120 = makeNativeCaf((mime, codec, width, height, hz) => {
+            fhd120Calls.push([mime, codec, width, height, hz]);
+
+            return width === 1920 && hz === 120 && codec === 'av01.0.13M.08';
+        });
+
+        expect(readCafMaxRefreshRateHz(fhd120)).toBe(120);
+        expect(fhd120Calls).toEqual([
+            ['video/mp4', 'avc1.640034', 1920, 1080, 120],
+            ['video/mp4', 'hev1.1.6.L153.B0', 1920, 1080, 120],
+            ['video/mp4', 'av01.0.13M.08', 1920, 1080, 120]
+        ]);
+
+        // 30 Hz Cast device returns 30.
+        const fhd30 = makeNativeCaf(
+            (_mime, _codec, width, _height, hz) => width === 1920 && hz === 30
+        );
+
+        expect(readCafMaxRefreshRateHz(fhd30, true)).toBe(30);
+
+        // Unavailable or throwing CAF falls back to 60 Hz.
+        expect(readCafMaxRefreshRateHz(base.caf, true)).toBe(60);
+    });
+
+    test('probes HDR10, HLG and Dolby Vision from CAF flags and native canDisplayType', () => {
+        const base = createFakeCaf();
+
+        const makeHdrCaf = (
+            capabilities: Record<string, unknown>,
+            canDisplayType: (mime: string, codec?: string) => boolean
+        ): CafGlobal => {
+            const caf: CafGlobal = {
+                framework: {
+                    ...base.caf.framework,
+                    CastReceiverContext: {
+                        getInstance: () => ({
+                            ...base.caf.framework.CastReceiverContext.getInstance(),
+                            canDisplayType,
+                            getDeviceCapabilities: () => capabilities
+                        })
+                    }
+                }
+            };
+
+            Reflect.set(caf, '__platform__', { canDisplayType: () => true });
+
+            return caf;
+        };
+
+        // Native probing detects all three formats in canonical order.
+        const allNative = makeHdrCaf({}, (mime, codec) => {
+            return (
+                (mime === 'video/mp4; eotf=smpte2084' &&
+                    codec === 'hvc1.2.4.L153.B0') ||
+                mime === 'video/mp4; eotf=arib-std-b67' ||
+                codec === 'dvh1.05.06'
+            );
+        });
+        const allFormats = readCafHdrFormats(allNative);
+
+        expect(allFormats).toEqual(['hdr10', 'hlg', 'dv']);
+        expect(Object.isFrozen(allFormats)).toBe(true);
+
+        // Explicit IS_HDR_SUPPORTED=false blocks HDR10 and HLG while honoring IS_DV_SUPPORTED=true.
+        const dvFlagOnly = makeHdrCaf(
+            { is_dv_supported: true, is_hdr_supported: false },
+            () => true
+        );
+
+        expect(readCafHdrFormats(dvFlagOnly)).toEqual(['dv']);
+
+        // Explicit false flags return empty frozen list.
+        const noneByFlag = makeHdrCaf(
+            { is_dv_supported: false, is_hdr_supported: false },
+            () => true
+        );
+
+        expect(readCafHdrFormats(noneByFlag)).toEqual([]);
+        expect(Object.isFrozen(readCafHdrFormats(noneByFlag))).toBe(true);
+
+        // No flags and no native support returns empty frozen list.
+        expect(readCafHdrFormats(base.caf)).toEqual([]);
     });
 });

@@ -49,24 +49,20 @@ function wrapVideoElement(
     const rvfcArgs: [
         ((now: number, metadata: VideoFrameMetadataLike) => void) | undefined
     ] = [undefined];
-    const read = (name: string): unknown => Reflect.get(video, name);
+    const call = (name: string, args: readonly unknown[]): unknown => {
+        const fn: unknown = Reflect.get(video, name);
+
+        return typeof fn === 'function'
+            ? Reflect.apply(fn, video, args)
+            : undefined;
+    };
 
     return Object.freeze({
         cancelVideoFrameCallback: (handle: number): void => {
-            const cancel = read('cancelVideoFrameCallback');
-
-            if (typeof cancel === 'function') {
-                Reflect.apply(cancel, video, [handle]);
-            }
+            call('cancelVideoFrameCallback', [handle]);
         },
         getPlaybackQuality: (): VideoPlaybackQualityLike | null => {
-            const getter = read('getVideoPlaybackQuality');
-
-            if (typeof getter !== 'function') {
-                return null;
-            }
-
-            const quality: unknown = Reflect.apply(getter, video, EMPTY_ARGS);
+            const quality = call('getVideoPlaybackQuality', EMPTY_ARGS);
 
             if (typeof quality !== 'object' || quality === null) {
                 return null;
@@ -85,7 +81,8 @@ function wrapVideoElement(
             });
         },
         hasRvfc: (): boolean =>
-            typeof read('requestVideoFrameCallback') === 'function',
+            typeof Reflect.get(video, 'requestVideoFrameCallback') ===
+            'function',
         onFirstPicture: (listener: () => void): void => {
             video.addEventListener('loadeddata', listener, { once: true });
         },
@@ -104,15 +101,9 @@ function wrapVideoElement(
         requestVideoFrameCallback: (
             onFrame: (now: number, metadata: VideoFrameMetadataLike) => void
         ): number => {
-            const request = read('requestVideoFrameCallback');
-
-            if (typeof request !== 'function') {
-                return 0;
-            }
-
             rvfcArgs[0] = onFrame;
 
-            const handle: unknown = Reflect.apply(request, video, rvfcArgs);
+            const handle = call('requestVideoFrameCallback', rvfcArgs);
 
             rvfcArgs[0] = undefined;
 

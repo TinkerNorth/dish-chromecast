@@ -1,6 +1,7 @@
 import { DISH_NAMESPACE } from '../domain/protocol';
 import {
     buildStatusMessage,
+    deriveApplicationState,
     deriveScreenView,
     deriveStatus,
     sameStatus,
@@ -23,6 +24,10 @@ export function showScreen(
     previous: ScreenView | null,
     view: ScreenView
 ): void {
+    if ((previous?.app ?? null) !== view.app) {
+        renderer.setApp(view.app);
+    }
+
     if (previous?.hidden !== view.hidden) {
         renderer.setHidden(view.hidden);
     }
@@ -36,9 +41,8 @@ export function showScreen(
  * Tell every sender when the status they would read has changed, and keep
  * the application state text on their Cast card in step with the screen.
  * @param rt - Receiver runtime.
- * @param view - Screen view derived from the state.
  */
-function publishStatus(rt: ReceiverRuntime, view: ScreenView): void {
+function publishStatus(rt: ReceiverRuntime): void {
     const status = deriveStatus(rt.state);
 
     if (!sameStatus(rt.broadcastStatus, status)) {
@@ -51,10 +55,12 @@ function publishStatus(rt: ReceiverRuntime, view: ScreenView): void {
         });
     }
 
-    if (rt.applicationState !== view.status) {
-        rt.applicationState = view.status;
+    const appState = deriveApplicationState(rt.state, rt.words);
+
+    if (rt.applicationState !== appState) {
+        rt.applicationState = appState;
         attempt(() => {
-            rt.castRuntime.setApplicationState(view.status);
+            rt.castRuntime.setApplicationState(appState);
         });
     }
 }
@@ -79,6 +85,6 @@ export function publish(rt: ReceiverRuntime): void {
     rt.screenView = view;
 
     if (lifecycle === 'ready') {
-        publishStatus(rt, view);
+        publishStatus(rt);
     }
 }

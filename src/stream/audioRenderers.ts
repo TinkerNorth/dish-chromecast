@@ -8,8 +8,7 @@ import { describeError } from '../domain/report';
 import {
     createAudioPipelineRuntime,
     destroyAudioPipeline,
-    pushAudioPacket,
-    type AudioPipelineRuntime
+    pushAudioPacket
 } from './audioDecodePipeline';
 import { createAudioSink } from './audioSinks';
 import {
@@ -17,7 +16,12 @@ import {
     isEncodedAudioChunkCtor,
     toBinaryBytes
 } from './guards';
-import type { StreamAudioSink, StreamScope, StreamStagePort } from './types';
+import type {
+    StreamAudioSink,
+    StreamDataChannelLike,
+    StreamScope,
+    StreamStagePort
+} from './types';
 
 export type { StreamAudioSink };
 
@@ -37,27 +41,6 @@ export interface WebCodecsAudioPipeline {
     readonly destroy: () => void;
     readonly getMetrics: () => WebCodecsAudioMetrics;
     readonly pushPacket: (packet: DhwaPacket, arrivalMs: number) => void;
-}
-
-/**
- * Snapshot the rolling audio telemetry of a live pipeline.
- * @param rt - Audio pipeline runtime.
- * @returns Frozen WebCodecsAudioMetrics.
- */
-function snapshotAudioMetrics(rt: AudioPipelineRuntime): WebCodecsAudioMetrics {
-    const { sink, state } = rt;
-
-    return Object.freeze({
-        audioArrivalE2eP50Ms: rt.arrivalE2eWindow.percentiles().p50,
-        audioChannels: state.configuredChannels,
-        audioCodec: state.configuredCodecName,
-        audioDecodeP50Ms: rt.decodeWindow.percentiles().p50,
-        audioError: state.audioError,
-        audioFramesDecoded: state.framesDecoded,
-        audioFramesDropped: state.framesDropped + sink.droppedCount(),
-        audioOutputLatencyMs: sink.outputLatencyMs(),
-        audioRender: sink.mode
-    });
 }
 
 /**
@@ -96,7 +79,22 @@ export function createWebCodecsAudioPipeline(
         destroy: (): void => {
             destroyAudioPipeline(rt);
         },
-        getMetrics: (): WebCodecsAudioMetrics => snapshotAudioMetrics(rt),
+        getMetrics: (): WebCodecsAudioMetrics => {
+            const { sink: activeSink, state } = rt;
+
+            return Object.freeze({
+                audioArrivalE2eP50Ms: rt.arrivalE2eWindow.percentiles().p50,
+                audioChannels: state.configuredChannels,
+                audioCodec: state.configuredCodecName,
+                audioDecodeP50Ms: rt.decodeWindow.percentiles().p50,
+                audioError: state.audioError,
+                audioFramesDecoded: state.framesDecoded,
+                audioFramesDropped:
+                    state.framesDropped + activeSink.droppedCount(),
+                audioOutputLatencyMs: activeSink.outputLatencyMs(),
+                audioRender: activeSink.mode
+            });
+        },
         pushPacket: (packet: DhwaPacket, arrivalMs: number): void => {
             pushAudioPacket(rt, packet, arrivalMs);
         }
@@ -173,6 +171,29 @@ export function dispatchDhwaAudioData(
     if (packet !== null) {
         pipeline.pushPacket(packet, arrivalMs);
     }
+}
+
+/**
+ * Track a binary audio DataChannel and route DHWA packets to an active audio
+ * pipeline while the owning session is live.
+ * @param channels - Session channel tracking set.
+ * @param channel - Local or remote audio DataChannel.
+ * @param isStopped - Predicate returning true once the session has stopped.
+ * @param getPipeline - Accessor returning the active audio pipeline, or null.
+ * @param clock - Monotonic clock returning arrival time in milliseconds.
+ */
+export function attachAudioDataChannel(
+    channels: Set<StreamDataChannelLike>,
+    channel: StreamDataChannelLike,
+    isStopped: () => boolean,
+    getPipeline: () => WebCodecsAudioPipeline | null,
+    clock: MonotonicClock
+): void {
+    channels.add(channel);
+    channel.binaryType = 'arraybuffer';
+    channel.onmessage = (event): void => {
+        dispatchDhwaAudioData(isStopped(), getPipeline(), clock, event.data);
+    };
 }
 
 /**

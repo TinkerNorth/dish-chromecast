@@ -18,8 +18,81 @@ body {
 .screen {
     background: var(--dish-background);
     height: 100%;
+    opacity: 1;
     position: relative;
+    transition: opacity 250ms ease-out;
     z-index: 2;
+}
+
+.heroSplash,
+.heroScrim {
+    inset: 0;
+    position: absolute;
+}
+
+.heroSplash {
+    overflow: hidden;
+    z-index: 0;
+}
+
+.heroArt,
+.streamSurface {
+    display: block;
+    height: 100%;
+    width: 100%;
+}
+
+.heroArt {
+    object-fit: cover;
+}
+
+.heroScrim {
+    background: var(--dish-art-scrim);
+}
+
+.heroMeta {
+    align-items: center;
+    color: var(--dish-art-on-scrim);
+    display: flex;
+    flex-direction: column;
+    gap: 1.2vh;
+    inset: 48vh 6vw auto;
+    position: absolute;
+    text-align: center;
+    z-index: 1;
+}
+
+.heroBadge,
+.heroTitle {
+    font-weight: 600;
+}
+
+.heroBadge {
+    background: var(--dish-control-fill);
+    border: 1px solid var(--dish-outline);
+    border-radius: 999px;
+    font-size: 1.8vh;
+    padding: 0.35vh 1.1vw;
+}
+
+.heroTitle,
+.heroSubtitle {
+    max-width: 100%;
+    overflow: hidden;
+    overflow-wrap: anywhere;
+}
+
+.heroTitle {
+    font-size: 5.5vh;
+    line-height: 1.2;
+    max-height: 2.4em;
+}
+
+.heroSubtitle {
+    font-size: 2.8vh;
+    line-height: 1.3;
+    max-height: 2.6em;
+    opacity: 0.85;
 }
 
 .report {
@@ -36,6 +109,14 @@ body {
     margin-left: -15vh;
     position: absolute;
     width: 30vh;
+    z-index: 1;
+}
+
+.hasHero > .glyph {
+    height: 22vh;
+    inset: 22vh auto auto 50%;
+    margin-left: -11vh;
+    width: 22vh;
 }
 
 .glyphHighlight {
@@ -51,10 +132,7 @@ body {
 }
 
 .streamSurface {
-    display: block;
-    height: 100%;
     object-fit: contain;
-    width: 100%;
 }
 
 .streamOverlay {
@@ -144,6 +222,13 @@ body {
     line-height: 1.3;
     position: absolute;
     text-align: center;
+    z-index: 1;
+}
+
+.hasHero > .status {
+    color: var(--dish-art-on-scrim);
+    font-size: 3.4vh;
+    inset: auto 6vw 10vh;
 }
 
 .report > .status {
@@ -198,4 +283,10 @@ body {
 .streamOverlay[hidden],
 .screen:not([hidden]) ~ .streamOverlay {
     display: none;
+}
+
+.screen[hidden].heroFading {
+    display: block;
+    opacity: 0;
+    pointer-events: none;
 }

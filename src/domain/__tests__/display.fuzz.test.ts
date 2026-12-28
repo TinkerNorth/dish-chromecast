@@ -27,8 +27,13 @@ describe('display size fuzzing', () => {
                 known += 1;
                 expect(Object.keys(size).sort(), label).toEqual([
                     'height',
+                    'maxRefreshRateHz',
                     'width'
                 ]);
+                expect(Number.isSafeInteger(size.maxRefreshRateHz), label).toBe(
+                    true
+                );
+                expect(size.maxRefreshRateHz, label).toBeGreaterThan(0);
                 expect(Number.isSafeInteger(size.width), label).toBe(true);
                 expect(Number.isSafeInteger(size.height), label).toBe(true);
                 expect(size.width, label).toBeGreaterThan(0);

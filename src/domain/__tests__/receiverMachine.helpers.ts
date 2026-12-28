@@ -9,6 +9,7 @@ import {
 import type { CapabilityReport } from '../report';
 
 export const START_COMMAND: StreamStartCommand = Object.freeze({
+    app: null,
     audio: false,
     audioRender: 'auto',
     captureStrategy: null,

@@ -23,7 +23,7 @@ import type {
 const GPU_RENDER_ATTACHMENT_FALLBACK = 0x10;
 
 const WEBGL2_METHODS =
-    'activeTexture attachShader bindTexture bindVertexArray compileShader createProgram createShader createTexture createVertexArray deleteProgram deleteShader deleteTexture deleteVertexArray drawArrays getExtension getProgramInfoLog getProgramParameter getShaderInfoLog getShaderParameter getUniformLocation isContextLost linkProgram shaderSource texImage2D texParameteri uniform1i useProgram viewport'.split(
+    'createProgram createShader createTexture createVertexArray drawArrays isContextLost texImage2D'.split(
         ' '
     );
 
@@ -482,6 +482,71 @@ export async function startVideoPlayback(
             onPlayError?.(error);
         }
     }
+}
+
+export interface MstgFrameLike {
+    readonly clone: () => this;
+    readonly close: () => void;
+}
+
+export interface MstgWritableLike<T>
+    extends BackpressuredMstgWriter, ClosableMstgWriter {
+    readonly write: (frame: T) => Promise<void>;
+}
+
+export interface MstgPump<T extends MstgFrameLike> {
+    readonly dropped: () => number;
+    readonly push: (frame: T) => void;
+    readonly written: () => number;
+}
+
+/**
+ * Create a bounded in-flight MSTG writer pump that enforces desiredSize and
+ * in-flight backpressure, clones admitted frames, closes rejected clones and
+ * tracks written and dropped counts for both video and audio MSTG sinks.
+ * @param writer - MediaStreamTrackGenerator writable stream writer.
+ * @param admit - Optional frame admission predicate evaluated before cloning.
+ * @returns Pump with push, written and dropped accessors.
+ */
+export function createMstgPump<T extends MstgFrameLike>(
+    writer: MstgWritableLike<T>,
+    admit?: (frame: T) => boolean
+): MstgPump<T> {
+    let droppedCount = 0;
+    let inFlightWrites = 0;
+    let writtenCount = 0;
+
+    const writeClone = async (clone: T): Promise<void> => {
+        try {
+            await writer.write(clone);
+            writtenCount += 1;
+        } catch {
+            clone.close();
+            droppedCount += 1;
+        } finally {
+            inFlightWrites -= 1;
+        }
+    };
+
+    return {
+        dropped: (): number => droppedCount,
+        push: (frame: T): void => {
+            if (
+                isMstgWriterSaturated(writer, inFlightWrites) ||
+                admit?.(frame) === false
+            ) {
+                droppedCount += 1;
+
+                return;
+            }
+
+            const clone = frame.clone();
+
+            inFlightWrites += 1;
+            void writeClone(clone);
+        },
+        written: (): number => writtenCount
+    };
 }
 
 /**

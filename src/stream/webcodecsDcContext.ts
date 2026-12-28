@@ -82,6 +82,11 @@ export interface DcState {
     frameWidth: number | null;
     /** Whether 10-bit HDR10 (PQ/BT.2020) was negotiated or detected on frames. */
     hdr10: boolean;
+    /** Whether the sender explicitly controls HDR10 via DHWC_FLAG.HDR10. */
+    hdr10Signaled: boolean;
+    lastBitrateBytes: number;
+    lastBitrateKbps: number | null;
+    lastBitrateMs: number;
     /** The frame the next delta follows, while the chain holds. */
     lastFrameId: number;
     /** The latest frame lost since the last keyframe. */
@@ -97,6 +102,7 @@ export interface DcState {
     qMax: number;
     rendered: boolean;
     stopped: boolean;
+    videoBytesReceived: number;
     videoSyncDelayMs: number;
     /** Since when more frames wait than a decoder that keeps up leaves. */
     waitingSinceMs: number | null;
@@ -116,6 +122,7 @@ export interface DcDeps {
 export interface DcContext extends DcDeps {
     readonly arrivalE2eWindow: SampleWindow;
     readonly channels: Set<StreamDataChannelLike>;
+    readonly configSupportCache: Map<string, boolean>;
     readonly decodeFpsWindow: FpsWindow;
     readonly decodeWindow: SampleWindow;
     readonly delayedFrames: DelayedFrameRing;
@@ -162,6 +169,10 @@ export function createDcState(
         framesDropped: 0,
         frameWidth: null,
         hdr10,
+        hdr10Signaled: false,
+        lastBitrateBytes: 0,
+        lastBitrateKbps: null,
+        lastBitrateMs: Number.NaN,
         lastFrameId: 0,
         lostFrameId: null,
         observedFrameId: 0,
@@ -173,6 +184,7 @@ export function createDcState(
         qMax: 0,
         rendered: false,
         stopped: false,
+        videoBytesReceived: 0,
         videoSyncDelayMs,
         waitingSinceMs: null
     };

@@ -95,12 +95,16 @@ function handleDecoderOutput(
         ctx.state.frameHeight = frame.displayHeight;
     }
 
+    const colorSpace = frame.colorSpace;
+
     if (
-        !ctx.state.hdr10 &&
-        (frame.colorSpace?.transfer === 'pq' ||
-            frame.colorSpace?.primaries === 'bt2020')
+        !ctx.state.hdr10Signaled &&
+        colorSpace !== undefined &&
+        (typeof colorSpace.transfer === 'string' ||
+            typeof colorSpace.primaries === 'string')
     ) {
-        ctx.state.hdr10 = true;
+        ctx.state.hdr10 =
+            colorSpace.transfer === 'pq' || colorSpace.primaries === 'bt2020';
     }
 
     ctx.decodeFpsWindow.push(decodeDoneMs);
@@ -139,14 +143,21 @@ export function resetVideoPipeline(ctx: DcContext): void {
 }
 
 /**
- * Self-heal after a decoder error: reset the pipeline, replace the decoder and
- * request a keyframe, giving up after MAX_DECODER_RECOVERIES without
- * DECODER_HEALTHY_AFTER_MS of decoding between them and reporting the session
- * as decoder-failed.
+ * VideoDecoder error sink: self-heal for the active decoder of a live session
+ * by resetting the pipeline, replacing the decoder and requesting a keyframe,
+ * giving up after MAX_DECODER_RECOVERIES without healthy decoding between them.
  * @param ctx - Session context.
- * @param nowMs - Current client time.
+ * @param instance - Decoder that reported the error.
  */
-function recoverDecoder(ctx: DcContext, nowMs: number): void {
+function handleDecoderError(
+    ctx: DcContext,
+    instance: StreamVideoDecoderLike
+): void {
+    if (ctx.state.stopped || ctx.state.decoder !== instance) {
+        return;
+    }
+
+    ctx.configSupportCache.clear();
     resetVideoPipeline(ctx);
     closeDecoderSafely(ctx.state.decoder);
     ctx.state.decoderHealthySinceMs = null;
@@ -159,23 +170,7 @@ function recoverDecoder(ctx: DcContext, nowMs: number): void {
     }
 
     ctx.state.decoder = spawnDecoder(() => ctx, ctx);
-    breakChain(ctx, 'decoder-error', null, nowMs);
-}
-
-/**
- * VideoDecoder error sink: recover only for the active decoder of a live session.
- * @param ctx - Session context.
- * @param instance - Decoder that reported the error.
- */
-function handleDecoderError(
-    ctx: DcContext,
-    instance: StreamVideoDecoderLike
-): void {
-    if (ctx.state.stopped || ctx.state.decoder !== instance) {
-        return;
-    }
-
-    recoverDecoder(ctx, ctx.scope.performance.now());
+    breakChain(ctx, 'decoder-error', null, ctx.scope.performance.now());
 }
 
 /**
@@ -189,6 +184,7 @@ export function createDcContext(deps: DcDeps): DcContext {
         ...deps,
         arrivalE2eWindow: createSampleWindow(),
         channels: new Set<StreamDataChannelLike>(),
+        configSupportCache: new Map<string, boolean>(),
         decodeFpsWindow: createFpsWindow(),
         decodeWindow: createSampleWindow(),
         delayedFrames: createDelayedFrameRing((frame, hostDrawMs) => {

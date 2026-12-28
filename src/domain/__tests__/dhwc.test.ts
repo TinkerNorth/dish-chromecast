@@ -9,6 +9,7 @@ import {
     DHWC_MAX_CHUNK_PAYLOAD,
     DHWC_MAX_MESSAGE_BYTES,
     encodeDhwcChunk,
+    isSdrDhwcDescription,
     lookupDhwcCodec
 } from '../dhwc';
 
@@ -265,6 +266,52 @@ describe('DHWC codec lookup', () => {
                 'vp09.00.41.08'
             ]);
         }
+    });
+
+    test('identifies 8-bit SDR avcC and hvcC descriptions via isSdrDhwcDescription and exposes DHWC_FLAG.HDR10', () => {
+        expect(DHWC_FLAG.HDR10).toBe(0x04);
+
+        const avcHigh8Bit = Uint8Array.of(1, 0x64, 0x00, 0x2a);
+        const avcHigh10 = Uint8Array.of(1, 0x6e, 0x00, 0x33);
+        const hevcMain8Bit = new Uint8Array(13);
+        const hevcMain10 = new Uint8Array(13);
+
+        hevcMain8Bit[0] = 1;
+        hevcMain8Bit[1] = 1;
+        hevcMain10[0] = 1;
+        hevcMain10[1] = 2;
+
+        expect(isSdrDhwcDescription(DHWC_CODEC_ID.H264_AVCC, avcHigh8Bit)).toBe(
+            true
+        );
+        expect(isSdrDhwcDescription(DHWC_CODEC_ID.H264_AVCC, avcHigh10)).toBe(
+            false
+        );
+        expect(
+            isSdrDhwcDescription(
+                DHWC_CODEC_ID.H264_AVCC,
+                Uint8Array.of(1, 0x64, 0)
+            )
+        ).toBe(false);
+        expect(
+            isSdrDhwcDescription(DHWC_CODEC_ID.HEVC_AVCC, hevcMain8Bit)
+        ).toBe(true);
+        expect(isSdrDhwcDescription(DHWC_CODEC_ID.HEVC_AVCC, hevcMain10)).toBe(
+            false
+        );
+        expect(
+            isSdrDhwcDescription(DHWC_CODEC_ID.HEVC_AVCC, Uint8Array.of(1, 1))
+        ).toBe(false);
+        expect(isSdrDhwcDescription(DHWC_CODEC_ID.VP9, avcHigh8Bit)).toBe(
+            false
+        );
+        expect(isSdrDhwcDescription(99, avcHigh8Bit)).toBe(false);
+        expect(
+            isSdrDhwcDescription(
+                DHWC_CODEC_ID.H264_AVCC,
+                Uint8Array.of(2, 0x64, 0, 0x2a)
+            )
+        ).toBe(false);
     });
 });
 

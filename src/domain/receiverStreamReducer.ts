@@ -13,6 +13,7 @@ import { cancelProbe, sendError } from './receiverProbeReducer';
 import {
     armLeaveTimer,
     clearTimer,
+    NO_LAUNCH_APP,
     reduction,
     STREAM_STALL_FAIL_AFTER_MS,
     STREAM_START_TIMEOUT_MS,
@@ -105,6 +106,7 @@ export function endStream(
 ): Reduction {
     return reduction(
         withState(state, {
+            ...NO_LAUNCH_APP,
             generation: state.generation + 1,
             session: null,
             streamFailure
@@ -184,9 +186,15 @@ export function reduceStreamStart(
         });
     }
 
+    const launchApp =
+        command.app ??
+        (state.launchAppSenderId === senderId ? state.launchApp : null);
+
     return reduction(
         withState(probe.state, {
             generation,
+            launchApp,
+            launchAppSenderId: launchApp === null ? null : senderId,
             session: Object.freeze({
                 captureStrategy: command.captureStrategy,
                 generation,
@@ -204,6 +212,27 @@ export function reduceStreamStart(
 }
 
 /**
+ * Run a session-scoped transition after verifying ownership and session id.
+ * @param state - Current state.
+ * @param senderId - Requesting sender id.
+ * @param requestId - Correlation id of the command.
+ * @param sessionId - Session the command targets, or null for any active one.
+ * @param run - Transition invoked with the active session.
+ * @returns Refusal or transition reduction.
+ */
+function withSession(
+    state: ReceiverState,
+    senderId: string,
+    requestId: string | null,
+    sessionId: string | null,
+    run: (session: StreamSessionState) => Reduction
+): Reduction {
+    const session = requireSession(state, senderId, requestId, sessionId);
+
+    return 'effects' in session ? session : run(session);
+}
+
+/**
  * Handle STREAM_ANSWER for the active session.
  * @param state - Current state.
  * @param senderId - Requesting sender id.
@@ -215,25 +244,21 @@ export function reduceStreamAnswer(
     senderId: string,
     command: StreamAnswerCommand
 ): Reduction {
-    const session = requireSession(
+    return withSession(
         state,
         senderId,
         command.requestId,
-        command.sessionId
+        command.sessionId,
+        (session) =>
+            reduction(state, [
+                {
+                    ...command,
+                    generation: session.generation,
+                    senderId,
+                    type: 'ApplyAnswer'
+                }
+            ])
     );
-
-    if ('effects' in session) {
-        return session;
-    }
-
-    return reduction(state, [
-        {
-            ...command,
-            generation: session.generation,
-            senderId,
-            type: 'ApplyAnswer'
-        }
-    ]);
 }
 
 /**
@@ -248,25 +273,21 @@ export function reduceStreamIce(
     senderId: string,
     command: StreamIceCommand
 ): Reduction {
-    const session = requireSession(
+    return withSession(
         state,
         senderId,
         command.requestId,
-        command.sessionId
+        command.sessionId,
+        (session) =>
+            reduction(state, [
+                {
+                    ...command,
+                    generation: session.generation,
+                    senderId,
+                    type: 'AddIceCandidate'
+                }
+            ])
     );
-
-    if ('effects' in session) {
-        return session;
-    }
-
-    return reduction(state, [
-        {
-            ...command,
-            generation: session.generation,
-            senderId,
-            type: 'AddIceCandidate'
-        }
-    ]);
 }
 
 /**
@@ -281,20 +302,16 @@ export function reduceStreamSyncDelay(
     senderId: string,
     command: StreamSyncDelayCommand
 ): Reduction {
-    const session = requireSession(state, senderId, command.requestId, null);
-
-    if ('effects' in session) {
-        return session;
-    }
-
-    return reduction(state, [
-        {
-            ...command,
-            senderId,
-            sessionId: session.sessionId,
-            type: 'SetSyncDelay'
-        }
-    ]);
+    return withSession(state, senderId, command.requestId, null, (session) =>
+        reduction(state, [
+            {
+                ...command,
+                senderId,
+                sessionId: session.sessionId,
+                type: 'SetSyncDelay'
+            }
+        ])
+    );
 }
 
 /**
@@ -331,40 +348,37 @@ export function reduceStreamOverlay(
     command: StreamOverlayCommand
 ): Reduction {
     const { overlay, requestId } = command;
-    const session = requireSession(state, senderId, requestId, null);
 
-    if ('effects' in session) {
-        return session;
-    }
+    return withSession(state, senderId, requestId, null, (session) => {
+        const ack: ReceiverEffect = {
+            message: {
+                requestId,
+                sessionId: session.sessionId,
+                type: 'STREAM_ACK'
+            },
+            senderId,
+            type: 'Send'
+        };
 
-    const ack: ReceiverEffect = {
-        message: {
-            requestId,
-            sessionId: session.sessionId,
-            type: 'STREAM_ACK'
-        },
-        senderId,
-        type: 'Send'
-    };
+        if (session.overlay === overlay) {
+            return reduction(state, [ack]);
+        }
 
-    if (session.overlay === overlay) {
-        return reduction(state, [ack]);
-    }
+        const nextState = withState(state, {
+            session: Object.freeze({ ...session, overlay })
+        });
 
-    const nextState = withState(state, {
-        session: Object.freeze({ ...session, overlay })
+        if (session.stage === 'starting') {
+            return reduction(nextState, [ack]);
+        }
+
+        const hudEffect: ReceiverEffect =
+            overlay === 'off'
+                ? { type: 'StopOverlay' }
+                : startOverlayEffect(session, overlay);
+
+        return reduction(nextState, [hudEffect, ack]);
     });
-
-    if (session.stage === 'starting') {
-        return reduction(nextState, [ack]);
-    }
-
-    const hudEffect: ReceiverEffect =
-        overlay === 'off'
-            ? { type: 'StopOverlay' }
-            : startOverlayEffect(session, overlay);
-
-    return reduction(nextState, [hudEffect, ack]);
 }
 
 /**

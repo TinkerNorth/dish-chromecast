@@ -603,6 +603,105 @@ describe('receiver machine: commands', () => {
             { type: 'StopApplication' }
         ]);
     });
+
+    test('APP_PREPARE stores launchApp, enforces ownership and clears on idle STREAM_STOP or last disconnect', () => {
+        const app = Object.freeze({
+            artDataUrl: 'data:image/png;base64,iVBORw0KGgo=',
+            badge: 'PC',
+            subtitle: '4K \u00b7 60 Hz',
+            title: 'Hades II'
+        });
+        const prepared = reduceReceiver(
+            readyState(),
+            received('s1', { app, requestId: 'prep-1', type: 'APP_PREPARE' })
+        );
+
+        expect(prepared.state.launchApp).toBe(app);
+        expect(prepared.effects).toEqual([
+            { requestId: 'prep-1', senderId: 's1', type: 'ReplyStatus' }
+        ]);
+
+        // STREAM_START without app preserves prepared launchApp.
+        const startedFromPrepare = reduceReceiver(
+            prepared.state,
+            received('s1', START_COMMAND)
+        );
+
+        expect(startedFromPrepare.state.launchApp).toBe(app);
+
+        // Non-owner cannot overwrite launchApp during an active stream.
+        const refused = reduceReceiver(
+            startedFromPrepare.state,
+            received('s2', {
+                app: { ...app, title: 'Hijack' },
+                requestId: 'prep-2',
+                type: 'APP_PREPARE'
+            })
+        );
+
+        expect(refused.state.launchApp).toBe(app);
+        expect(refused.effects).toEqual([
+            {
+                message: {
+                    code: 'not-owner',
+                    message: 'stream is owned by another sender',
+                    requestId: 'prep-2',
+                    type: 'ERROR'
+                },
+                senderId: 's2',
+                type: 'Send'
+            }
+        ]);
+
+        // Idle STREAM_STOP clears prepared launchApp and replies with STATUS.
+        const clearedByStop = reduceReceiver(
+            prepared.state,
+            received('s1', { requestId: 'stop-idle', type: 'STREAM_STOP' })
+        );
+
+        expect(clearedByStop.state.launchApp).toBeNull();
+        expect(clearedByStop.effects).toEqual([
+            { requestId: 'stop-idle', senderId: 's1', type: 'ReplyStatus' }
+        ]);
+
+        // Idle disconnect of an unrelated sender preserves launchApp; preparing sender
+        // disconnecting before STREAM_START or last sender leaving clears it immediately.
+        const keptOnOtherLeave = reduceReceiver(prepared.state, {
+            reason: 'other',
+            remainingSenders: 1,
+            senderId: 's2',
+            type: 'SenderDisconnected'
+        });
+
+        expect(keptOnOtherLeave.state.launchApp).toBe(app);
+
+        const clearedOnPreparerLeave = reduceReceiver(prepared.state, {
+            reason: 'other',
+            remainingSenders: 1,
+            senderId: 's1',
+            type: 'SenderDisconnected'
+        });
+
+        expect(clearedOnPreparerLeave.state.launchApp).toBeNull();
+        expect(clearedOnPreparerLeave.state.launchAppSenderId).toBeNull();
+
+        // Another sender starting without app does not inherit s1's prepared launchApp.
+        const startedByOther = reduceReceiver(
+            prepared.state,
+            received('s2', START_COMMAND)
+        );
+
+        expect(startedByOther.state.launchApp).toBeNull();
+
+        const clearedOnEmpty = reduceReceiver(prepared.state, {
+            reason: 'other',
+            remainingSenders: 0,
+            senderId: null,
+            type: 'SenderDisconnected'
+        });
+
+        expect(clearedOnEmpty.state.launchApp).toBeNull();
+    });
 });
 
 describe('receiver machine: totality', () => {

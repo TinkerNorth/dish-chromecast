@@ -1,4 +1,4 @@
-import type { CapabilityReport } from '../domain/report';
+import { expectDefined, type CapabilityReport } from '../domain/report';
 import type { EncodedReport } from '../domain/reportTarget';
 
 export type CompressionStreamCtor = new (
@@ -12,7 +12,6 @@ export interface EncodeReportRuntime {
 
 const BASE64URL_ALPHABET =
     'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
-const BASE64URL_CHUNK_SIZE = 4096;
 
 /**
  * Encode bytes as unpadded base64url (RFC 4648 section 5) in pure ES2021 so
@@ -21,47 +20,21 @@ const BASE64URL_CHUNK_SIZE = 4096;
  * @returns Text safe in a URL query.
  */
 export function toBase64Url(bytes: Uint8Array): string {
-    const codes = new Uint8Array(Math.ceil((bytes.length * 4) / 3));
-    const code = (bits: number): number =>
-        BASE64URL_ALPHABET.charCodeAt(bits & 0x3f);
-    let buffer = 0;
-    let count = 0;
-    let write = 0;
-
-    for (const byte of bytes) {
-        buffer = (buffer << 8) | byte;
-        count += 1;
-
-        if (count === 3) {
-            codes[write] = code(buffer >> 18);
-            codes[write + 1] = code(buffer >> 12);
-            codes[write + 2] = code(buffer >> 6);
-            codes[write + 3] = code(buffer);
-            write += 4;
-            buffer = 0;
-            count = 0;
-        }
-    }
-
-    if (count === 1) {
-        codes[write] = code(buffer >> 2);
-        codes[write + 1] = code(buffer << 4);
-    } else if (count === 2) {
-        codes[write] = code(buffer >> 10);
-        codes[write + 1] = code(buffer >> 4);
-        codes[write + 2] = code(buffer << 2);
-    }
-
     let output = '';
 
-    for (
-        let offset = 0;
-        offset < codes.length;
-        offset += BASE64URL_CHUNK_SIZE
-    ) {
-        output += String.fromCharCode(
-            ...codes.subarray(offset, offset + BASE64URL_CHUNK_SIZE)
-        );
+    for (let index = 0; index < bytes.length; index += 3) {
+        const b0 = expectDefined(bytes[index], 'byte');
+        const b1 = bytes[index + 1];
+        const b2 = bytes[index + 2];
+        const bits = (b0 << 16) | ((b1 ?? 0) << 8) | (b2 ?? 0);
+
+        output +=
+            BASE64URL_ALPHABET.charAt((bits >> 18) & 0x3f) +
+            BASE64URL_ALPHABET.charAt((bits >> 12) & 0x3f) +
+            (b1 === undefined
+                ? ''
+                : BASE64URL_ALPHABET.charAt((bits >> 6) & 0x3f)) +
+            (b2 === undefined ? '' : BASE64URL_ALPHABET.charAt(bits & 0x3f));
     }
 
     return output;

@@ -8,13 +8,13 @@ describe('display size', () => {
                 devicePixelRatio: 2,
                 screen: { height: 1080, width: 1920 }
             })
-        ).toEqual({ height: 2160, width: 3840 });
+        ).toEqual({ height: 2160, maxRefreshRateHz: 60, width: 3840 });
         expect(
             measureDisplay({
                 devicePixelRatio: 1.5,
                 screen: { height: 721, width: 1281 }
             })
-        ).toEqual({ height: 1082, width: 1922 });
+        ).toEqual({ height: 1082, maxRefreshRateHz: 60, width: 1922 });
         expect(
             Object.isFrozen(
                 measureDisplay({
@@ -52,7 +52,11 @@ describe('display size', () => {
             true
         );
 
-        expect(promoted1080).toEqual({ height: 2160, width: 3840 });
+        expect(promoted1080).toEqual({
+            height: 2160,
+            maxRefreshRateHz: 60,
+            width: 3840
+        });
         expect(Object.isFrozen(promoted1080)).toBe(true);
 
         expect(
@@ -60,46 +64,53 @@ describe('display size', () => {
                 { devicePixelRatio: 1, screen: { height: 720, width: 1280 } },
                 true
             )
-        ).toEqual({ height: 2160, width: 3840 });
+        ).toEqual({ height: 2160, maxRefreshRateHz: 60, width: 3840 });
 
         expect(
             measureDisplay(
                 { devicePixelRatio: 1, screen: { height: 1080, width: 1920 } },
                 false
             )
-        ).toEqual({ height: 1080, width: 1920 });
+        ).toEqual({ height: 1080, maxRefreshRateHz: 60, width: 1920 });
 
         expect(
             measureDisplay(
                 { devicePixelRatio: 2, screen: { height: 2160, width: 3840 } },
                 true
             )
-        ).toEqual({ height: 4320, width: 7680 });
+        ).toEqual({ height: 4320, maxRefreshRateHz: 60, width: 7680 });
 
         expect(
             measureDisplay(
                 { devicePixelRatio: 1, screen: { height: 1600, width: 3840 } },
                 true
             )
-        ).toEqual({ height: 1600, width: 3840 });
+        ).toEqual({ height: 1600, maxRefreshRateHz: 60, width: 3840 });
 
         expect(
             measureDisplay(
                 { devicePixelRatio: 1, screen: { height: 2160, width: 1920 } },
                 true
             )
-        ).toEqual({ height: 2160, width: 1920 });
+        ).toEqual({ height: 2160, maxRefreshRateHz: 60, width: 1920 });
     });
 
-    test('reports hdr10 only when CAF or PQ/BT.2020 media queries indicate HDR10 support', () => {
+    test('reports hdr10, hdrFormats and maxRefreshRateHz from CAF hints and PQ/BT.2020 media queries', () => {
         const hdrFromCaf = measureDisplay(
             { devicePixelRatio: 1, screen: { height: 1080, width: 1920 } },
             true,
             true
         );
 
-        expect(hdrFromCaf).toEqual({ hdr10: true, height: 2160, width: 3840 });
+        expect(hdrFromCaf).toEqual({
+            hdr10: true,
+            hdrFormats: ['hdr10'],
+            height: 2160,
+            maxRefreshRateHz: 60,
+            width: 3840
+        });
         expect(Object.isFrozen(hdrFromCaf)).toBe(true);
+        expect(Object.isFrozen(hdrFromCaf?.hdrFormats)).toBe(true);
 
         const hdrFromMedia = measureDisplay({
             devicePixelRatio: 1,
@@ -113,7 +124,9 @@ describe('display size', () => {
 
         expect(hdrFromMedia).toEqual({
             hdr10: true,
+            hdrFormats: ['hdr10'],
             height: 2160,
+            maxRefreshRateHz: 60,
             width: 3840
         });
 
@@ -126,15 +139,46 @@ describe('display size', () => {
                 }),
                 screen: { height: 1080, width: 1920 }
             })
-        ).toEqual({ height: 1080, width: 1920 });
+        ).toEqual({ height: 1080, maxRefreshRateHz: 60, width: 1920 });
 
-        // SDR display with matchMedia returning false omits hdr10.
+        // SDR display with matchMedia returning false omits hdr10 and hdrFormats.
         expect(
             measureDisplay({
                 devicePixelRatio: 1,
                 matchMedia: () => ({ matches: false }),
                 screen: { height: 1080, width: 1920 }
             })
-        ).toEqual({ height: 1080, width: 1920 });
+        ).toEqual({ height: 1080, maxRefreshRateHz: 60, width: 1920 });
+
+        // Multi-format hints preserve canonical hdr10/hlg/dv order and custom refresh rate.
+        expect(
+            measureDisplay(
+                { devicePixelRatio: 1, screen: { height: 1080, width: 1920 } },
+                true,
+                false,
+                { hdrFormats: ['dv', 'hlg', 'hdr10'], maxRefreshRateHz: 120 }
+            )
+        ).toEqual({
+            hdr10: true,
+            hdrFormats: ['hdr10', 'hlg', 'dv'],
+            height: 2160,
+            maxRefreshRateHz: 120,
+            width: 3840
+        });
+
+        // HLG/DV without HDR10 omits hdr10: true while preserving hdrFormats.
+        expect(
+            measureDisplay(
+                { devicePixelRatio: 1, screen: { height: 1080, width: 1920 } },
+                false,
+                false,
+                { hdrFormats: ['dv', 'hlg'], maxRefreshRateHz: 0 }
+            )
+        ).toEqual({
+            hdrFormats: ['hlg', 'dv'],
+            height: 1080,
+            maxRefreshRateHz: 60,
+            width: 1920
+        });
     });
 });

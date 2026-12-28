@@ -138,4 +138,30 @@ describe('createMstgAudioSink', () => {
         await flush();
         expect(stage.audioHandles[0]?.unmounted()).toBe(true);
     });
+
+    test('does not wedge in-flight writes when AudioData.clone() throws synchronously', async () => {
+        const env = createFakeStreamEnv();
+        const stage = createFakeStage();
+        const sink = createMstgAudioSink(env.scope, stage.port);
+        const gen = env.mstgGenerators[0];
+        const broken = {
+            ...createFakeAudioData(0, { duration: 10_000 }),
+            clone: (): never => {
+                throw new Error('AudioData closed');
+            }
+        };
+
+        for (let attempt = 0; attempt < 3; attempt += 1) {
+            expect(() => {
+                sink.play(broken);
+            }).toThrow('AudioData closed');
+        }
+
+        const healthy = createFakeAudioData(10_000, { duration: 10_000 });
+
+        sink.play(healthy);
+        await flush();
+        expect(gen?.written).toHaveLength(1);
+        sink.destroy();
+    });
 });

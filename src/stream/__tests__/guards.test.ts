@@ -9,6 +9,7 @@ import {
 import {
     applyReceiverLatencyHint,
     closeMstgWriter,
+    createMstgPump,
     hasMethod,
     isAudioContextCtor,
     isAudioDecoderStatic,
@@ -113,6 +114,66 @@ describe('stream runtime guards', () => {
                 close: async () => Promise.reject(new Error('already closed'))
             })
         ).resolves.toBeUndefined();
+    });
+
+    test('createMstgPump evaluates admit at construction and never leaks inFlightWrites when frame.clone() throws', async () => {
+        interface FakeMstgFrame {
+            readonly allow: boolean;
+            readonly clone: () => FakeMstgFrame;
+            readonly close: () => void;
+        }
+
+        const written: FakeMstgFrame[] = [];
+        const pump = createMstgPump<FakeMstgFrame>(
+            {
+                close: async () => Promise.resolve(),
+                desiredSize: 1,
+                write: async (frame) => {
+                    written.push(frame);
+
+                    return Promise.resolve();
+                }
+            },
+            (frame) => frame.allow
+        );
+        const makeFrame = (
+            allow: boolean,
+            cloneThrows = false
+        ): FakeMstgFrame => {
+            const frame: FakeMstgFrame = {
+                allow,
+                clone: (): FakeMstgFrame => {
+                    if (cloneThrows) {
+                        throw new Error('closed frame');
+                    }
+
+                    return frame;
+                },
+                close: (): void => undefined
+            };
+
+            return frame;
+        };
+
+        pump.push(makeFrame(false));
+        expect(pump.dropped()).toBe(1);
+        expect(written).toHaveLength(0);
+
+        // Repeated synchronous clone() throws must never increment inFlightWrites or wedge the sink.
+        for (let attempt = 0; attempt < 3; attempt += 1) {
+            expect(() => {
+                pump.push(makeFrame(true, true));
+            }).toThrow('closed frame');
+        }
+
+        const okFrame = makeFrame(true, false);
+
+        pump.push(okFrame);
+        await new Promise<void>((resolve) => {
+            setTimeout(resolve, 0);
+        });
+        expect(written).toEqual([okFrame]);
+        expect(pump.written()).toBe(1);
     });
 
     test('probes WebGPU adapter safely across missing, null, valid, fallback and throwing runtimes', async () => {

@@ -31,15 +31,14 @@ function clampSym(value: number, limit: number): number {
 }
 
 /**
- * Close an AudioContext during teardown.
- * @param ctx - Web Audio context.
+ * Disconnect a buffer source node, ignoring teardown races.
+ * @param source - Scheduled AudioBufferSourceNode.
  */
-async function closeContext(ctx: StreamAudioContextLike): Promise<void> {
+function disconnectSource(source: StreamAudioBufferSourceNodeLike): void {
     try {
-        await ctx.close();
+        source.disconnect();
     } catch {
-        // close() rejects only when the context is already closed, in which
-        // case there is nothing left to release.
+        // Ignore disconnect errors during teardown.
     }
 }
 
@@ -56,24 +55,7 @@ function releaseSource(source: StreamAudioBufferSourceNodeLike): void {
         // Ignore stop errors for sources that already finished.
     }
 
-    try {
-        source.disconnect();
-    } catch {
-        // Ignore disconnect errors during teardown.
-    }
-}
-
-/**
- * Read the AudioContext output latency in milliseconds.
- * @param ctx - Web Audio context.
- * @returns Rounded latency in milliseconds, or null when unreported.
- */
-function readOutputLatencyMs(ctx: StreamAudioContextLike): number | null {
-    const latencySec = ctx.outputLatency;
-
-    return typeof latencySec === 'number' && Number.isFinite(latencySec)
-        ? roundOrNull(latencySec * 1000, 3)
-        : null;
+    disconnectSource(source);
 }
 
 /**
@@ -104,25 +86,6 @@ function syncDestinationChannels(
         ctx.destination.channelCount = targetChannels;
     } catch {
         // Ignore destination channelCount restrictions on constrained backends.
-    }
-}
-
-/**
- * Resume a suspended AudioContext once, signalling completion in finally.
- * @param ctx - Web Audio context.
- * @param onDone - Callback invoked once resume() settles.
- */
-async function resumeContext(
-    ctx: StreamAudioContextLike,
-    onDone: () => void
-): Promise<void> {
-    try {
-        await ctx.resume();
-    } catch {
-        // resume() rejects while autoplay is blocked or closing; play()
-        // retries on the next frame while still suspended.
-    } finally {
-        onDone();
     }
 }
 
@@ -185,42 +148,6 @@ function createBufferPool(ctx: StreamAudioContextLike): AudioBufferPool {
 }
 
 /**
- * Copy PCM frames into an exact-sized pooled buffer and schedule a
- * BufferSourceNode with fractional playbackRate.
- * @param ctx - Owning AudioContext.
- * @param audioData - Source decoded AudioData.
- * @param buffer - Exact-length pooled AudioBuffer.
- * @param copyOptions - Cached per-channel f32-planar copy options.
- * @param when - Scheduled AudioContext start time in seconds.
- * @param rate - Fractional playbackRate multiplier.
- * @returns Started AudioBufferSourceNode.
- */
-function scheduleSource(
-    ctx: StreamAudioContextLike,
-    audioData: StreamAudioDataLike,
-    buffer: StreamAudioBufferLike,
-    copyOptions: readonly StreamAudioDataCopyOptionsLike[],
-    when: number,
-    rate: number
-): StreamAudioBufferSourceNodeLike {
-    for (let ch = 0; ch < audioData.numberOfChannels; ch += 1) {
-        audioData.copyTo(
-            buffer.getChannelData(ch),
-            expectDefined(copyOptions[ch], 'copy')
-        );
-    }
-
-    const source = ctx.createBufferSource();
-
-    source.buffer = buffer;
-    source.playbackRate.value = rate;
-    source.connect(ctx.destination);
-    source.start(when);
-
-    return source;
-}
-
-/**
  * Create the PI clock-drift packet scheduler that enforces lead/source bounds,
  * copies PCM directly into exact-sized pooled buffers and servos playbackRate
  * within +/-0.5%.
@@ -278,15 +205,20 @@ function createAudioScheduler(
                 DRIFT_KP * error + DRIFT_KI * driftIntegral,
                 DRIFT_MAX_ADJ
             );
-        const source = scheduleSource(
-            ctx,
-            audioData,
-            buffer,
-            copyOptions,
-            nextPlayTime,
-            rate
-        );
 
+        for (let ch = 0; ch < numberOfChannels; ch += 1) {
+            audioData.copyTo(
+                buffer.getChannelData(ch),
+                expectDefined(copyOptions[ch], 'copy')
+            );
+        }
+
+        const source = ctx.createBufferSource();
+
+        source.buffer = buffer;
+        source.playbackRate.value = rate;
+        source.connect(ctx.destination);
+        source.start(nextPlayTime);
         source.onended = onEnded;
         active.add(source);
         nextPlayTime += buffer.duration / rate;
@@ -316,9 +248,6 @@ export function createWebAudioSink(scope: StreamScope): StreamAudioSink {
     let destroyed = false;
     let dropped = 0;
     let resuming = false;
-    const clearResuming = (): void => {
-        resuming = false;
-    };
 
     /**
      * Shared onended handler returning exact-sized buffers to the free-list.
@@ -327,12 +256,7 @@ export function createWebAudioSink(scope: StreamScope): StreamAudioSink {
         active.delete(this);
         this.onended = null;
         pool.release(this.buffer);
-
-        try {
-            this.disconnect();
-        } catch {
-            // Ignore disconnect races after teardown.
-        }
+        disconnectSource(this);
     }
 
     const schedule = createAudioScheduler(
@@ -351,7 +275,15 @@ export function createWebAudioSink(scope: StreamScope): StreamAudioSink {
         if (ctx.state === 'suspended') {
             if (!resuming) {
                 resuming = true;
-                void resumeContext(ctx, clearResuming);
+                void (async (): Promise<void> => {
+                    try {
+                        await ctx.resume();
+                    } catch {
+                        // Autoplay blocked or closing; next frame retries.
+                    } finally {
+                        resuming = false;
+                    }
+                })();
             }
 
             dropped += 1;
@@ -387,11 +319,23 @@ export function createWebAudioSink(scope: StreamScope): StreamAudioSink {
             pool.clear();
             active.forEach(releaseSource);
             active.clear();
-            void closeContext(ctx);
+            void (async (): Promise<void> => {
+                try {
+                    await ctx.close();
+                } catch {
+                    // Already closed during teardown.
+                }
+            })();
         },
         droppedCount: (): number => dropped,
         mode: 'webaudio',
-        outputLatencyMs: (): number | null => readOutputLatencyMs(ctx),
+        outputLatencyMs: (): number | null => {
+            const latencySec = ctx.outputLatency;
+
+            return typeof latencySec === 'number' && Number.isFinite(latencySec)
+                ? roundOrNull(latencySec * 1000, 3)
+                : null;
+        },
         play
     });
 }

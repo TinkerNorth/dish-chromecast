@@ -49,7 +49,7 @@ test('starts CAF on the Dish Cast namespace before start, registers listeners fi
     await expect(page.locator('#status')).toBeEmpty();
     expect(
         guards.requestedUrls.filter((url) =>
-            /\/assets\/(?:runProbe|streamEngine)-[^/]+\.js$/u.test(url)
+            /\/assets\/(?:lazy|streamParts)-[^/]+\.js$/u.test(url)
         )
     ).toEqual([]);
     guards.assertClean();
@@ -181,14 +181,9 @@ test('answers PING and overlapping PROBE requests from two senders within CAF pa
     await expect(page.locator('#status')).toBeEmpty();
     expect(
         guards.requestedUrls.some((url) =>
-            /\/assets\/runProbe-[^/]+\.js$/u.test(url)
+            /\/assets\/lazy-[^/]+\.js$/u.test(url)
         )
     ).toBe(true);
-    expect(
-        guards.requestedUrls.filter((url) =>
-            /\/assets\/streamEngine-[^/]+\.js$/u.test(url)
-        )
-    ).toEqual([]);
     guards.assertClean();
 });
 
