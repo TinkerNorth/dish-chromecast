@@ -254,3 +254,74 @@ body {
     opacity: 0;
     pointer-events: none;
 }
+
+.report {
+    display: flex;
+    flex-direction: column;
+    gap: 2vh;
+    padding: 5vh 6vw;
+}
+
+.brand {
+    align-items: baseline;
+    display: flex;
+    gap: 1.5vw;
+}
+
+.brandTitle {
+    font-size: 5.5vh;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+}
+
+.brandSubtitle {
+    color: var(--dish-muted);
+    font-size: 3vh;
+}
+
+.report > .status {
+    font-size: 3.4vh;
+    overflow-wrap: anywhere;
+    position: static;
+    text-align: start;
+}
+
+.rows {
+    contain: layout paint;
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    gap: 0.7vh;
+    list-style: none;
+    margin: 0;
+    min-height: 0;
+    overflow: hidden;
+    padding: 0;
+}
+
+.row {
+    display: flex;
+    font-size: 1.9vh;
+    gap: 1.5vw;
+    line-height: 1.35;
+}
+
+.rowLabel {
+    color: var(--dish-muted);
+    flex: 0 0 13ch;
+    white-space: nowrap;
+}
+
+.rowText {
+    flex: 1;
+    font-family: 'Roboto Mono', monospace;
+    max-height: 2.7em;
+    min-width: 0;
+    overflow: hidden;
+    overflow-wrap: anywhere;
+}
+
+.footer {
+    color: var(--dish-muted);
+    font-size: 1.8vh;
+}

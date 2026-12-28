@@ -320,9 +320,8 @@ src/
 │   ├── probeScreen.ts       # Probe page status, rows and version via textContent, createElement, replaceChildren & append
 │   └── screen.ts            # Receiver status line, secondary hint, live notice pill, inline hero launch splash and opacity fade visibility
 ├── css/
-│   ├── dish-tokens.css      # Generated design tokens, a byte copy from dish-design; the build ships the ones screen.css and probe.css use
-│   ├── probe.css            # Probe-only page layout imported statically by probe.ts
-│   └── screen.css           # TV-safe receiver layout, every colour from design tokens
+│   ├── dish-tokens.css      # Generated design tokens, a byte copy from dish-design; the build ships the ones screen.css uses
+│   └── screen.css           # TV-safe receiver and probe layout, every colour from design tokens
 └── test/                    # Fakes for the browser scope, Cast runtime, screen and timers, plus the seeded Mulberry32 fuzz PRNG
 e2e/
 ├── support/server.ts        # Serves dist/ and decodes reports

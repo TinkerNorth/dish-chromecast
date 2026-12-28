@@ -108,7 +108,7 @@ function requireLoaded(
  * STREAM_START so Cast cold launch parses only the core receiver shell.
  * Before the engine loads, metrics report idle, session-scoped calls fail as
  * an inactive session and stop does nothing; a start superseded by a later
- * start or stop while loading rejects with 'stream start superseded'.
+ * start or stop while loading rejects with 'start superseded'.
  * @param load - Loader resolving the real engine (a dynamic import).
  * @returns Frozen lazy StreamEnginePort.
  */

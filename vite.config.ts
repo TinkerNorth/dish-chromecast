@@ -9,7 +9,6 @@ import { pruneTokens } from './tools/design-tokens/pruneTokens.ts';
 import { buildNotices } from './tools/notices/notices.ts';
 
 const SCREEN_CSS = resolve(import.meta.dirname, 'src/css/screen.css');
-const PROBE_CSS = resolve(import.meta.dirname, 'src/css/probe.css');
 const DYNAMIC_FACADE_RE =
     /^(?:import"[^"]+";)*export\{([A-Za-z0-9_$]+) as ([A-Za-z0-9_$]+)\}from"\.\/([^"]+)";?$/u;
 const PASSTHROUGH_PRELOAD_RE =
@@ -33,7 +32,8 @@ const BOTH_PAGES_CHUNK = {
 };
 /**
  * Streaming engine, framing and stats HUD loaded only on STREAM_START so
- * streaming TVs never download probe code.
+ * streaming TVs stay isolated from probe-*.js (probe still shares three
+ * domain helpers from this chunk).
  */
 const STREAM_CHUNK = {
     name: 'stream',
@@ -119,9 +119,8 @@ function probeDevCspPlugin(): Plugin {
 }
 
 /**
- * Creates a Vite plugin that ships only the design tokens screen.css and
- * probe.css read. src/css/dish-tokens.css stays the design system's file,
- * byte for byte.
+ * Creates a Vite plugin that ships only the design tokens screen.css reads.
+ * src/css/dish-tokens.css stays the design system's file, byte for byte.
  * @returns Vite plugin.
  */
 function designTokensPlugin(): Plugin {
@@ -134,12 +133,8 @@ function designTokensPlugin(): Plugin {
             }
 
             this.addWatchFile(SCREEN_CSS);
-            this.addWatchFile(PROBE_CSS);
 
-            return pruneTokens(
-                code,
-                `${readFileSync(SCREEN_CSS, 'utf8')}\n${readFileSync(PROBE_CSS, 'utf8')}`
-            );
+            return pruneTokens(code, readFileSync(SCREEN_CSS, 'utf8'));
         }
     };
 }
@@ -234,17 +229,64 @@ function stripEmptyCssCommentsPlugin(): Plugin {
 }
 
 /**
+ * Escape special regular expression characters in a literal text fragment.
+ * @param text - Literal fragment to match.
+ * @returns Escaped regular expression source string.
+ */
+function escapeRegExp(text: string): string {
+    return text.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
+}
+
+/**
+ * Tell whether any non-facade chunk statically imports internalAlias (or a
+ * namespace import) from targetFile.
+ * @param otherChunkCodes - Source code of every other chunk in the bundle.
+ * @param targetFile - Target chunk filename inside assets/.
+ * @param internalAlias - Minified export alias on targetFile.
+ * @returns True when internalAlias must stay exported for static importers.
+ */
+function isExportImportedElsewhere(
+    otherChunkCodes: readonly string[],
+    targetFile: string,
+    internalAlias: string
+): boolean {
+    const importRe = new RegExp(
+        `import\\s*(?:\\*\\s*as\\s*[A-Za-z0-9_$]+|\\{([^}]*)\\})\\s*from\\s*["']\\./${escapeRegExp(targetFile)}["']`,
+        'gu'
+    );
+    const memberRe = new RegExp(
+        `(?:^|,)\\s*${escapeRegExp(internalAlias)}(?:\\s+as\\s+[A-Za-z0-9_$]+)?\\s*(?:,|$)`,
+        'u'
+    );
+
+    for (const code of otherChunkCodes) {
+        for (const match of code.matchAll(importRe)) {
+            const specifiers = match[1];
+
+            if (specifiers === undefined || memberRe.test(specifiers)) {
+                return true;
+            }
+        }
+    }
+
+    return false;
+}
+
+/**
  * Resolve the local identifier inside a chunk's trailing export block for a
- * minified alias, then append the public alias to that export block.
+ * minified alias, replacing it with the public alias or appending the public
+ * alias alongside it when another chunk still imports the internal alias.
  * @param targetCode - Target chunk source code.
  * @param internalAlias - Alias exported by the target chunk.
  * @param publicName - Export name required by callers of the facade chunk.
+ * @param keepInternal - True when another non-facade chunk still imports internalAlias.
  * @returns Updated target chunk code, or null if the export block was not found.
  */
 function addPublicExport(
     targetCode: string,
     internalAlias: string,
-    publicName: string
+    publicName: string,
+    keepInternal: boolean
 ): string | null {
     const match = /export\{([^}]+)\};?\s*$/u.exec(targetCode);
 
@@ -274,9 +316,12 @@ function addPublicExport(
 
     const aliasEntry =
         localName === publicName ? localName : `${localName} as ${publicName}`;
-    const updatedEntries = entries.map((entry, index) =>
-        index === foundIndex ? aliasEntry : entry
-    );
+    const updatedEntries =
+        keepInternal && internalAlias !== publicName
+            ? [...entries, aliasEntry]
+            : entries.map((entry, index) =>
+                  index === foundIndex ? aliasEntry : entry
+              );
 
     return `${targetCode.slice(0, match.index)}export{${updatedEntries.join(',')}};`;
 }
@@ -314,10 +359,23 @@ function inlineDynamicFacadesPlugin(): Plugin {
                         continue;
                     }
 
+                    const otherChunkCodes = Object.entries(bundle)
+                        .filter(
+                            ([otherKey, other]) =>
+                                otherKey !== key && other.type === 'chunk'
+                        )
+                        .map(([, other]) =>
+                            other.type === 'chunk' ? other.code : ''
+                        );
                     const updatedCode = addPublicExport(
                         target.code,
                         internalAlias,
-                        publicName
+                        publicName,
+                        isExportImportedElsewhere(
+                            otherChunkCodes,
+                            targetFile,
+                            internalAlias
+                        )
                     );
 
                     if (updatedCode === null) {
@@ -361,10 +419,7 @@ function inlineDynamicFacadesPlugin(): Plugin {
                     );
 
                     for (const helper of helpers) {
-                        const escaped = helper.replace(
-                            /[.*+?^${}()|[\]\\]/gu,
-                            '\\$&'
-                        );
+                        const escaped = escapeRegExp(helper);
                         const declRe = new RegExp(
                             `(?:const|let|var) ${escaped}=[A-Za-z0-9_$]+=>[A-Za-z0-9_$]+\\(\\);`,
                             'u'

@@ -101,16 +101,16 @@ describe('pruneTokens', () => {
         ).toThrow('dish-tokens.css has no --dish-gold, --dish-tin');
     });
 
-    test('ships from the real token file exactly the tokens the pages read, including canonical telemetry HUD tokens', () => {
+    test('ships from the real token file exactly the tokens screen.css reads, including canonical telemetry HUD tokens', () => {
         const css = resolve(import.meta.dirname, '../../../src/css');
-        const combined = `${readFileSync(resolve(css, 'screen.css'), 'utf8')}\n${readFileSync(resolve(css, 'probe.css'), 'utf8')}`;
+        const screen = readFileSync(resolve(css, 'screen.css'), 'utf8');
         const tokens = readFileSync(resolve(css, 'dish-tokens.css'), 'utf8');
-        const pruned = pruneTokens(tokens, combined);
+        const pruned = pruneTokens(tokens, screen);
         const kept = [...pruned.matchAll(/(--dish-[a-z0-9-]+)\s*:/gu)].map(
             (match) => match[1] ?? ''
         );
 
-        expect(kept.sort()).toEqual([...usedTokens(combined)].sort());
+        expect(kept.sort()).toEqual([...usedTokens(screen)].sort());
         expect(kept).toEqual(
             expect.arrayContaining([
                 '--dish-telemetry-hud-border',

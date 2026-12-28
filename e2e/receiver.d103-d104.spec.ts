@@ -398,7 +398,7 @@ test('renders inline hero launch splash on APP_PREPARE, rejects external URLs, s
     await expect(page.locator('#streamOverlay')).toContainText('HDR->SDR');
 
     // Cold-path STREAM_NOTICE renders over live video and auto-hides cleanly after STREAM_NOTICE_MS.
-    await page.clock.install();
+    await page.clock.pauseAt(await page.evaluate(() => Date.now()));
     await deliver(page, 'sender-1', {
         kind: 'audio-phone',
         label: 'Pixel 9',
@@ -418,6 +418,7 @@ test('renders inline hero launch splash on APP_PREPARE, rejects external URLs, s
 
     await page.clock.fastForward(1);
     await expect(page.locator('#streamNotice')).toBeHidden();
+    await page.clock.resume();
     expect(
         (await sentMessages(page)).some(
             (entry) => entry.message['type'] === 'STREAM_OFFER'
