@@ -7,9 +7,8 @@ import io
 import json
 import os
 import tempfile
-import unittest
+import unittest.mock
 from pathlib import Path
-from unittest import mock
 
 import check_version_consistency as checker
 
@@ -60,7 +59,7 @@ class CheckVersionConsistencyTest(unittest.TestCase):
         stdout = io.StringIO()
         stderr = io.StringIO()
         with (
-            mock.patch.dict(os.environ, env or {}, clear=True),
+            unittest.mock.patch.dict(os.environ, env or {}, clear=True),
             contextlib.redirect_stdout(stdout),
             contextlib.redirect_stderr(stderr),
         ):
