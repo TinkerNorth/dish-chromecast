@@ -40,6 +40,7 @@ A verified CycloneDX Software Bill of Materials (`dish-chromecast-<version>.cdx.
 | `@playwright/test`                  | Real-Chromium end-to-end test runner              | Apache-2.0   |
 | `@types/chromecast-caf-receiver`    | TypeScript definitions for the Cast CAF v3 SDK    | MIT          |
 | `@types/node`                       | TypeScript definitions for Node.js APIs           | MIT          |
+| `@types/ws`                         | TypeScript definitions for the `ws` library       | MIT          |
 | `@vitest/coverage-v8`               | V8 code coverage provider for Vitest              | MIT          |
 | `eslint`                            | JavaScript and TypeScript static linter           | MIT          |
 | `eslint-config-prettier`            | Disables ESLint rules that conflict with Prettier | MIT          |
@@ -50,6 +51,7 @@ A verified CycloneDX Software Bill of Materials (`dish-chromecast-<version>.cdx.
 | `eslint-plugin-promise`             | Best-practice linting for Promises                | ISC          |
 | `globals`                           | Browser and ES global identifier sets for ESLint  | MIT          |
 | `happy-dom`                         | Lightweight DOM for unit tests                    | MIT          |
+| `postcss`                           | CSS parser and AST tooling for build and tests    | MIT          |
 | `prettier`                          | Opinionated code formatter                        | MIT          |
 | `stylelint`                         | CSS linter                                        | MIT          |
 | `stylelint-config-standard`         | Standard Stylelint rule set                       | MIT          |
@@ -57,6 +59,7 @@ A verified CycloneDX Software Bill of Materials (`dish-chromecast-<version>.cdx.
 | `typescript-eslint`                 | TypeScript parser and rules for ESLint            | MIT          |
 | `vite`                              | Production bundler and dev server                 | MIT          |
 | `vitest`                            | Unit test runner                                  | MIT          |
+| `ws`                                | RFC 6455 WebSocket server for the Cast bridge     | MIT          |
 
 ### Python Helper-Script Lint Tools (`scripts/requirements-lint.txt`)
 

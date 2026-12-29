@@ -3,6 +3,7 @@ import { resolve } from 'node:path';
 import { minifySync, type Plugin } from 'vite';
 import { pruneTokens } from '../design-tokens/pruneTokens.ts';
 import { buildNotices } from '../notices/notices.ts';
+import { findCspMetaElement, transformHtmlDocument } from './htmlDoc.ts';
 import { internalPropsForChunk } from './mangleAllowlist.ts';
 
 const REPO_ROOT = resolve(import.meta.dirname, '../..');
@@ -10,8 +11,6 @@ const SCREEN_CSS = resolve(REPO_ROOT, 'src/css/screen.css');
 const PRELOAD_HELPER_ID = '\0vite/preload-helper.js';
 const LIGHTNINGCSS_LIGHT_DARK_RE =
     /--lightningcss-light:\s*;--lightningcss-dark:initial;/gu;
-const CSP_META_RE =
-    /(<meta\b[^>]*http-equiv="Content-Security-Policy"[^>]*content=")([^"]*)(")/i;
 
 /** License texts that go out with every build, by their name in dist/. */
 const LICENSE_TEXTS = Object.entries({
@@ -209,15 +208,23 @@ export function probeDevCspPlugin(
                 return html;
             }
 
-            return html.replace(
-                CSP_META_RE,
-                (
-                    _match: string,
-                    prefix: string,
-                    policy: string,
-                    suffix: string
-                ): string => `${prefix}${relaxProbeDevCsp(policy)}${suffix}`
-            );
+            return transformHtmlDocument(html, (document) => {
+                const meta = findCspMetaElement(document);
+
+                if (meta === null) {
+                    return false;
+                }
+
+                const policy = meta.getAttribute('content');
+
+                if (policy === null) {
+                    return false;
+                }
+
+                meta.setAttribute('content', relaxProbeDevCsp(policy));
+
+                return true;
+            });
         }
     };
 }

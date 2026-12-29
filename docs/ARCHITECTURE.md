@@ -352,6 +352,7 @@ e2e/
 tools/
 ├── build/
 │   ├── bundleBudget.ts      # Single-sourced gzip byte caps and static dist/ contract verification
+│   ├── htmlDoc.ts           # Detached happy-dom HTML parsing and serialization helpers for build checks
 │   ├── inlineDynamicFacades.ts # Build plugin: folds 1-line dynamic-entry re-export facades into their target chunks
 │   ├── mangleAllowlist.ts   # Allowlisted chunk-local private property names for OXC property mangling
 │   └── plugins.ts           # Vite plugins (dev CSP relaxation, token pruning, notices, preload stripping, property mangling, LightningCSS cleanup)
@@ -384,7 +385,6 @@ tools/
     ├── pageServer.ts        # Serves dist/ and the page's WebSocket on 127.0.0.1
     ├── pageQueue.ts         # What waits for the page and whose it is; drops the connection with the most of it
     ├── pageLink.ts          # Script that ties the CAF stand-in to the bridge, and its messages
-    ├── webSocketFrames.ts   # WebSocket frame codec
     ├── statusServer.ts      # JSON status page on 127.0.0.1
     ├── logText.ts           # Writes control characters out and cuts text before it is logged
     └── listen.ts            # Start and stop a TCP server
