@@ -83,6 +83,9 @@ npm run test:coverage
 step "Production Vite build"
 npm run build
 
+step "Bundle gzip budget and isolation check"
+npm run check:bundle
+
 if [ "$quick" -eq 1 ]; then
   echo ""
   echo "Quick local CI checks passed (skipped E2E and external security scanners)."

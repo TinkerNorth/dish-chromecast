@@ -189,7 +189,7 @@ In `webcodecs-dc` a delta is decoded against the frame before it. `src/stream/we
 - **The picture never goes back.** While the chain is whole, a keyframe or a description up to 1,000 ids behind the newest frame is dropped.
 - **A keyframe is owed while the chain is broken**, and asked for until one that will mend it begins to arrive. While a chunk of that one came within the last 250 ms nothing is asked for: a second keyframe would queue behind the first and break the chain again. The 250 ms limit between two requests delays one and never drops it: the reassembly sweep sends what is owed.
 - **Order is settled before.** The reassembler (`src/domain/dhwcReassembly.ts`) holds a delta back while an older frame is still arriving, and hands deltas on by id. On a channel that can lose messages it gives up a frame of which no chunk came for 80 ms, which is also how long `video-u` tries to deliver one (`FRAME_WANTED_MS`). On a channel that loses nothing it gives one up only when 32 others wait. Every comparison of two ids goes through `serialDistance` (`src/domain/serialNumber.ts`), which reads the difference modulo 2^32 as signed.
-- **A decoder lags by time, not by count** (`src/stream/webcodecsDcConfig.ts`): when three or more frames have waited for it, or for its configuration, for a whole second without a break, or 32 wait at once. Fewer are what a slow keyframe held back, and a decoder that keeps up works them off. The keyframe that ends a lag empties the decoder first, so that it does not go behind what waits there. No other keyframe resets a decoder.
+- **A decoder lags by time, not by count** (`src/stream/webcodecsDcConfig.ts`): when four or more frames have waited for it, or for its configuration, for 350 ms without a break, or 28 wait at once. Fewer are what a slow keyframe held back, and a decoder that keeps up works them off. The keyframe that ends a lag empties the decoder first, so that it does not go behind what waits there. No other keyframe resets a decoder.
 
 A frame of which no chunk arrives is noticed by the gap in the ids (`followsChain`), because senders number their frames one by one. The receiver does not wait for such a frame, so the picture pauses until the next keyframe. A keyframe that a delta overtook in this way, on the other channel, is decoded and shown, but it does not mend the chain, since the delta after it is lost: that takes one more keyframe.
 
@@ -225,6 +225,7 @@ docs/
 ├── dish-icon.svg            # Cast application icon source (vector)
 └── dish-icon-512.png        # 512x512 Cast Developer Console icon
 scripts/
+├── check-bundle-budget.mjs  # Fast post-build verifier for gzip budgets, HTML preconnect/script ordering and chunk isolation
 ├── check_no_suppressions.py # Zero-suppression gate (lint/type/coverage ignores, `as any`, `as unknown as`)
 ├── check_version_consistency.py # CHANGELOG.md, package.json and release tag checks
 ├── requirements-lint.txt    # Hash-pinned ruff and mypy for the helper-script lint
@@ -349,6 +350,11 @@ e2e/
 ├── overscan-and-stall.spec.ts # 5% overscan safe zone, 720p telemetry floor, token fonts, D-66 notices, multi-viewer HUD and RECEIVER_LEAVE
 └── bundle.spec.ts           # Gzip budgets (38 KB total, 32 KB streaming, 12 KB cold boot, 2 KB receiver page) and split stream/probe chunk contracts
 tools/
+├── build/
+│   ├── bundleBudget.ts      # Single-sourced gzip byte caps and static dist/ contract verification
+│   ├── inlineDynamicFacades.ts # Build plugin: folds 1-line dynamic-entry re-export facades into their target chunks
+│   ├── mangleAllowlist.ts   # Allowlisted chunk-local private property names for OXC property mangling
+│   └── plugins.ts           # Vite plugins (dev CSP relaxation, token pruning, notices, preload stripping, property mangling, LightningCSS cleanup)
 ├── design-tokens/
 │   └── pruneTokens.ts       # Build step: keeps the custom properties of dish-tokens.css that screen.css uses
 ├── notices/
