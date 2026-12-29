@@ -1,5 +1,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative, resolve, sep } from 'node:path';
+import { Window, type Document } from 'happy-dom';
+import postcss, { type AnyNode, type Declaration } from 'postcss';
 import * as ts from 'typescript';
 
 export const REPO_ROOT = resolve(import.meta.dirname, '..', '..');
@@ -12,6 +14,29 @@ const COMPOSITOR_ONLY_PROPERTIES: ReadonlySet<string> = new Set([
 ]);
 
 const CSS_LENGTH_TOKEN = /^-?(?:\d+(?:\.\d+)?|\.\d+)(?:px|em|rem|vh|vw)?$/u;
+const CSS_STRING_LITERAL = /"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'/gu;
+const COLOUR_LITERAL =
+    /#[\da-f]{3,8}\b|\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color|color-mix)\(/iu;
+const NAMED_COLOUR =
+    /(?<![\w-])(?:aqua|black|blue|cyan|fuchsia|gold|gr[ae]y|green|lime|magenta|maroon|navy|olive|orange|pink|purple|red|silver|teal|violet|white|yellow)(?![\w-])/iu;
+
+const HTML_PARSER_WINDOW = new Window({
+    settings: {
+        disableJavaScriptFileLoading: true,
+        enableCSSFileLoading: false,
+        enableJavaScriptEvaluation: false
+    }
+});
+const HTML_PARSER = new HTML_PARSER_WINDOW.DOMParser();
+
+/**
+ * Parse an HTML string into a detached happy-dom document.
+ * @param html - HTML document text.
+ * @returns Parsed DOM document.
+ */
+function parseHtmlDocument(html: string): Document {
+    return HTML_PARSER.parseFromString(html, 'text/html');
+}
 
 /**
  * Read a repository file as UTF-8 text with line endings normalised to LF.
@@ -75,13 +100,15 @@ export function listRootFiles(
 export function parseCspMeta(
     html: string
 ): ReadonlyMap<string, readonly string[]> | null {
-    const match =
-        /<meta\s+http-equiv="Content-Security-Policy"\s+content="([^"]*)"/iu.exec(
-            html
-        );
-    const policy = match?.[1];
+    const document = parseHtmlDocument(html);
+    const meta = [...document.querySelectorAll('meta')].find(
+        (element) =>
+            element.getAttribute('http-equiv')?.toLowerCase() ===
+            'content-security-policy'
+    );
+    const policy = meta?.getAttribute('content');
 
-    if (policy === undefined) {
+    if (policy === null || policy === undefined) {
         return null;
     }
 
@@ -104,18 +131,15 @@ export function parseCspMeta(
  * @returns Attribute strings of each opening script tag.
  */
 export function listScriptTags(html: string): readonly string[] {
-    return [...html.matchAll(/<script\b([^>]*)>/giu)].map(
-        (match) => match[1] ?? ''
-    );
-}
+    const document = parseHtmlDocument(html);
 
-/**
- * Remove CSS block comments.
- * @param css - Stylesheet text.
- * @returns Stylesheet text without comments.
- */
-function stripCssComments(css: string): string {
-    return css.replace(/\/\*[\s\S]*?\*\//gu, '');
+    return [...document.querySelectorAll('script')].map((script) =>
+        [...script.attributes]
+            .map((attr) =>
+                attr.value === '' ? attr.name : `${attr.name}="${attr.value}"`
+            )
+            .join(' ')
+    );
 }
 
 /**
@@ -135,54 +159,52 @@ function lengthToPx(token: string): number {
 }
 
 /**
- * Split a comma-separated CSS value at top level, ignoring commas inside
- * function parentheses.
- * @param value - CSS declaration value.
- * @returns Top-level layers.
+ * Find the name of an enclosing `@keyframes` at-rule if a declaration lives
+ * inside one.
+ * @param decl - PostCSS declaration node.
+ * @returns Keyframes identifier, or null when outside `@keyframes`.
  */
-function splitTopLevel(value: string): readonly string[] {
-    const layers: string[] = [];
-    let depth = 0;
-    let current = '';
+function enclosingKeyframesName(decl: Declaration): string | null {
+    let current: AnyNode | undefined = decl.parent;
 
-    for (const char of value) {
-        if (char === '(') {
-            depth += 1;
-        } else if (char === ')') {
-            depth -= 1;
+    while (current !== undefined) {
+        if (
+            current.type === 'atrule' &&
+            current.name.toLowerCase().endsWith('keyframes')
+        ) {
+            return current.params;
         }
 
-        if (char === ',' && depth === 0) {
-            layers.push(current.trim());
-            current = '';
-        } else {
-            current += char;
-        }
+        current = current.parent;
     }
 
-    layers.push(current.trim());
-
-    return layers.filter((layer) => layer.length > 0);
+    return null;
 }
 
 /**
- * Report box-shadow and text-shadow layers whose blur radius exceeds the
- * CastOS budget.
- * @param css - Comment-free stylesheet text.
- * @returns Violation messages.
+ * Report CastOS compositing violations for a single PostCSS declaration.
+ * @param decl - PostCSS declaration node.
+ * @param violations - Mutable violation list.
  */
-function findShadowBlurViolations(css: string): readonly string[] {
-    const violations: string[] = [];
+function checkCastOsDeclaration(decl: Declaration, violations: string[]): void {
+    const property = decl.prop.toLowerCase();
+    const keyframes = enclosingKeyframesName(decl);
 
-    for (const match of css.matchAll(
-        /(?:^|[;{\s])((?:box|text)-shadow)\s*:\s*([^;{}]+)/giu
-    )) {
-        const property = match[1] ?? '';
+    if (keyframes !== null && !COMPOSITOR_ONLY_PROPERTIES.has(property)) {
+        violations.push(`@keyframes ${keyframes} animates ${property}`);
+    }
 
-        for (const layer of splitTopLevel(match[2] ?? '')) {
-            const withoutColors = layer.replace(/[a-z-]+\([^)]*\)/giu, ' ');
-            const lengths = withoutColors
-                .split(/\s+/u)
+    if (
+        property === 'backdrop-filter' ||
+        property === '-webkit-backdrop-filter'
+    ) {
+        violations.push('backdrop-filter is forbidden');
+    } else if (property === 'filter' && /\bblur\s*\(/iu.test(decl.value)) {
+        violations.push(`filter blur is forbidden: ${decl.value}`);
+    } else if (property === 'box-shadow' || property === 'text-shadow') {
+        for (const layer of postcss.list.comma(decl.value)) {
+            const lengths = postcss.list
+                .space(layer)
                 .filter((token) => CSS_LENGTH_TOKEN.test(token));
             const blur = lengths[2];
 
@@ -195,47 +217,18 @@ function findShadowBlurViolations(css: string): readonly string[] {
                 );
             }
         }
-    }
+    } else if (
+        property === 'transition' ||
+        property === 'transition-property'
+    ) {
+        for (const layer of postcss.list.comma(decl.value)) {
+            const animated = (postcss.list.space(layer)[0] ?? '').toLowerCase();
 
-    return violations;
-}
-
-/**
- * Report properties animated by keyframes or transitions that are not
- * compositor-only (opacity, transform).
- * @param css - Comment-free stylesheet text.
- * @returns Violation messages.
- */
-function findLayoutAnimationViolations(css: string): readonly string[] {
-    const violations: string[] = [];
-
-    for (const block of css.matchAll(
-        /@keyframes\s+([\w-]+)\s*\{((?:[^{}]*\{[^{}]*\})*)[^{}]*\}/giu
-    )) {
-        for (const decl of (block[2] ?? '').matchAll(/([a-z-]+)\s*:/giu)) {
-            const property = (decl[1] ?? '').toLowerCase();
-
-            if (!COMPOSITOR_ONLY_PROPERTIES.has(property)) {
-                violations.push(
-                    `@keyframes ${block[1] ?? ''} animates ${property}`
-                );
+            if (!COMPOSITOR_ONLY_PROPERTIES.has(animated)) {
+                violations.push(`transition on ${animated}`);
             }
         }
     }
-
-    for (const match of css.matchAll(
-        /(?:^|[;{\s])transition(?:-property)?\s*:\s*([^;{}]+)/giu
-    )) {
-        for (const layer of splitTopLevel(match[1] ?? '')) {
-            const property = (layer.split(/\s+/u)[0] ?? '').toLowerCase();
-
-            if (!COMPOSITOR_ONLY_PROPERTIES.has(property)) {
-                violations.push(`transition on ${property}`);
-            }
-        }
-    }
-
-    return violations;
 }
 
 /**
@@ -246,26 +239,14 @@ function findLayoutAnimationViolations(css: string): readonly string[] {
  * @returns Violation messages, empty when the stylesheet is CastOS-safe.
  */
 export function findCastOsCssViolations(css: string): readonly string[] {
-    const clean = stripCssComments(css);
+    const root = postcss.parse(css);
     const violations: string[] = [];
 
-    if (/(?:^|[;{\s])(?:-webkit-)?backdrop-filter\s*:/iu.test(clean)) {
-        violations.push('backdrop-filter is forbidden');
-    }
+    root.walkDecls((decl) => {
+        checkCastOsDeclaration(decl, violations);
+    });
 
-    for (const match of clean.matchAll(
-        /(?:^|[;{\s])filter\s*:\s*([^;{}]+)/giu
-    )) {
-        if (/\bblur\s*\(/iu.test(match[1] ?? '')) {
-            violations.push(`filter blur is forbidden: ${match[1] ?? ''}`);
-        }
-    }
-
-    return [
-        ...violations,
-        ...findShadowBlurViolations(clean),
-        ...findLayoutAnimationViolations(clean)
-    ];
+    return violations;
 }
 
 /**
@@ -276,17 +257,18 @@ export function findCastOsCssViolations(css: string): readonly string[] {
  * @returns Offending declarations, empty when every colour is a token.
  */
 export function findColourLiterals(css: string): readonly string[] {
-    const literal =
-        /#[\da-f]{3,8}\b|\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color|color-mix)\(/iu;
-    const named =
-        /(?<![\w-])(?:aqua|black|blue|cyan|fuchsia|gold|gr[ae]y|green|lime|magenta|maroon|navy|olive|orange|pink|purple|red|silver|teal|violet|white|yellow)(?![\w-])/iu;
+    const root = postcss.parse(css);
+    const offending: string[] = [];
 
-    return [...stripCssComments(css).matchAll(/[\w-]+\s*:\s*[^;{}]+(?=[;}])/gu)]
-        .map((match) => match[0].trim())
-        .filter(
-            (declaration) =>
-                literal.test(declaration) || named.test(declaration)
-        );
+    root.walkDecls((decl) => {
+        const unquoted = decl.value.replace(CSS_STRING_LITERAL, ' ');
+
+        if (COLOUR_LITERAL.test(unquoted) || NAMED_COLOUR.test(unquoted)) {
+            offending.push(`${decl.prop}: ${decl.value}`);
+        }
+    });
+
+    return offending;
 }
 
 /**

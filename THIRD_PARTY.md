@@ -50,6 +50,7 @@ A verified CycloneDX Software Bill of Materials (`dish-chromecast-<version>.cdx.
 | `eslint-plugin-promise`             | Best-practice linting for Promises                | ISC          |
 | `globals`                           | Browser and ES global identifier sets for ESLint  | MIT          |
 | `happy-dom`                         | Lightweight DOM for unit tests                    | MIT          |
+| `postcss`                           | CSS parser and AST tooling for build and tests    | MIT          |
 | `prettier`                          | Opinionated code formatter                        | MIT          |
 | `stylelint`                         | CSS linter                                        | MIT          |
 | `stylelint-config-standard`         | Standard Stylelint rule set                       | MIT          |

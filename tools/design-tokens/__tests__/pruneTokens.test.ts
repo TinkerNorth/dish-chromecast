@@ -101,6 +101,51 @@ describe('pruneTokens', () => {
         ).toThrow('dish-tokens.css has no --dish-gold, --dish-tin');
     });
 
+    test('ignores comments containing CSS syntax, strips nested light media blocks, and follows chained var() fallbacks', () => {
+        const tricky = [
+            '@charset "utf-8";',
+            '/* --dish-fake: ; {} var(--dish-commented) */',
+            ':root {',
+            '  --dish-primary: #4fe3ff; /* ; } { */',
+            '  --dish-fallback: #060818;',
+            '  --dish-unused: #111111;',
+            '}',
+            '@media (prefers-color-scheme: light) {',
+            '  @supports (color: oklch(0 0 0)) {',
+            '    :root:not([data-theme]) {',
+            '      --dish-primary: #0d748e;',
+            '    }',
+            '  }',
+            '}',
+            '@media (prefers-contrast: more) {',
+            '  :root {',
+            '    /* comment only once pruned */',
+            '    --dish-unused: #222222;',
+            '  }',
+            '}',
+            '@media (forced-colors: active) {',
+            '  :root {',
+            '    --dish-fallback: Canvas;',
+            '  }',
+            '}'
+        ].join('\n');
+        const page = [
+            '/* .ignored { color: var(--dish-commented); } */',
+            '.a { color: var(--dish-primary, var(--dish-fallback)); }'
+        ].join('\n');
+        const pruned = pruneTokens(tricky, page);
+
+        expect(pruned).toContain('@charset "utf-8";');
+        expect(pruned).toContain('--dish-primary: #4fe3ff;');
+        expect(pruned).toContain('--dish-fallback: #060818;');
+        expect(pruned).toContain('@media (forced-colors: active)');
+        expect(pruned).toContain('--dish-fallback: Canvas;');
+        expect(pruned).not.toContain('--dish-unused');
+        expect(pruned).not.toContain('#0d748e');
+        expect(pruned).not.toContain('prefers-color-scheme');
+        expect(pruned).not.toContain('prefers-contrast');
+    });
+
     test('ships from the real token file exactly the tokens screen.css reads, including canonical telemetry HUD tokens', () => {
         const css = resolve(import.meta.dirname, '../../../src/css');
         const screen = readFileSync(resolve(css, 'screen.css'), 'utf8');
