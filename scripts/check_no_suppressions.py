@@ -7,6 +7,7 @@ Usage:
 
 from __future__ import annotations
 
+import argparse
 import re
 import sys
 from pathlib import Path
@@ -140,19 +141,19 @@ def scan_files(targets: tuple[Path, ...]) -> list[str]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    args = argv if argv is not None else sys.argv[1:]
-    if args:
-        targets = tuple(Path(a) for a in args)
-        missing = [target for target in targets if not target.exists()]
-        if missing:
-            for target in missing:
-                print(
-                    f"check_no_suppressions: target path does not exist: {target}",
-                    file=sys.stderr,
-                )
-            return 2
-    else:
-        targets = DEFAULT_TARGETS
+    parser = argparse.ArgumentParser(description="Enforce zero lint/type suppressions.")
+    parser.add_argument("paths", nargs="*", type=Path, help="Paths to scan.")
+    explicit: list[Path] = parser.parse_args(argv).paths
+    missing = [target for target in explicit if not target.exists()]
+    if missing:
+        for target in missing:
+            print(
+                f"check_no_suppressions: target path does not exist: {target}",
+                file=sys.stderr,
+            )
+        return 2
+
+    targets = tuple(explicit) if explicit else DEFAULT_TARGETS
 
     violations = scan_files(targets)
     if violations:
