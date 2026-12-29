@@ -9,6 +9,9 @@ export const MAX_CONNECTIONS = 32;
 /** Most bytes that may wait for a sender that does not read them. */
 export const MAX_SENDER_WAITING_BYTES = 1_048_576;
 
+/** The longest WebSocket message the receiver page may send in one piece. */
+export const MAX_SOCKET_MESSAGE_BYTES = 1_048_576;
+
 /**
  * Virtual connections, to the platform and the app together. Every connection
  * has its first of each kind, however many others ask. These two numbers bound

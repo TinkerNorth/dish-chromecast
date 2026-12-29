@@ -1,6 +1,10 @@
 import { Duplex } from 'node:stream';
 import { beforeEach, describe, expect, test } from 'vitest';
-import { createPageQueue, type PageQueue } from '../pageQueue.ts';
+import {
+    createPageQueue,
+    type PageQueue,
+    type PageSink
+} from '../pageQueue.ts';
 import { eventually } from './eventually.helpers.ts';
 
 /** What the stream holds before it says that it is full, as a socket does. */
@@ -11,6 +15,7 @@ interface StuckStream {
     readonly heard: () => string;
     /** Take what it was given, and everything from now on. */
     readonly release: () => void;
+    readonly sink: PageSink;
     readonly stream: Duplex;
 }
 
@@ -27,7 +32,7 @@ function createStuckStream(): StuckStream {
         highWaterMark: STREAM_BYTES,
         read: (): void => undefined,
         write: (chunk: Buffer, _encoding, done): void => {
-            written.push(chunk.toString('latin1'));
+            written.push(chunk.toString('utf8'));
 
             if (isStuck) {
                 finish = done;
@@ -36,6 +41,16 @@ function createStuckStream(): StuckStream {
             }
         }
     });
+    const sink: PageSink = {
+        bufferedBytes: () => stream.writableLength,
+        needsDrain: () => stream.writableNeedDrain,
+        onDrain: (listener) => {
+            stream.on('drain', listener);
+        },
+        send: (text) => {
+            stream.write(text);
+        }
+    };
 
     return {
         heard: () => written.join(''),
@@ -43,18 +58,19 @@ function createStuckStream(): StuckStream {
             isStuck = false;
             finish?.();
         },
+        sink,
         stream
     };
 }
 
 /**
- * Build a frame of some size.
+ * Build a UTF-8 message of some byte length.
  * @param size - Bytes.
  * @param mark - Text it begins with.
- * @returns The frame.
+ * @returns The message text.
  */
-function frame(size: number, mark = ''): Uint8Array {
-    return Buffer.from(mark.padEnd(size, '.'));
+function frame(size: number, mark = ''): string {
+    return mark.padEnd(size, '.');
 }
 
 let page: StuckStream;
@@ -70,7 +86,7 @@ function marks(): readonly string[] {
 
 beforeEach(() => {
     page = createStuckStream();
-    queue = createPageQueue(page.stream);
+    queue = createPageQueue(page.sink);
     // From here on every byte waits in the queue, and is counted there.
     queue.add(frame(STREAM_BYTES), null);
 });

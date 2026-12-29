@@ -4,6 +4,7 @@ const WIRE_BYTES = 2;
 const WIRE_FIXED32 = 5;
 
 const MAX_VARINT_BYTES = 10;
+const MAX_SAFE_VARINT = BigInt(Number.MAX_SAFE_INTEGER);
 
 /** The fields of one protobuf message, by number. */
 export interface WireFields {
@@ -68,24 +69,29 @@ export function bytesField(
 }
 
 /**
- * Read a varint.
+ * Read an unsigned varint within JavaScript's exact safe integer range.
  * @param bytes - Protobuf bytes.
  * @param start - Offset of the varint.
- * @returns The value and the offset after it, or null when it does not end.
+ * @returns The value and the offset after it, or null when malformed or over MAX_SAFE_INTEGER.
  */
 function readVarint(bytes: Uint8Array, start: number): Varint | null {
-    let scale = 1;
-    let value = 0;
+    let shift = 0n;
+    let value = 0n;
 
     for (const [index, byte] of bytes
         .subarray(start, start + MAX_VARINT_BYTES)
         .entries()) {
-        value += (byte % 0x80) * scale;
-        scale *= 0x80;
+        value += BigInt(byte & 0x7f) << shift;
+
+        if (value > MAX_SAFE_VARINT) {
+            return null;
+        }
 
         if (byte < 0x80) {
-            return { next: start + index + 1, value };
+            return { next: start + index + 1, value: Number(value) };
         }
+
+        shift += 7n;
     }
 
     return null;

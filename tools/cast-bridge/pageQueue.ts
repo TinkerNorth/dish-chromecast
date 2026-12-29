@@ -1,4 +1,3 @@
-import type { Duplex } from 'node:stream';
 import {
     MAX_PAGE_WAITING_BYTES,
     MAX_PAGE_WAITING_BYTES_IN_ALL
@@ -7,10 +6,19 @@ import {
 /** The connection a message came from, or null for what the page must hear. */
 export type Payer = string | null;
 
+/** Underlying WebSocket transport reporting socket backpressure and buffered bytes. */
+export interface PageSink {
+    readonly bufferedBytes: () => number;
+    readonly needsDrain: () => boolean;
+    readonly onDrain: (listener: () => void) => void;
+    readonly send: (text: string) => void;
+}
+
 interface Waiting {
-    readonly frame: Uint8Array;
+    readonly byteLength: number;
     readonly isSenderList: boolean;
     readonly payer: Payer;
+    readonly text: string;
 }
 
 /** What waits of one connection. */
@@ -24,13 +32,13 @@ const NO_SHARE: Share = { bytes: 0, isGone: false };
 /** What waits for a page, in order, and which connection each of it is from. */
 export interface PageQueue {
     /**
-     * Add a frame, and write what the page takes. When senders have too much
-     * waiting then, everything of the connections with the most of it is
+     * Add a UTF-8 message, and write what the page takes. When senders have too
+     * much waiting then, everything of the connections with the most of it is
      * thrown away: those that are gone first.
      */
-    readonly add: (frame: Uint8Array, payer: Payer) => readonly string[];
+    readonly add: (text: string, payer: Payer) => readonly string[];
     /** Add the list of senders that are left, in place of an older one. */
-    readonly addSenderList: (frame: Uint8Array) => void;
+    readonly addSenderList: (text: string) => void;
     /** Bytes that wait, those in the socket included. */
     readonly bytes: () => number;
     /** Write everything at once, for a page that is about to go. */
@@ -41,18 +49,18 @@ export interface PageQueue {
 
 /**
  * Queue what a page is sent. A socket forgets whose bytes it holds, so it is
- * given a frame only while it takes them.
- * @param socket - The page's link.
+ * given a message only while it takes them.
+ * @param sink - The page's WebSocket sink.
  * @returns The queue.
  */
-export function createPageQueue(socket: Duplex): PageQueue {
+export function createPageQueue(sink: PageSink): PageQueue {
     const shares = new Map<string, Share>();
     let waiting: Waiting[] = [];
     let bytes = 0;
     let paidBytes = 0;
 
-    const account = ({ frame, payer }: Waiting, sign: -1 | 1): void => {
-        const change = sign * frame.byteLength;
+    const account = ({ byteLength, payer }: Waiting, sign: -1 | 1): void => {
+        const change = sign * byteLength;
 
         bytes += change;
 
@@ -77,7 +85,7 @@ export function createPageQueue(socket: Duplex): PageQueue {
                 break;
             }
 
-            socket.write(entry.frame);
+            sink.send(entry.text);
             account(entry, -1);
             written += 1;
         }
@@ -85,7 +93,7 @@ export function createPageQueue(socket: Duplex): PageQueue {
         waiting.splice(0, written);
     };
     const write = (): void => {
-        writeWhile(() => !socket.writableNeedDrain);
+        writeWhile(() => !sink.needsDrain());
     };
     const remove = (isRemoved: (entry: Waiting) => boolean): void => {
         waiting = waiting.filter((entry) => {
@@ -120,13 +128,18 @@ export function createPageQueue(socket: Duplex): PageQueue {
         return bestId;
     };
 
-    socket.on('drain', write);
+    sink.onDrain(write);
 
     return {
-        add: (frame, payer): readonly string[] => {
+        add: (text, payer): readonly string[] => {
             const removed: string[] = [];
 
-            push({ frame, isSenderList: false, payer });
+            push({
+                byteLength: Buffer.byteLength(text),
+                isSenderList: false,
+                payer,
+                text
+            });
 
             let excess = paidBytes - MAX_PAGE_WAITING_BYTES;
 
@@ -140,11 +153,16 @@ export function createPageQueue(socket: Duplex): PageQueue {
 
             return removed;
         },
-        addSenderList: (frame): void => {
+        addSenderList: (text): void => {
             remove((entry) => entry.isSenderList);
-            push({ frame, isSenderList: true, payer: null });
+            push({
+                byteLength: Buffer.byteLength(text),
+                isSenderList: true,
+                payer: null,
+                text
+            });
         },
-        bytes: () => bytes + socket.writableLength,
+        bytes: () => bytes + sink.bufferedBytes(),
         flush: (): void => {
             writeWhile(() => true);
         },

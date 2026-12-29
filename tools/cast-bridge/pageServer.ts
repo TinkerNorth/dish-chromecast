@@ -4,19 +4,16 @@ import {
     type ServerResponse
 } from 'node:http';
 import type { Duplex } from 'node:stream';
+import { WebSocket, WebSocketServer } from 'ws';
 import { readDistFile } from '../../e2e/support/distFiles.ts';
+import {
+    MAX_PAGE_WAITING_BYTES_IN_ALL,
+    MAX_SOCKET_MESSAGE_BYTES
+} from './limits.ts';
 import { closeServer, listen } from './listen.ts';
-import { MAX_PAGE_WAITING_BYTES_IN_ALL } from './limits.ts';
 import { parsePageMessage, type PageMessage } from './pageLink.ts';
 import { createPageQueue, type PageQueue, type Payer } from './pageQueue.ts';
 import type { CountEvent } from './tally.ts';
-import {
-    acceptKey,
-    createSocketReader,
-    encodePongFrame,
-    encodeTextFrame,
-    type SocketEvent
-} from './webSocketFrames.ts';
 
 const LINK_PATH = '/link/';
 const LOOPBACK = '127.0.0.1';
@@ -24,6 +21,7 @@ const LOOPBACK = '127.0.0.1';
 interface Link {
     readonly queue: PageQueue;
     readonly socket: Duplex;
+    readonly ws: WebSocket;
 }
 
 export interface PageServerOptions {
@@ -73,83 +71,82 @@ export async function startPageServer(
 ): Promise<PageServer> {
     const { count, distDir, log, onGone, onMessage } = options;
     const links = new Map<string, Link | null>();
-    // One per launch: http.Server forgets a socket once it is upgraded.
-    const upgraded = new Set<Duplex>();
+    const wss = new WebSocketServer({
+        maxPayload: MAX_SOCKET_MESSAGE_BYTES,
+        noServer: true,
+        perMessageDeflate: false
+    });
     const server = createServer((request, response) => {
         servePage(distDir, request, response);
     });
     const port = await listen(server, 0, LOOPBACK);
     const origin = `http://${LOOPBACK}:${port}`;
 
-    const handle = (
-        sessionId: string,
-        socket: Duplex,
-        event: SocketEvent
-    ): void => {
-        if (event.type === 'ping') {
-            socket.write(encodePongFrame(event.data));
-        } else if (event.type === 'text') {
-            const message = parsePageMessage(event.text);
+    server.on(
+        'upgrade',
+        (request: IncomingMessage, socket: Duplex, head: Buffer) => {
+            const sessionId = String(request.url).slice(LINK_PATH.length);
+            const key = request.headers['sec-websocket-key'];
 
-            if (message === null) {
+            if (
+                request.headers.origin !== origin ||
+                key === undefined ||
+                links.get(sessionId) !== null
+            ) {
                 count(
-                    'unknownPageMessage',
-                    'The page sent something the bridge does not know'
+                    'refusedPage',
+                    'Refused a WebSocket that is not the page of this launch'
                 );
-            } else if (links.get(sessionId)?.socket === socket) {
-                onMessage(sessionId, message);
+                socket.end(
+                    'HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n'
+                );
+
+                return;
             }
-        } else {
-            socket.destroy();
+
+            wss.handleUpgrade(request, socket, head, (ws) => {
+                const queue = createPageQueue({
+                    bufferedBytes: () => ws.bufferedAmount,
+                    needsDrain: () => socket.writableNeedDrain,
+                    onDrain: (listener) => {
+                        socket.on('drain', listener);
+                    },
+                    send: (text) => {
+                        ws.send(text);
+                    }
+                });
+
+                links.set(sessionId, { queue, socket, ws });
+                ws.addEventListener('message', ({ data }) => {
+                    if (typeof data !== 'string') {
+                        ws.terminate();
+
+                        return;
+                    }
+
+                    const message = parsePageMessage(data);
+
+                    if (message === null) {
+                        count(
+                            'unknownPageMessage',
+                            'The page sent something the bridge does not know'
+                        );
+                    } else if (links.get(sessionId)?.ws === ws) {
+                        onMessage(sessionId, message);
+                    }
+                });
+                ws.on('error', () => {
+                    ws.terminate();
+                });
+                ws.on('close', () => {
+                    if (links.get(sessionId)?.ws === ws) {
+                        links.delete(sessionId);
+                        onGone(sessionId);
+                    }
+                });
+            });
         }
-    };
-
-    server.on('upgrade', (request: IncomingMessage, socket: Duplex) => {
-        const sessionId = String(request.url).slice(LINK_PATH.length);
-        const key = request.headers['sec-websocket-key'];
-
-        upgraded.add(socket);
-        socket.on('close', () => {
-            upgraded.delete(socket);
-        });
-        socket.on('error', () => {
-            socket.destroy();
-        });
-        // An upgraded socket stays half open after the browser hangs up.
-        socket.on('end', () => {
-            socket.destroy();
-        });
-
-        if (
-            request.headers.origin !== origin ||
-            key === undefined ||
-            links.get(sessionId) !== null
-        ) {
-            count(
-                'refusedPage',
-                'Refused a WebSocket that is not the page of this launch'
-            );
-            socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
-
-            return;
-        }
-
-        const reader = createSocketReader();
-
-        socket.write(upgradeResponse(key));
-        links.set(sessionId, { queue: createPageQueue(socket), socket });
-        socket.on('data', (chunk: Buffer) => {
-            for (const event of reader.push(chunk)) {
-                handle(sessionId, socket, event);
-            }
-        });
-        socket.on('close', () => {
-            if (links.get(sessionId)?.socket === socket) {
-                links.delete(sessionId);
-                onGone(sessionId);
-            }
-        });
-    });
+    );
 
     return {
         allow: (sessionId): string => {
@@ -158,11 +155,12 @@ export async function startPageServer(
             return `ws://${LOOPBACK}:${port}${LINK_PATH}${sessionId}`;
         },
         close: async (): Promise<void> => {
-            for (const socket of upgraded) {
-                socket.destroy();
+            for (const client of wss.clients) {
+                client.terminate();
             }
 
             links.clear();
+            wss.close();
             server.closeAllConnections();
             await closeServer(server);
         },
@@ -193,56 +191,32 @@ function createSender(
             const link = links.get(sessionId);
 
             if (link?.queue.bytes() === 0) {
-                link.queue.add(encode(command), null);
+                link.queue.add(JSON.stringify(command), null);
             }
         },
         markGone: (sessionId, connectionId): void => {
             links.get(sessionId)?.queue.markGone(connectionId);
         },
         send: (sessionId, command, payer): readonly string[] => {
-            const link = links.get(sessionId) ?? null;
+            const link = links.get(sessionId);
 
-            if (link === null) {
+            if (link?.ws.readyState !== WebSocket.OPEN) {
                 return [];
             }
 
-            const removed = link.queue.add(encode(command), payer);
+            const removed = link.queue.add(JSON.stringify(command), payer);
 
             if (link.queue.bytes() > MAX_PAGE_WAITING_BYTES_IN_ALL) {
                 log('The page does not read what it is sent');
-                link.socket.destroy();
+                link.ws.terminate();
             }
 
             return removed;
         },
         sendSenderList: (sessionId, command): void => {
-            links.get(sessionId)?.queue.addSenderList(encode(command));
+            links.get(sessionId)?.queue.addSenderList(JSON.stringify(command));
         }
     };
-}
-
-/**
- * Write a command as the page reads it.
- * @param command - Command.
- * @returns WebSocket frame.
- */
-function encode(command: unknown): Uint8Array {
-    return encodeTextFrame(JSON.stringify(command));
-}
-
-/**
- * Build the answer that turns a request into a WebSocket.
- * @param key - The request's Sec-WebSocket-Key.
- * @returns HTTP response head.
- */
-function upgradeResponse(key: string): string {
-    return [
-        'HTTP/1.1 101 Switching Protocols',
-        'Upgrade: websocket',
-        'Connection: Upgrade',
-        `Sec-WebSocket-Accept: ${acceptKey(key)}`,
-        '\r\n'
-    ].join('\r\n');
 }
 
 /**

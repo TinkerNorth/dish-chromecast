@@ -8,11 +8,9 @@ import {
 import { parseChallenge } from '../deviceAuth.ts';
 import { DNS_TYPE, encodeName, parseDnsQuery } from '../dns.ts';
 import { createFrameReader, encodeFrame } from '../frames.ts';
-import { bytesField, varintField } from '../protobuf.ts';
-import { createSocketReader } from '../webSocketFrames.ts';
+import { bytesField, readFields, varintField } from '../protobuf.ts';
 import { queryPacket, SERVICE } from './dns.helpers.ts';
 import { GROUP, LOOPBACK, respond } from './mdns.helpers.ts';
-import { clientFrame } from './webSocket.helpers.ts';
 
 const SEED = 0x63_61_73_74;
 const ITERATIONS = 3000;
@@ -189,32 +187,42 @@ describe('bridge wire format fuzzing', () => {
         }
     });
 
-    it('reads the same WebSocket texts however the stream is cut, and survives noise', () => {
-        const prng = createPrng(SEED + 3);
-        const kinds = ['close', 'error', 'ping', 'text'];
+    it('caps protobuf varints at Number.MAX_SAFE_INTEGER and rejects overflow or unterminated varints', () => {
+        const maxSafe = readFields(
+            Buffer.concat([
+                Uint8Array.of(0x08),
+                Buffer.from('ffffffffffffff0f', 'hex')
+            ])
+        );
 
-        for (let index = 0; index < 500; index += 1) {
-            const label = `seed ${prng.seed} iteration ${index}`;
-            const texts = Array.from({ length: prng.int(1, 5) }, () =>
-                prng.string(200)
-            );
-            const stream = Buffer.concat(
-                texts.map((text) => clientFrame(0x1, text))
-            );
-            const reader = createSocketReader();
-            const noise = createSocketReader();
-
-            expect(
-                slices(prng, stream).flatMap((piece) => reader.push(piece)),
-                label
-            ).toEqual(texts.map((text) => ({ text, type: 'text' })));
-
-            for (const event of slices(prng, damage(prng, stream)).flatMap(
-                (piece) => noise.push(piece)
-            )) {
-                expect(kinds, label).toContain(event.type);
-            }
-        }
+        expect(maxSafe?.varints.get(1)).toBe(Number.MAX_SAFE_INTEGER);
+        // 2^53 = Number.MAX_SAFE_INTEGER + 1 must be rejected instead of losing precision.
+        expect(
+            readFields(
+                Buffer.concat([
+                    Uint8Array.of(0x08),
+                    Buffer.from('8080808080808010', 'hex')
+                ])
+            )
+        ).toBeNull();
+        // Maximum 64-bit unsigned varint must also be rejected.
+        expect(
+            readFields(
+                Buffer.concat([
+                    Uint8Array.of(0x08),
+                    Buffer.from('ffffffffffffffffff01', 'hex')
+                ])
+            )
+        ).toBeNull();
+        // Unterminated varint whose accumulated value stays 0 hits the length bound.
+        expect(
+            readFields(
+                Buffer.concat([
+                    Uint8Array.of(0x08),
+                    Buffer.from('80'.repeat(10), 'hex')
+                ])
+            )
+        ).toBeNull();
     });
 
     it('parses damaged and random DNS packets to a query or to null, never throwing or hanging', () => {

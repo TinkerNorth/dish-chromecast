@@ -1,14 +1,14 @@
 /**
  * Build a masked frame as a browser sends it.
  * @param opcode - Frame opcode.
- * @param payload - Payload text.
+ * @param payload - Payload text or raw bytes.
  * @param options - Frame options.
  * @param options.final - Whether this is the last fragment (default true).
  * @returns Frame bytes.
  */
 export function clientFrame(
     opcode: number,
-    payload: string,
+    payload: string | Uint8Array,
     options: { readonly final?: boolean } = {}
 ): Buffer {
     const mask = [0x12, 0x34, 0x56, 0x78];

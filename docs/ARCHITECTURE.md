@@ -385,7 +385,6 @@ tools/
     ├── pageServer.ts        # Serves dist/ and the page's WebSocket on 127.0.0.1
     ├── pageQueue.ts         # What waits for the page and whose it is; drops the connection with the most of it
     ├── pageLink.ts          # Script that ties the CAF stand-in to the bridge, and its messages
-    ├── webSocketFrames.ts   # WebSocket frame codec
     ├── statusServer.ts      # JSON status page on 127.0.0.1
     ├── logText.ts           # Writes control characters out and cuts text before it is logged
     └── listen.ts            # Start and stop a TCP server

@@ -46,8 +46,14 @@ export class FakePage {
             headers: {
                 Connection: 'Upgrade',
                 Origin: origin,
+                'Sec-WebSocket-Version': '13',
                 Upgrade: 'websocket',
-                ...(withKey ? { 'Sec-WebSocket-Key': 'a2V5' } : {})
+                ...(withKey
+                    ? {
+                          'Sec-WebSocket-Key':
+                              Buffer.alloc(16).toString('base64')
+                      }
+                    : {})
             }
         });
 
