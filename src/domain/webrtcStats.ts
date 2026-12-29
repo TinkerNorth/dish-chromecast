@@ -181,11 +181,12 @@ const KBPS_PER_MS: CumulativeRateScale = { decimals: 1, scale: 8 };
 function stepCumulativeRate(
     currTotal: number | null,
     currCount: number | null,
-    prev?: RateCursor,
+    prev?: RateCursor | null,
     unit: CumulativeRateScale = MS_PER_UNIT
 ): RateCursor {
     if (
         prev === undefined ||
+        prev === null ||
         currTotal === null ||
         currCount === null ||
         prev.total === null ||
@@ -367,17 +368,17 @@ function extractAudio(
     const jb = stepCumulativeRate(
         aud('jitterBufferDelay'),
         audioEmitted,
-        prevAudio === null ? undefined : prevAudio.jb
+        prevAudio === null ? null : prevAudio.jb
     );
     const jbMin = stepCumulativeRate(
         aud('jitterBufferMinimumDelay'),
         audioEmitted,
-        prevAudio === null ? undefined : prevAudio.jbMin
+        prevAudio === null ? null : prevAudio.jbMin
     );
     const playout = stepCumulativeRate(
         readNumber(mediaPlayout, 'totalPlayoutDelay'),
         readNumber(mediaPlayout, 'totalSamplesCount'),
-        prevAudio === null ? undefined : prevAudio.playout
+        prevAudio === null ? null : prevAudio.playout
     );
 
     return {
@@ -415,7 +416,7 @@ export function extractWebRtcStats(
     const bytes = stepCumulativeRate(
         vid('bytesReceived'),
         timestamp,
-        prev === null ? undefined : prev.bytes,
+        prev === null ? null : prev.bytes,
         KBPS_PER_MS
     );
     const framesDecoded = vid('framesDecoded');
@@ -423,25 +424,25 @@ export function extractWebRtcStats(
         vid('framesPerSecond') ??
         computeDeltaPerCount(
             framesDecoded,
-            prev === null ? undefined : prev.decode.count,
+            prev === null ? null : prev.decode.count,
             timestamp,
-            prev === null ? undefined : prev.timestamp,
+            prev === null ? null : prev.timestamp,
             1000
         );
     const decode = stepCumulativeRate(
         vid('totalDecodeTime'),
         framesDecoded,
-        prev === null ? undefined : prev.decode
+        prev === null ? null : prev.decode
     );
     const jb = stepCumulativeRate(
         vid('jitterBufferDelay'),
         vid('jitterBufferEmittedCount'),
-        prev === null ? undefined : prev.jb
+        prev === null ? null : prev.jb
     );
     const proc = stepCumulativeRate(
         vid('totalProcessingDelay'),
         framesDecoded,
-        prev === null ? undefined : prev.proc
+        prev === null ? null : prev.proc
     );
     const codecReport = lookupRecord(
         stats,

@@ -1,3 +1,4 @@
+import { streamWordsFor } from '../domain/streamWords';
 import { createDomStreamStage, requireStreamStage } from '../stream/stage';
 import { createStreamEngine } from '../stream/streamEngine';
 import type { StreamEnginePort, StreamScope } from '../stream/types';
@@ -27,7 +28,8 @@ export const streamBundle = Object.freeze({
             overlay: createOverlayRenderer(doc),
             streamEngine,
             timers
-        })
+        }),
+    streamWordsFor
 });
 
 export type StreamBundle = typeof streamBundle;

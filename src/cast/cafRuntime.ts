@@ -1,3 +1,4 @@
+import { hasMethod, isObject } from '../domain/report';
 import type { HdrFormat, OutgoingMessage } from '../domain/protocol';
 import type { DisconnectKind } from '../domain/senderPresence';
 import type {
@@ -70,7 +71,7 @@ function readCapabilityFlag(
             ? undefined
             : context.getDeviceCapabilities();
 
-    if (typeof caps !== 'object' || caps === null) {
+    if (!isObject(caps)) {
         return null;
     }
 
@@ -102,13 +103,10 @@ function canDisplayTypes(
     dims?: readonly [number, number],
     framerate?: number
 ): boolean {
-    const platform: unknown = Reflect.get(caf, '__platform__');
     const check = context.canDisplayType;
 
     if (
-        typeof platform !== 'object' ||
-        platform === null ||
-        typeof Reflect.get(platform, 'canDisplayType') !== 'function' ||
+        !hasMethod(Reflect.get(caf, '__platform__'), 'canDisplayType') ||
         check === undefined
     ) {
         return false;
@@ -168,6 +166,100 @@ function readCafDisplayCapability(
     );
 }
 
+export interface CafDisplayHints {
+    readonly hdrFormats: readonly HdrFormat[];
+    readonly is4k: boolean;
+    readonly maxRefreshRateHz: number;
+}
+
+const DEFAULT_CAF_DISPLAY: CafDisplayHints = Object.freeze({
+    hdrFormats: EMPTY_HDR_FORMATS,
+    is4k: false,
+    maxRefreshRateHz: DEFAULT_REFRESH_RATE_HZ
+});
+
+/**
+ * Probe the highest display refresh rate against a live CAF context.
+ * @param caf - Injected Google Cast CAF global namespace.
+ * @param context - Live CAF receiver context.
+ * @param is4kSupported - Whether 4K display output is supported.
+ * @returns Probed maximum refresh rate in Hz (120, 60 or 30; fallback 60).
+ */
+function probeMaxRefreshRateHz(
+    caf: CafGlobal,
+    context: CafContextLike,
+    is4kSupported: boolean
+): number {
+    for (const hz of REFRESH_RATE_CANDIDATES) {
+        const uhdTypes =
+            hz > 60 ? UHD_120_CAN_DISPLAY_TYPES : UHD_CAN_DISPLAY_TYPES;
+        const fhdTypes =
+            hz > 60 ? FHD_120_CAN_DISPLAY_TYPES : FHD_CAN_DISPLAY_TYPES;
+
+        if (
+            (is4kSupported &&
+                canDisplayTypes(caf, context, uhdTypes, UHD_DIMS, hz)) ||
+            canDisplayTypes(caf, context, fhdTypes, FHD_DIMS, hz)
+        ) {
+            return hz;
+        }
+    }
+
+    return DEFAULT_REFRESH_RATE_HZ;
+}
+
+/**
+ * Probe supported HDR formats against a live CAF context.
+ * @param caf - Injected Google Cast CAF global namespace.
+ * @param context - Live CAF receiver context.
+ * @returns Frozen canonical list of supported HDR formats.
+ */
+function probeHdrFormats(
+    caf: CafGlobal,
+    context: CafContextLike
+): readonly HdrFormat[] {
+    const hdrFlag = readCapabilityFlag(caf, context, 'IS_HDR_SUPPORTED');
+    const dvFlag = readCapabilityFlag(caf, context, 'IS_DV_SUPPORTED');
+    const canHdr = hdrFlag !== false;
+    const can = (types: readonly DisplayTypeEntry[]): boolean =>
+        canDisplayTypes(caf, context, types);
+    const formats: HdrFormat[] = [];
+
+    if (hdrFlag ?? can(HDR10_CAN_DISPLAY_TYPES)) {
+        formats.push('hdr10');
+    }
+
+    if (canHdr && can(HLG_CAN_DISPLAY_TYPES)) {
+        formats.push('hlg');
+    }
+
+    if (dvFlag ?? (canHdr && can(DV_CAN_DISPLAY_TYPES))) {
+        formats.push('dv');
+    }
+
+    return formats.length === 0 ? EMPTY_HDR_FORMATS : Object.freeze(formats);
+}
+
+/**
+ * Probe 4K, refresh-rate ceiling and HDR format hints from CAF in a single
+ * context lookup at cold boot.
+ * @param caf - Injected Google Cast CAF global namespace.
+ * @returns Combined display capability hints, or safe defaults when CAF throws.
+ */
+export function readCafDisplayHints(caf: CafGlobal): CafDisplayHints {
+    return withCafContext(caf, DEFAULT_CAF_DISPLAY, (context) => {
+        const is4k =
+            readCapabilityFlag(caf, context, 'IS_4K_SUPPORTED') ??
+            canDisplayTypes(caf, context, UHD_CAN_DISPLAY_TYPES, UHD_DIMS);
+
+        return Object.freeze({
+            hdrFormats: probeHdrFormats(caf, context),
+            is4k,
+            maxRefreshRateHz: probeMaxRefreshRateHz(caf, context, is4k)
+        });
+    });
+}
+
 /**
  * Ask CAF whether the Cast device and connected display support 4K output.
  * Checks getDeviceCapabilities() for IS_4K_SUPPORTED when exposed, then falls
@@ -212,24 +304,9 @@ export function readCafMaxRefreshRateHz(
     caf: CafGlobal,
     is4kSupported = false
 ): number {
-    return withCafContext(caf, DEFAULT_REFRESH_RATE_HZ, (context) => {
-        for (const hz of REFRESH_RATE_CANDIDATES) {
-            const uhdTypes =
-                hz > 60 ? UHD_120_CAN_DISPLAY_TYPES : UHD_CAN_DISPLAY_TYPES;
-            const fhdTypes =
-                hz > 60 ? FHD_120_CAN_DISPLAY_TYPES : FHD_CAN_DISPLAY_TYPES;
-
-            if (
-                (is4kSupported &&
-                    canDisplayTypes(caf, context, uhdTypes, UHD_DIMS, hz)) ||
-                canDisplayTypes(caf, context, fhdTypes, FHD_DIMS, hz)
-            ) {
-                return hz;
-            }
-        }
-
-        return DEFAULT_REFRESH_RATE_HZ;
-    });
+    return withCafContext(caf, DEFAULT_REFRESH_RATE_HZ, (context) =>
+        probeMaxRefreshRateHz(caf, context, is4kSupported)
+    );
 }
 
 /**
@@ -240,30 +317,9 @@ export function readCafMaxRefreshRateHz(
  * @returns Frozen canonical list of supported HDR formats.
  */
 export function readCafHdrFormats(caf: CafGlobal): readonly HdrFormat[] {
-    return withCafContext(caf, EMPTY_HDR_FORMATS, (context) => {
-        const hdrFlag = readCapabilityFlag(caf, context, 'IS_HDR_SUPPORTED');
-        const dvFlag = readCapabilityFlag(caf, context, 'IS_DV_SUPPORTED');
-        const canHdr = hdrFlag !== false;
-        const can = (types: readonly DisplayTypeEntry[]): boolean =>
-            canDisplayTypes(caf, context, types);
-        const formats: HdrFormat[] = [];
-
-        if (hdrFlag ?? can(HDR10_CAN_DISPLAY_TYPES)) {
-            formats.push('hdr10');
-        }
-
-        if (canHdr && can(HLG_CAN_DISPLAY_TYPES)) {
-            formats.push('hlg');
-        }
-
-        if (dvFlag ?? (canHdr && can(DV_CAN_DISPLAY_TYPES))) {
-            formats.push('dv');
-        }
-
-        return formats.length === 0
-            ? EMPTY_HDR_FORMATS
-            : Object.freeze(formats);
-    });
+    return withCafContext(caf, EMPTY_HDR_FORMATS, (context) =>
+        probeHdrFormats(caf, context)
+    );
 }
 
 /**

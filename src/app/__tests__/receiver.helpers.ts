@@ -3,6 +3,7 @@ import type {
     SectionName,
     SectionOutcome
 } from '../../domain/report';
+import { streamWordsFor } from '../../domain/streamWords';
 import { chooseScreenWords } from '../../domain/words';
 import type { ProbeCancelSignal } from '../../probe/runProbe';
 import {
@@ -116,6 +117,8 @@ export function setup(options: SetupOptions = {}): {
             return Promise.resolve(REPORT);
         });
     const receiverTimers = options.timers ?? timers.port;
+    const words = chooseScreenWords(['en']);
+    const streamWords = streamWordsFor(words.lang);
     const receiver = createReceiver({
         castRuntime: cast.port,
         display: { height: 1080, width: 1920 },
@@ -125,12 +128,13 @@ export function setup(options: SetupOptions = {}): {
             streamEngine: stream.port,
             timers: receiverTimers
         }),
+        readStreamWords: () => streamWords,
         renderer: screen.renderer,
         runProbe,
         streamEngine: stream.port,
         timers: receiverTimers,
         version: '0.1.0',
-        words: chooseScreenWords(['en'])
+        words
     });
 
     if (options.autoStart !== false) {

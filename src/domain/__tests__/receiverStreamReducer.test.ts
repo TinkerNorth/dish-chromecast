@@ -88,7 +88,8 @@ describe('receiver machine: starting a stream', () => {
             overlay: 'off',
             ownerId: 's1',
             sessionId: 's-1',
-            stage: 'starting'
+            stage: 'starting',
+            viewerCount: 1
         });
         expect(Object.isFrozen(result.state.session)).toBe(true);
         expect(result.effects).toEqual([
@@ -482,7 +483,8 @@ describe('receiver machine: a running stream', () => {
             overlay: 'pinned',
             ownerId: 's1',
             sessionId: 's-1',
-            stage: 'live'
+            stage: 'live',
+            viewerCount: 1
         });
         expect(pinned.effects).toEqual([
             {
@@ -711,6 +713,62 @@ describe('receiver machine: a running stream', () => {
         ).toEqual([
             refusal('s1', 'n-idle', 'inactive session', 'inactive-session')
         ]);
+    });
+
+    test('tracks viewerCount from STREAM_START and updates it on STREAM_NOTICE viewer-joined/viewer-left', () => {
+        const started = startingState({ viewerCount: 2 });
+
+        expect(started.session?.viewerCount).toBe(2);
+
+        const live = liveState({ viewerCount: 2 });
+        const joined = reduceReceiver(
+            live,
+            received('s1', {
+                kind: 'viewer-joined',
+                label: null,
+                requestId: 'vj',
+                type: 'STREAM_NOTICE',
+                viewerCount: 3
+            })
+        );
+
+        expect(joined.state.session?.viewerCount).toBe(3);
+        expect(joined.state.notice).toEqual({
+            kind: 'viewer-joined',
+            label: null
+        });
+
+        const left = reduceReceiver(
+            joined.state,
+            received('s1', {
+                kind: 'viewer-left',
+                label: null,
+                requestId: 'vl',
+                type: 'STREAM_NOTICE',
+                viewerCount: 1
+            })
+        );
+
+        expect(left.state.session?.viewerCount).toBe(1);
+        expect(left.state.notice).toEqual({
+            kind: 'viewer-left',
+            label: null
+        });
+
+        // Non-live session still updates viewerCount when provided while acking without arming notice timer.
+        const startingUpdate = reduceReceiver(
+            started,
+            received('s1', {
+                kind: 'viewer-joined',
+                label: null,
+                requestId: 'vj-start',
+                type: 'STREAM_NOTICE',
+                viewerCount: 4
+            })
+        );
+
+        expect(startingUpdate.state.session?.viewerCount).toBe(4);
+        expect(startingUpdate.state.notice).toBeNull();
     });
 
     test('a second first-frame report and one from a retired generation change nothing', () => {

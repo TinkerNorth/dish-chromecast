@@ -1,4 +1,5 @@
-import type { StreamState } from '../domain/protocol';
+import type { StreamMode, StreamState } from '../domain/protocol';
+import { hasMethod, isObject } from '../domain/report';
 import type {
     StreamAudioContextCtor,
     StreamAudioDecoderStatic,
@@ -7,6 +8,7 @@ import type {
     StreamEncodedAudioChunkCtor,
     StreamEncodedVideoChunkCtor,
     StreamMediaStreamCtor,
+    StreamMetricsSnapshot,
     StreamMstgCtor,
     StreamPeerConnectionCtor,
     StreamPeerConnectionLike,
@@ -14,6 +16,24 @@ import type {
     StreamVideoDecoderStatic,
     StreamWebGl2ContextLike
 } from './types';
+
+/**
+ * Build a frozen closed StreamMetricsSnapshot for a stopped session.
+ * @param mode - Session stream mode.
+ * @param sessionId - Session identifier.
+ * @returns Frozen closed metrics snapshot.
+ */
+export function closedMetricsSnapshot(
+    mode: StreamMode,
+    sessionId: string
+): StreamMetricsSnapshot {
+    return Object.freeze({
+        metrics: null,
+        mode,
+        sessionId,
+        state: 'closed'
+    });
+}
 
 const WEBGL2_METHODS =
     'createProgram createShader createTexture createVertexArray drawArrays isContextLost texImage2D'.split(
@@ -36,22 +56,14 @@ export function unsupportedError(message: string): Error {
 }
 
 /**
- * Tell whether an unknown value is a non-null object.
- * @param value - Candidate value.
- * @returns True when value is a non-null object.
+ * Tell whether a value is a callable constructor or function.
+ * @param value - Candidate scope property.
+ * @returns True when typeof value === 'function'.
  */
-function isObject(value: unknown): value is object {
-    return typeof value === 'object' && value !== null;
-}
-
-/**
- * Tell whether an object exposes a callable method by name.
- * @param value - Candidate object.
- * @param name - Method name.
- * @returns True when value[name] is a function.
- */
-export function hasMethod(value: unknown, name: string): boolean {
-    return isObject(value) && typeof Reflect.get(value, name) === 'function';
+export function isFunction(
+    value: unknown
+): value is (...args: never[]) => unknown {
+    return typeof value === 'function';
 }
 
 /**
@@ -59,7 +71,7 @@ export function hasMethod(value: unknown, name: string): boolean {
  * @param value - Candidate value.
  * @returns True when callable and exposes isConfigSupported.
  */
-function isDecoderStatic(value: unknown): boolean {
+export function isDecoderStatic(value: unknown): boolean {
     return (
         typeof value === 'function' &&
         typeof Reflect.get(value, 'isConfigSupported') === 'function'
@@ -74,7 +86,7 @@ function isDecoderStatic(value: unknown): boolean {
 export function isPeerConnectionCtor(
     value: unknown
 ): value is StreamPeerConnectionCtor {
-    return typeof value === 'function';
+    return isFunction(value);
 }
 
 /**
@@ -85,7 +97,7 @@ export function isPeerConnectionCtor(
 export function isMediaStreamCtor(
     value: unknown
 ): value is StreamMediaStreamCtor {
-    return typeof value === 'function';
+    return isFunction(value);
 }
 
 /**
@@ -107,7 +119,7 @@ export function isVideoDecoderStatic(
 export function isEncodedVideoChunkCtor(
     value: unknown
 ): value is StreamEncodedVideoChunkCtor {
-    return typeof value === 'function';
+    return isFunction(value);
 }
 
 /**
@@ -116,7 +128,7 @@ export function isEncodedVideoChunkCtor(
  * @returns True when callable.
  */
 export function isMstgCtor(value: unknown): value is StreamMstgCtor {
-    return typeof value === 'function';
+    return isFunction(value);
 }
 
 /**
@@ -138,7 +150,7 @@ export function isAudioDecoderStatic(
 export function isEncodedAudioChunkCtor(
     value: unknown
 ): value is StreamEncodedAudioChunkCtor {
-    return typeof value === 'function';
+    return isFunction(value);
 }
 
 /**
@@ -149,7 +161,7 @@ export function isEncodedAudioChunkCtor(
 export function isAudioContextCtor(
     value: unknown
 ): value is StreamAudioContextCtor {
-    return typeof value === 'function';
+    return isFunction(value);
 }
 
 /**
@@ -158,7 +170,7 @@ export function isAudioContextCtor(
  * @returns True when callable.
  */
 export function isAudioMstgCtor(value: unknown): value is StreamAudioMstgCtor {
-    return typeof value === 'function';
+    return isFunction(value);
 }
 
 /**
@@ -449,6 +461,8 @@ export function stopMstgMedia(
     mediaEl.setSrcObject(null);
     mediaEl.unmount();
 }
+
+export { hasMethod };
 
 /**
  * Release a WebGL2 context explicitly via WEBGL_lose_context when supported.

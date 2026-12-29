@@ -5,6 +5,7 @@ import type {
     CastSystemCallbacks
 } from '../../cast/types';
 import { DISH_NAMESPACE } from '../../domain/protocol';
+import { streamWordsFor } from '../../domain/streamWords';
 import { chooseScreenWords } from '../../domain/words';
 import {
     createFakeOverlayRenderer,
@@ -183,6 +184,7 @@ describe('createReceiver lifecycle', () => {
                     streamEngine: stream.port,
                     timers: timers.port
                 }),
+                readStreamWords: () => streamWordsFor('en'),
                 renderer: screen.renderer,
                 runProbe: async () => Promise.resolve(REPORT),
                 streamEngine: stream.port,
@@ -269,6 +271,7 @@ describe('createReceiver lifecycle', () => {
                 readyCaps
                     ? { hdr10: true, height: 2160, width: 3840 }
                     : { height: 1080, width: 1920 },
+            readStreamWords: () => streamWordsFor('en'),
             renderer: screen.renderer,
             runProbe: async () => Promise.resolve(REPORT),
             streamEngine: stream.port,
@@ -297,5 +300,31 @@ describe('createReceiver lifecycle', () => {
             }
         ]);
         receiver.shutdown();
+    });
+
+    test('broadcasts RECEIVER_LEAVE on CAF shutdown while streaming so Satellite releases the stream immediately', () => {
+        const { cast, receiver } = setup();
+
+        cast.emitReady(1);
+        cast.deliver({
+            data: {
+                mode: 'webrtc-media',
+                requestId: 's-start',
+                type: 'STREAM_START'
+            },
+            senderId: 's1'
+        });
+        cast.emitShutdown();
+
+        expect(cast.broadcasts.slice(-1)).toEqual([
+            {
+                message: {
+                    sessionId: 's-1',
+                    type: 'RECEIVER_LEAVE'
+                },
+                namespace: DISH_NAMESPACE
+            }
+        ]);
+        expect(receiver).toBeDefined();
     });
 });

@@ -1,7 +1,7 @@
 import { HDR10_COLOR_SPACE } from '../domain/dhwc';
 import { buildOpusHead, OPUS_SURROUND_5_1 } from '../domain/opusHead';
 import { describeError, type JsonValue } from '../domain/report';
-import { hasMethod, isVideoElement } from './guards';
+import { hasMethod, isCancelled, isVideoElement } from './guards';
 import type {
     AudioDecoderStatic,
     MediaCapabilitiesLike,
@@ -132,12 +132,19 @@ const PLAY_TYPES = [
 ] as const;
 
 /**
- * Tell whether an optional probe cancel signal has already fired.
- * @param signal - Optional cancellation signal.
- * @returns True when cancellation has been requested.
+ * Query a WebCodecs decoder's isConfigSupported() safely, turning rejections
+ * into a single-line error description.
+ * @param run - Async support check.
+ * @returns True or false, or the error text when the question itself failed.
  */
-function isCancelled(signal: ProbeCancelSignal | undefined): boolean {
-    return signal?.isCancelled() === true;
+async function querySupport(
+    run: () => Promise<{ readonly supported?: boolean }>
+): Promise<JsonValue> {
+    try {
+        return (await run()).supported === true;
+    } catch (error) {
+        return describeError(error);
+    }
 }
 
 /**
@@ -153,26 +160,19 @@ async function videoSupport(
     hardwareAcceleration: HardwareAcceleration
 ): Promise<JsonValue> {
     const [, codec, [codedWidth, codedHeight, , , hdr10 = false] = HD] = entry;
+    const config: VideoDecoderConfig = {
+        codec,
+        codedHeight,
+        codedWidth,
+        hardwareAcceleration,
+        optimizeForLatency: true
+    };
 
-    try {
-        const config: VideoDecoderConfig = {
-            codec,
-            codedHeight,
-            codedWidth,
-            hardwareAcceleration,
-            optimizeForLatency: true
-        };
-
-        if (hdr10) {
-            Reflect.set(config, 'colorSpace', HDR10_COLOR_SPACE);
-        }
-
-        const support = await decoder.isConfigSupported(config);
-
-        return support.supported === true;
-    } catch (error) {
-        return describeError(error);
+    if (hdr10) {
+        Reflect.set(config, 'colorSpace', HDR10_COLOR_SPACE);
     }
+
+    return querySupport(async () => decoder.isConfigSupported(config));
 }
 
 /**
@@ -187,20 +187,17 @@ async function audioSupport(
     audioCase: AudioCase
 ): Promise<JsonValue> {
     const [, codec, numberOfChannels, surround = false] = audioCase;
-    const config: AudioDecoderConfig = {
-        codec,
-        ...(surround ? { description: buildOpusHead(OPUS_SURROUND_5_1) } : {}),
-        numberOfChannels,
-        sampleRate: 48_000
-    };
 
-    try {
-        const support = await decoder.isConfigSupported(config);
-
-        return support.supported === true;
-    } catch (error) {
-        return describeError(error);
-    }
+    return querySupport(async () =>
+        decoder.isConfigSupported({
+            codec,
+            ...(surround
+                ? { description: buildOpusHead(OPUS_SURROUND_5_1) }
+                : {}),
+            numberOfChannels,
+            sampleRate: 48_000
+        })
+    );
 }
 
 /**
@@ -319,16 +316,15 @@ export function collectMediaSource(scope: ProbeScope): JsonValue {
         return { available: false };
     }
 
-    const types: Record<string, JsonValue> = {};
-
-    for (const [name, type] of MSE_TYPES) {
-        types[name] = MediaSource.isTypeSupported(type);
-    }
-
     return {
         available: true,
         managed: scope.ManagedMediaSource !== undefined,
-        types,
+        types: Object.fromEntries(
+            MSE_TYPES.map(([name, type]) => [
+                name,
+                MediaSource.isTypeSupported(type)
+            ])
+        ),
         worker: MediaSource.canConstructInDedicatedWorker === true
     };
 }
@@ -453,15 +449,11 @@ export function collectVideo(scope: ProbeScope): JsonValue {
         return { available: false };
     }
 
-    const canPlay: Record<string, JsonValue> = {};
-
-    for (const [name, type] of PLAY_TYPES) {
-        canPlay[name] = element.canPlayType(type);
-    }
-
     return {
         available: true,
-        canPlay,
+        canPlay: Object.fromEntries(
+            PLAY_TYPES.map(([name, type]) => [name, element.canPlayType(type)])
+        ),
         frameCallback: hasMethod(element, 'requestVideoFrameCallback'),
         playbackQuality: hasMethod(element, 'getVideoPlaybackQuality')
     };

@@ -3,6 +3,7 @@ import type { OutgoingMessage } from '../../domain/protocol';
 import {
     createCafRuntime,
     readCaf4kSupport,
+    readCafDisplayHints,
     readCafHdr10Support,
     readCafHdrFormats,
     readCafMaxRefreshRateHz,
@@ -873,5 +874,41 @@ describe('readCafMaxRefreshRateHz and readCafHdrFormats', () => {
 
         // No flags and no native support returns empty frozen list.
         expect(readCafHdrFormats(base.caf)).toEqual([]);
+
+        // readCafDisplayHints probes 4K, refresh ceiling and HDR formats in one context lookup.
+        const hints = readCafDisplayHints(allNative);
+
+        expect(hints).toEqual({
+            hdrFormats: ['hdr10', 'hlg', 'dv'],
+            is4k: false,
+            maxRefreshRateHz: 60
+        });
+        expect(Object.isFrozen(hints)).toBe(true);
+        expect(
+            readCafDisplayHints(
+                makeHdrCaf({ is_4k_supported: true }, () => true)
+            )
+        ).toEqual({
+            hdrFormats: ['hdr10', 'hlg', 'dv'],
+            is4k: true,
+            maxRefreshRateHz: 120
+        });
+
+        const throwingCaf: CafGlobal = {
+            framework: {
+                ...base.caf.framework,
+                CastReceiverContext: {
+                    getInstance: (): never => {
+                        throw new Error('caf unavailable');
+                    }
+                }
+            }
+        };
+
+        expect(readCafDisplayHints(throwingCaf)).toEqual({
+            hdrFormats: [],
+            is4k: false,
+            maxRefreshRateHz: 60
+        });
     });
 });

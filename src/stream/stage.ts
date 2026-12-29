@@ -1,3 +1,4 @@
+import { hasMethod, isObject } from '../domain/report';
 import type {
     StreamAudioHandle,
     StreamCanvasHandle,
@@ -26,11 +27,7 @@ function readQualityField(quality: object, key: string): number | null {
  * @returns True when error is an AbortError.
  */
 function isAbortError(error: unknown): boolean {
-    return (
-        typeof error === 'object' &&
-        error !== null &&
-        Reflect.get(error, 'name') === 'AbortError'
-    );
+    return isObject(error) && Reflect.get(error, 'name') === 'AbortError';
 }
 
 const EMPTY_ARGS: readonly unknown[] = [];
@@ -64,7 +61,7 @@ function wrapVideoElement(
         getPlaybackQuality: (): VideoPlaybackQualityLike | null => {
             const quality = call('getVideoPlaybackQuality', EMPTY_ARGS);
 
-            if (typeof quality !== 'object' || quality === null) {
+            if (!isObject(quality)) {
                 return null;
             }
 
@@ -80,9 +77,7 @@ function wrapVideoElement(
                 totalVideoFrames: total
             });
         },
-        hasRvfc: (): boolean =>
-            typeof Reflect.get(video, 'requestVideoFrameCallback') ===
-            'function',
+        hasRvfc: (): boolean => hasMethod(video, 'requestVideoFrameCallback'),
         onFirstPicture: (listener: () => void): void => {
             video.addEventListener('loadeddata', listener, { once: true });
         },

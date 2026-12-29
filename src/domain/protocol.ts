@@ -24,6 +24,7 @@ const MAX_SDP_CHARS = 65_536;
 const MAX_SDP_MID_CHARS = 256;
 const MAX_SDP_MLINE_INDEX = 65_535;
 const MAX_VIDEO_SYNC_DELAY_MS = 500;
+const MAX_VIEWER_COUNT = 16;
 
 export type CommandType =
     | 'APP_PREPARE'
@@ -57,7 +58,8 @@ export type StreamRenderMode = 'video' | WebCodecsRenderRequest;
 
 export type StreamOverlayMode = 'intro' | 'off' | 'pinned';
 
-export type StreamNoticeKind = 'audio-phone' | 'audio-tv' | 'controller';
+export type StreamNoticeKind =
+    'audio-phone' | 'audio-tv' | 'controller' | 'viewer-joined' | 'viewer-left';
 
 export type KeyframeReason =
     | 'decoder-backlog'
@@ -155,6 +157,7 @@ export interface StreamNoticeCommand {
     readonly label: string | null;
     readonly requestId: string | null;
     readonly type: 'STREAM_NOTICE';
+    readonly viewerCount?: number;
 }
 
 export interface StreamStartCommand {
@@ -174,6 +177,7 @@ export interface StreamStartCommand {
     readonly type: 'STREAM_START';
     readonly unorderedVideo: boolean;
     readonly videoSyncDelayMs: number;
+    readonly viewerCount?: number;
 }
 
 export interface StreamSyncDelayCommand {
@@ -219,79 +223,64 @@ export type ParsedCommand =
 
 export type ReceiverPhase = 'probing' | 'ready' | 'starting' | 'streaming';
 
-export interface WebRtcMediaMetrics {
+interface CommonStreamMetrics {
     readonly audioArrivalE2eP50Ms: number | null;
     readonly audioChannels: number | null;
     readonly audioCodec: string | null;
-    readonly audioConcealedSamples: number | null;
     readonly audioDecodeP50Ms: number | null;
     readonly audioError: string | null;
     readonly audioFramesDecoded: number;
     readonly audioFramesDropped: number;
-    readonly audioJbDelayMs: number | null;
-    readonly audioJbMinDelayMs: number | null;
     readonly audioOutputLatencyMs: number | null;
-    readonly audioPacketsLost: number | null;
-    readonly audioPacketsReceived: number | null;
-    readonly audioPlayoutDelayMs: number | null;
     readonly audioRender: ResolvedAudioRenderMode | null;
     readonly bitrateKbps: number | null;
     readonly channelsRefused: number;
     readonly codec: string | null;
+    readonly fps: number | null;
+    readonly frameHeight: number | null;
+    readonly frameWidth: number | null;
+    readonly hdr10: boolean;
+    readonly rafFps: number | null;
+    readonly rttMs: number | null;
+}
+
+export interface WebRtcMediaMetrics extends CommonStreamMetrics {
+    readonly audioConcealedSamples: number | null;
+    readonly audioJbDelayMs: number | null;
+    readonly audioJbMinDelayMs: number | null;
+    readonly audioPacketsLost: number | null;
+    readonly audioPacketsReceived: number | null;
+    readonly audioPlayoutDelayMs: number | null;
     readonly decodeMs: number | null;
     readonly e2eMinMs: number | null;
     readonly e2eP50Ms: number | null;
     readonly e2eP95Ms: number | null;
-    readonly fps: number | null;
-    readonly frameHeight: number | null;
     readonly framesDecoded: number | null;
     readonly framesDropped: number | null;
     readonly framesReceived: number | null;
-    readonly frameWidth: number | null;
-    readonly hdr10: boolean;
     readonly jbDelayMs: number | null;
     readonly playbackDropped: number | null;
     readonly playbackTotal: number | null;
     readonly presE2eP50Ms: number | null;
     readonly processingDelayMs: number | null;
-    readonly rafFps: number | null;
-    readonly rttMs: number | null;
     readonly rvfcFps: number | null;
     readonly rxInternalMs: number | null;
 }
 
-export interface WebCodecsDcMetrics {
+export interface WebCodecsDcMetrics extends CommonStreamMetrics {
     readonly arrivalE2eP50Ms: number | null;
-    readonly audioArrivalE2eP50Ms: number | null;
-    readonly audioChannels: number | null;
-    readonly audioCodec: string | null;
-    readonly audioDecodeP50Ms: number | null;
-    readonly audioError: string | null;
-    readonly audioFramesDecoded: number;
-    readonly audioFramesDropped: number;
-    readonly audioOutputLatencyMs: number | null;
-    readonly audioRender: ResolvedAudioRenderMode | null;
-    readonly bitrateKbps: number | null;
-    readonly channelsRefused: number;
-    readonly codec: string | null;
     readonly decodeP50Ms: number | null;
     readonly decodeP95Ms: number | null;
     readonly drawP50Ms: number | null;
     readonly drawP95Ms: number | null;
-    readonly fps: number | null;
-    readonly frameHeight: number | null;
     readonly framesDecoded: number;
     readonly framesDropped: number;
-    readonly frameWidth: number | null;
-    readonly hdr10: boolean;
     readonly keyframeRequests: number;
     readonly present: StreamPresentMode;
     readonly presentE2eP50Ms: number | null;
     readonly presentE2eP95Ms: number | null;
     readonly qMax: number;
-    readonly rafFps: number | null;
     readonly render: WebCodecsRenderMode;
-    readonly rttMs: number | null;
     readonly unorderedVideo: boolean;
     readonly videoPlaybackDropped: number | null;
     readonly videoPlaybackTotal: number | null;
@@ -348,6 +337,10 @@ export type OutgoingMessage =
       }
     | StreamIceOutgoing
     | StreamKeyframeOutgoing
+    | {
+          readonly sessionId: string;
+          readonly type: 'RECEIVER_LEAVE';
+      }
     | {
           readonly requestId: string | null;
           readonly sessionId: string;
@@ -461,13 +454,15 @@ export function isStreamOverlayMode(
 /**
  * Tell whether a value is a supported stream notice kind.
  * @param value - Candidate notice kind field.
- * @returns True for audio-phone, audio-tv or controller.
+ * @returns True for audio-phone, audio-tv, controller, viewer-joined or viewer-left.
  */
 export function isStreamNoticeKind(value: unknown): value is StreamNoticeKind {
     return (
         value === 'audio-phone' ||
         value === 'audio-tv' ||
-        value === 'controller'
+        value === 'controller' ||
+        value === 'viewer-joined' ||
+        value === 'viewer-left'
     );
 }
 
@@ -533,6 +528,14 @@ const isBoolean = (value: unknown): value is boolean =>
  */
 const isVideoSyncDelay = (value: unknown): value is number =>
     isIntInRange(value, MAX_VIDEO_SYNC_DELAY_MS);
+
+/**
+ * Tell whether a value is a valid viewerCount integer (1..16).
+ * @param value - Candidate field value.
+ * @returns True for integers between 1 and MAX_VIEWER_COUNT inclusive.
+ */
+const isViewerCount = (value: unknown): value is number =>
+    isIntInRange(value, MAX_VIEWER_COUNT) && value >= 1;
 
 /**
  * Build a frozen acceptance result for parseCommand.
@@ -657,6 +660,7 @@ function readStreamStartOptions(
         isCaptureStrategy
     );
     const hdr10 = pickBool('hdr10');
+    const viewerCount = pick<number | null>('viewerCount', null, isViewerCount);
     const rawApp = readOwn(data, 'app');
     const parsedApp =
         rawApp === undefined || rawApp === null ? null : parseLaunchApp(rawApp);
@@ -681,7 +685,8 @@ function readStreamStartOptions(
         overlay,
         present,
         unorderedVideo,
-        videoSyncDelayMs
+        videoSyncDelayMs,
+        ...(viewerCount === null ? {} : { viewerCount })
     };
 }
 
@@ -777,7 +782,24 @@ function parseStreamNotice(
         label = cleaned.length === 0 ? null : cleaned;
     }
 
-    return accept({ kind, label, requestId, type: 'STREAM_NOTICE' });
+    const viewerCount = readOptional<number | null>(
+        data,
+        'viewerCount',
+        null,
+        isViewerCount
+    );
+
+    if (viewerCount === undefined) {
+        return refuse(invalid('viewerCount'), requestId);
+    }
+
+    return accept({
+        kind,
+        label,
+        requestId,
+        type: 'STREAM_NOTICE',
+        ...(viewerCount === null ? {} : { viewerCount })
+    });
 }
 
 /**

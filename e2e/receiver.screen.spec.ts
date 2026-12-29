@@ -100,7 +100,7 @@ for (const size of SIZES) {
         await expect(hint).toHaveText('Use Dish for controllers');
         await loseOwner(page);
         await expect(status).toHaveText('Connection lost');
-        await expect(hint).toHaveText('Check Wi-Fi (UDP 9880)');
+        await expect(hint).toHaveText('Check Wi-Fi and Satellite on your PC');
 
         const line = await status.boundingBox();
         const hintBox = await hint.boundingBox();
@@ -147,16 +147,21 @@ for (const words of SCREEN_LANGUAGES) {
 
         const oneLine = Number((await status.boundingBox())?.height);
 
+        const expectedNetworkHint = words.checkNetwork.replace(
+            '{s}',
+            words.yourPc
+        );
+
         await page.clock.fastForward(STREAM_START_TIMEOUT_MS);
         await expect(status).toHaveText(words.unshown);
-        await expect(hint).toHaveText(words.checkNetwork);
+        await expect(hint).toHaveText(expectedNetworkHint);
         expect((await status.boundingBox())?.height).toBe(oneLine);
         await askForStream(page);
         await expect(status).toHaveText(words.starting);
         await expect(hint).toHaveText(words.controllerHint);
         await loseOwner(page);
         await expect(status).toHaveText(words.lost);
-        await expect(hint).toHaveText(words.checkNetwork);
+        await expect(hint).toHaveText(expectedNetworkHint);
         expect((await status.boundingBox())?.height).toBe(oneLine);
         guards.assertClean();
         await context.close();

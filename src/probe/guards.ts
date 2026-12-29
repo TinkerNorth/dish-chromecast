@@ -1,3 +1,17 @@
+import { hasMethod, isObject } from '../domain/report';
+import type { ProbeCancelSignal } from './types';
+
+export { hasMethod };
+
+/**
+ * Tell whether an optional probe cancel signal has already fired.
+ * @param signal - Optional cancellation signal.
+ * @returns True when cancellation has been requested.
+ */
+export function isCancelled(signal: ProbeCancelSignal | undefined): boolean {
+    return signal?.isCancelled() === true;
+}
+
 export interface CanvasLike {
     readonly getContext: (contextId: string, options?: object) => unknown;
     height?: number;
@@ -34,25 +48,6 @@ const GL_CONSTANTS = [
     'VENDOR',
     'VERSION'
 ] as const;
-
-/**
- * Tell whether a value is a non-null object.
- * @param value - Candidate value.
- * @returns True when value is an object and not null.
- */
-function isObject(value: unknown): value is object {
-    return typeof value === 'object' && value !== null;
-}
-
-/**
- * Tell whether a value is an object with a callable member.
- * @param value - Candidate value.
- * @param name - Member name.
- * @returns True when value[name] is a function.
- */
-export function hasMethod(value: unknown, name: string): boolean {
-    return isObject(value) && typeof Reflect.get(value, name) === 'function';
-}
 
 /**
  * Narrow an element to a canvas.

@@ -52,6 +52,7 @@ export interface StreamSessionState {
     readonly ownerId: string;
     readonly sessionId: string;
     readonly stage: StreamStage;
+    readonly viewerCount: number;
 }
 
 /**
@@ -65,6 +66,7 @@ export interface ReceiverState {
     readonly launchAppSenderId: string | null;
     readonly lifecycle: ReceiverLifecycle;
     readonly notice: StreamNotice | null;
+    readonly pcName: string | null;
     readonly probe: 'idle' | 'running';
     readonly probeWaiters: readonly ProbeWaiter[];
     readonly session: StreamSessionState | null;
@@ -161,6 +163,10 @@ export type ReceiverCoreEffect =
           readonly type: 'Send';
       }
     | {
+          readonly message: OutgoingMessage;
+          readonly type: 'Broadcast';
+      }
+    | {
           readonly type: 'CancelProbe';
       }
     | {
@@ -231,7 +237,8 @@ export const NO_WAITERS: readonly ProbeWaiter[] = Object.freeze([]);
 
 export const NO_LAUNCH_APP = Object.freeze({
     launchApp: null,
-    launchAppSenderId: null
+    launchAppSenderId: null,
+    pcName: null
 });
 
 export const INITIAL_RECEIVER_STATE: ReceiverState = Object.freeze({

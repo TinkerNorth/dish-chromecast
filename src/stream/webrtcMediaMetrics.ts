@@ -1,6 +1,6 @@
 import { extractWebRtcStats } from '../domain/webrtcStats';
 import { readWebCodecsAudioMetrics } from './audioRenderers';
-import { mapPeerState } from './guards';
+import { closedMetricsSnapshot, mapPeerState } from './guards';
 import type { StreamMetricsSnapshot } from './types';
 import type { WebRtcSessionCore } from './webrtcSessionCore';
 
@@ -16,12 +16,7 @@ export async function collectWebRtcMediaMetrics(
     const { pc, request, state } = core;
 
     if (state.stopped) {
-        return Object.freeze({
-            metrics: null,
-            mode: 'webrtc-media',
-            sessionId: request.sessionId,
-            state: 'closed'
-        });
+        return closedMetricsSnapshot('webrtc-media', request.sessionId);
     }
 
     const stats = await pc.getStats();

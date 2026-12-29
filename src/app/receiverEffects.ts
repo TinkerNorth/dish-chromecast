@@ -10,7 +10,7 @@ import { createProbeCancelController } from '../probe/cancel';
 import type { ProbeCancelController } from '../probe/runProbe';
 import {
     attempt,
-    isCurrentGeneration,
+    broadcast,
     send,
     type ReceiverRuntime
 } from './receiverRuntime';
@@ -108,7 +108,9 @@ function executeDispatchedEffect(
     rt: ReceiverRuntime,
     effect: Exclude<
         ReceiverEffect,
-        { readonly type: 'CancelProbe' } | { readonly type: 'ReleaseListeners' }
+        | { readonly type: 'Broadcast' }
+        | { readonly type: 'CancelProbe' }
+        | { readonly type: 'ReleaseListeners' }
     >
 ): void {
     switch (effect.type) {
@@ -143,7 +145,13 @@ function executeDispatchedEffect(
         case 'StartOverlay':
             rt.hud.start(
                 effect.mode,
-                () => isCurrentGeneration(rt, effect.generation),
+                () => {
+                    const { session } = rt.state;
+
+                    return session?.generation === effect.generation
+                        ? session.viewerCount
+                        : null;
+                },
                 effect.captureStrategy,
                 effect.hdr10
             );
@@ -181,6 +189,12 @@ export function executeEffect(
     rt: ReceiverRuntime,
     effect: ReceiverEffect
 ): void {
+    if (effect.type === 'Broadcast') {
+        broadcast(rt, effect.message);
+
+        return;
+    }
+
     if (effect.type === 'CancelProbe') {
         rt.probeCancel?.cancel();
         rt.probeCancel = null;

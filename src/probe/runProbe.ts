@@ -9,6 +9,7 @@ import {
     type SectionOutcome
 } from '../domain/report';
 import { createProbeCancelController } from './cancel';
+import { isCancelled } from './guards';
 import {
     collectDecodingInfo,
     collectMediaSource,
@@ -61,56 +62,64 @@ export type ProbeRunner = (
 
 type Collector = (signal: ProbeCancelSignal) => JsonValue | Promise<JsonValue>;
 
-const PROBE_PHASES: readonly (readonly SectionName[])[] = [
-    ['identity', 'screen'],
-    ['frameRate'],
-    [
-        'webCodecs',
-        'mediaSource',
-        'decodingInfo',
-        'webRtc',
-        'webGl',
-        'audio',
-        'video',
-        'apis'
-    ]
-];
+type PhaseEntry = readonly [SectionName, Collector];
 
 /**
- * Map every section name to its collector so TypeScript enforces exhaustiveness
- * against SECTION_NAMES at compile time.
+ * Build the three deterministic probe phases pairing each section name with
+ * its collector once.
  * @param scope - Browser scope.
  * @param options - Probe timing.
- * @returns Exhaustive collector map keyed by section name.
+ * @returns Ordered probe phases.
  */
-function collectorsFor(
+function phasesFor(
     scope: ProbeScope,
     options: ProbeOptions
-): Record<SectionName, Collector> {
-    return {
-        apis: (): JsonValue => collectApis(scope),
-        audio: async (signal): Promise<JsonValue> =>
-            collectAudio(
-                scope,
-                {
-                    resumeWaitMs: options.audioResumeWaitMs,
-                    settleMs: options.audioSettleMs
-                },
-                signal
-            ),
-        decodingInfo: async (signal): Promise<JsonValue> =>
-            collectDecodingInfo(scope, signal),
-        frameRate: async (signal): Promise<JsonValue> =>
-            measureFrameRate(scope, options.frameRateMs, signal),
-        identity: async (): Promise<JsonValue> => collectIdentity(scope),
-        mediaSource: (): JsonValue => collectMediaSource(scope),
-        screen: (): JsonValue => collectScreen(scope),
-        video: (): JsonValue => collectVideo(scope),
-        webCodecs: async (signal): Promise<JsonValue> =>
-            collectWebCodecs(scope, signal),
-        webGl: (): JsonValue => collectWebGl(scope),
-        webRtc: (): JsonValue => collectWebRtc(scope)
-    };
+): readonly (readonly PhaseEntry[])[] {
+    return [
+        [
+            [
+                'identity',
+                async (): Promise<JsonValue> => collectIdentity(scope)
+            ],
+            ['screen', (): JsonValue => collectScreen(scope)]
+        ],
+        [
+            [
+                'frameRate',
+                async (signal): Promise<JsonValue> =>
+                    measureFrameRate(scope, options.frameRateMs, signal)
+            ]
+        ],
+        [
+            [
+                'webCodecs',
+                async (signal): Promise<JsonValue> =>
+                    collectWebCodecs(scope, signal)
+            ],
+            ['mediaSource', (): JsonValue => collectMediaSource(scope)],
+            [
+                'decodingInfo',
+                async (signal): Promise<JsonValue> =>
+                    collectDecodingInfo(scope, signal)
+            ],
+            ['webRtc', (): JsonValue => collectWebRtc(scope)],
+            ['webGl', (): JsonValue => collectWebGl(scope)],
+            [
+                'audio',
+                async (signal): Promise<JsonValue> =>
+                    collectAudio(
+                        scope,
+                        {
+                            resumeWaitMs: options.audioResumeWaitMs,
+                            settleMs: options.audioSettleMs
+                        },
+                        signal
+                    )
+            ],
+            ['video', (): JsonValue => collectVideo(scope)],
+            ['apis', (): JsonValue => collectApis(scope)]
+        ]
+    ];
 }
 
 /**
@@ -209,19 +218,17 @@ export async function runProbe(
     options: ProbeOptions
 ): Promise<CapabilityReport> {
     const startedAt = options.now();
-    const collectors = collectorsFor(scope, options);
     const outcomes = new Map<SectionName, SectionOutcome>();
-    const cancelled = (): boolean => options.signal?.isCancelled() === true;
 
-    for (const phase of PROBE_PHASES) {
-        if (cancelled()) {
+    for (const phase of phasesFor(scope, options)) {
+        if (isCancelled(options.signal)) {
             throw new Error('probe cancelled');
         }
 
         const tasks: Promise<readonly [SectionName, SectionOutcome]>[] = [];
 
-        for (const name of phase) {
-            if (cancelled()) {
+        for (const [name, collect] of phase) {
+            if (isCancelled(options.signal)) {
                 break;
             }
 
@@ -231,7 +238,7 @@ export async function runProbe(
                     deepFreeze(
                         await runSection(
                             scope,
-                            collectors[name],
+                            collect,
                             options.sectionTimeoutMs,
                             options.signal
                         )
@@ -242,7 +249,7 @@ export async function runProbe(
 
         const settled = await Promise.all(tasks);
 
-        if (cancelled()) {
+        if (isCancelled(options.signal)) {
             throw new Error('probe cancelled');
         }
 

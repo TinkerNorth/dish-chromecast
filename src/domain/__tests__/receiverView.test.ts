@@ -11,6 +11,7 @@ import {
     deriveStatusText,
     sameStatus
 } from '../receiverView';
+import { streamWordsFor } from '../streamWords';
 import { chooseScreenWords, SCREEN_LANGUAGES } from '../words';
 import {
     liveState,
@@ -20,6 +21,8 @@ import {
     stalledState,
     startingState
 } from './receiverMachine.helpers';
+
+const EN_STREAM = streamWordsFor('en');
 
 /**
  * Put a probe run in flight on top of a state.
@@ -58,10 +61,10 @@ describe('receiver view: the status line', () => {
         expect(deriveStatusText(readyState(), EN)).toBe('');
     });
 
-    test('says a stream is starting or its connection is lost, and nothing over the picture', () => {
+    test('says a stream is starting, and nothing on #status over live or stalled video', () => {
         expect(deriveStatusText(startingState(), EN)).toBe('Starting…');
         expect(deriveStatusText(liveState(), EN)).toBe('');
-        expect(deriveStatusText(stalledState(), EN)).toBe('Connection lost');
+        expect(deriveStatusText(stalledState(), EN)).toBe('');
     });
 
     test('says nothing about a probe', () => {
@@ -127,16 +130,20 @@ describe('receiver view: the status line', () => {
 
     test('is said in the words it is given', () => {
         for (const words of SCREEN_LANGUAGES) {
+            const stream = streamWordsFor(words.lang);
+
             expect(deriveStatusText(startingState(), words)).toBe(
                 words.starting
             );
-            expect(deriveStatusText(stalledState(), words)).toBe(words.lost);
+            expect(deriveNoticeText(stalledState(), stream)).toBe(
+                stream.reconnecting
+            );
         }
     });
 });
 
 describe('receiver view: the screen without a picture', () => {
-    test('is hidden only while a stream is live', () => {
+    test('stays hidden while a stream is live or stalled (reusing #streamNotice for Reconnecting…)', () => {
         expect(deriveScreenView(readyState(), EN)).toEqual({
             app: null,
             hidden: false,
@@ -158,13 +165,21 @@ describe('receiver view: the screen without a picture', () => {
             notice: '',
             status: ''
         });
+        expect(deriveScreenView(stalledState(), EN, EN_STREAM)).toEqual({
+            app: null,
+            hidden: true,
+            hint: '',
+            notice: EN_STREAM.reconnecting,
+            status: ''
+        });
         expect(deriveScreenView(stalledState(), EN)).toEqual({
             app: null,
-            hidden: false,
-            hint: EN.streamPaused,
+            hidden: true,
+            hint: '',
             notice: '',
-            status: EN.lost
+            status: ''
         });
+        expect(deriveApplicationState(stalledState(), EN)).toBe('');
         expect(Object.isFrozen(deriveScreenView(readyState(), EN))).toBe(true);
     });
 
@@ -193,32 +208,72 @@ describe('receiver view: the screen without a picture', () => {
     test('derives actionable failure hints for each StreamFailureReason and formats live notices across all locales', () => {
         const failHint = (
             state: ReceiverState,
-            event: Parameters<typeof run>[1][number]
-        ): string => deriveHintText(run(state, [event]).state, EN);
+            event: Parameters<typeof run>[1][number],
+            withStreamWords = true
+        ): string =>
+            deriveHintText(
+                run(state, [event]).state,
+                EN,
+                withStreamWords ? EN_STREAM : null
+            );
 
         expect(failHint(startingState(), { type: 'StreamStartTimedOut' })).toBe(
-            EN.checkNetwork
+            'Check Wi-Fi and Satellite on your PC'
         );
+        expect(
+            failHint(
+                startingState({
+                    app: Object.freeze({
+                        artDataUrl: null,
+                        badge: 'LIVING-ROOM-PC',
+                        subtitle: null,
+                        title: 'Hades II'
+                    })
+                }),
+                { type: 'StreamStartTimedOut' }
+            )
+        ).toBe('Check Wi-Fi and Satellite on LIVING-ROOM-PC');
         expect(
             failHint(liveState(), {
                 generation: 1,
                 health: 'connection-failed',
                 type: 'StreamHealthChanged'
             })
-        ).toBe(EN.checkNetwork);
+        ).toBe('Check Wi-Fi and Satellite on your PC');
         expect(
             failHint(stalledState(), {
                 generation: 1,
                 type: 'StreamStallTimedOut'
             })
-        ).toBe(EN.streamPaused);
+        ).toBe(EN_STREAM.streamPaused);
+        expect(
+            failHint(
+                stalledState(),
+                {
+                    generation: 1,
+                    type: 'StreamStallTimedOut'
+                },
+                false
+            )
+        ).toBe('');
         expect(
             failHint(liveState(), {
                 generation: 1,
                 health: 'decoder-failed',
                 type: 'StreamHealthChanged'
             })
-        ).toBe(EN.decoderUnsupported);
+        ).toBe(EN_STREAM.decoderUnsupported);
+        expect(
+            failHint(
+                liveState(),
+                {
+                    generation: 1,
+                    health: 'decoder-failed',
+                    type: 'StreamHealthChanged'
+                },
+                false
+            )
+        ).toBe('');
         expect(
             failHint(startingState(), {
                 generation: 1,
@@ -227,7 +282,7 @@ describe('receiver view: the screen without a picture', () => {
                 type: 'StreamStartFailed',
                 unsupported: true
             })
-        ).toBe(EN.decoderUnsupported);
+        ).toBe(EN_STREAM.decoderUnsupported);
         expect(
             failHint(
                 liveState(),
@@ -240,6 +295,7 @@ describe('receiver view: the screen without a picture', () => {
         ).toBe('');
 
         for (const words of SCREEN_LANGUAGES) {
+            const stream = streamWordsFor(words.lang);
             const withPhone = run(liveState(), [
                 received('s1', {
                     kind: 'audio-phone',
@@ -280,23 +336,49 @@ describe('receiver view: the screen without a picture', () => {
                     type: 'STREAM_NOTICE'
                 })
             ]).state;
+            const withViewerJoined = run(liveState(), [
+                received('s1', {
+                    kind: 'viewer-joined',
+                    label: 'Ignored Peer',
+                    requestId: 'n6',
+                    type: 'STREAM_NOTICE'
+                })
+            ]).state;
+            const withViewerLeft = run(liveState(), [
+                received('s1', {
+                    kind: 'viewer-left',
+                    label: 'Ignored Peer',
+                    requestId: 'n7',
+                    type: 'STREAM_NOTICE'
+                })
+            ]).state;
 
-            expect(deriveNoticeText(withPhone, words)).toBe(
-                words.noticeAudioPhone
+            expect(deriveNoticeText(withPhone, stream)).toBe(
+                stream.notices['audio-phone']
             );
-            expect(deriveNoticeText(withLabeledPhone, words)).toBe(
-                `${words.noticeAudio}: Pixel 9`
+            // D-66: never disclose peer device names on shared living-room TV.
+            expect(deriveNoticeText(withLabeledPhone, stream)).toBe(
+                stream.notices['audio-phone']
             );
-            expect(deriveNoticeText(withTv, words)).toBe(words.noticeAudioTv);
-            expect(deriveNoticeText(withPad, words)).toBe(
-                words.noticeController
+            expect(deriveNoticeText(withTv, stream)).toBe(
+                stream.notices['audio-tv']
             );
-            expect(deriveNoticeText(withLabeledPad, words)).toBe(
-                `${words.noticeController}: DualSense`
+            expect(deriveNoticeText(withPad, stream)).toBe(
+                stream.notices.controller
+            );
+            expect(deriveNoticeText(withLabeledPad, stream)).toBe(
+                `${stream.notices.controller}: DualSense`
+            );
+            expect(deriveNoticeText(withViewerJoined, stream)).toBe(
+                stream.notices['viewer-joined']
+            );
+            expect(deriveNoticeText(withViewerLeft, stream)).toBe(
+                stream.notices['viewer-left']
             );
         }
 
-        expect(deriveNoticeText(readyState(), EN)).toBe('');
+        expect(deriveNoticeText(readyState(), EN_STREAM)).toBe('');
+        expect(deriveNoticeText(liveState(), null)).toBe('');
     });
 });
 
@@ -532,14 +614,16 @@ describe('receiver view: the status senders are told', () => {
             { generation: 1, health: 'stalled', type: 'StreamHealthChanged' }
         ]).state;
 
-        expect(deriveScreenView(stalled, EN)).toEqual({
+        expect(deriveScreenView(stalled, EN, EN_STREAM)).toEqual({
             app: null,
-            hidden: false,
-            hint: EN.streamPaused,
-            notice: '',
-            status: 'Connection lost'
+            hidden: true,
+            hint: '',
+            notice: 'Reconnecting\u2026',
+            status: ''
         });
-        expect(deriveApplicationState(stalled, EN)).toBe('Connection lost');
+        expect(deriveApplicationState(stalled, EN, EN_STREAM)).toBe(
+            'Reconnecting\u2026'
+        );
 
         const failed = run(startingState({ app }), [
             { type: 'StreamStartTimedOut' }
@@ -548,7 +632,7 @@ describe('receiver view: the status senders are told', () => {
         expect(deriveScreenView(failed, EN)).toEqual({
             app: null,
             hidden: false,
-            hint: EN.checkNetwork,
+            hint: 'Check Wi-Fi and Satellite on STEAM',
             notice: '',
             status: "Couldn't show the screen"
         });

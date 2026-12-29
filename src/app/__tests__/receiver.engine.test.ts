@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import { DHWC_FLAG, encodeDhwcChunk } from '../../domain/dhwc';
+import { streamWordsFor } from '../../domain/streamWords';
 import { chooseScreenWords } from '../../domain/words';
 import { createStreamEngine } from '../../stream/streamEngine';
 import {
@@ -46,6 +47,7 @@ async function startStream(): Promise<Running> {
             streamEngine,
             timers: timers.port
         }),
+        readStreamWords: () => streamWordsFor('en'),
         renderer: createFakeRenderer().renderer,
         runProbe: async () => Promise.resolve(REPORT),
         streamEngine,

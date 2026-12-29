@@ -3,13 +3,14 @@ import { describeError, expectDefined, type JsonValue } from '../domain/report';
 import { roundFixed } from '../domain/rollingStats';
 import {
     hasMethod,
+    isCancelled,
     isCanvas,
     isCanvas2d,
     isGlContext,
     type CanvasLike,
     type GlContextLike
 } from './guards';
-import type { AudioContextLike, ProbeCancelSignal, ProbeScope } from './types';
+import type { ProbeCancelSignal, ProbeScope } from './types';
 
 const USER_AGENT_HINTS =
     'architecture bitness fullVersionList model platform platformVersion'.split(
@@ -164,7 +165,7 @@ export async function measureFrameRate(
     durationMs: number,
     signal?: ProbeCancelSignal
 ): Promise<JsonValue> {
-    if (signal?.isCancelled() === true) {
+    if (isCancelled(signal)) {
         return summarizeFrameStamps([]);
     }
 
@@ -329,7 +330,7 @@ async function raceBounded<T>(
     onCancel: T,
     signal?: ProbeCancelSignal
 ): Promise<T> {
-    if (signal?.isCancelled() === true) {
+    if (isCancelled(signal)) {
         return onCancel;
     }
 
@@ -357,71 +358,13 @@ async function raceBounded<T>(
             ? gaveUp
             : Promise.race([startWork(), gaveUp]));
     } finally {
-        unsubscribe?.();
+        if (unsubscribe !== undefined) {
+            unsubscribe();
+        }
 
         if (!isTimerEnded()) {
             scope.clearTimeout(timerId);
         }
-    }
-}
-
-/**
- * Try to start an audio context. A page without autoplay permission gets a
- * resume promise that waits for a user gesture, so the wait is bounded and
- * cleans up its timer in finally.
- * @param scope - Browser scope, for its timer.
- * @param context - The audio context.
- * @param waitMs - Longest wait for the context to start.
- * @param signal - Optional cancellation signal.
- * @returns Null when it started, else why it did not.
- */
-async function tryResume(
-    scope: ProbeScope,
-    context: AudioContextLike,
-    waitMs: number,
-    signal?: ProbeCancelSignal
-): Promise<string | null> {
-    try {
-        return await raceBounded<string | null>(
-            scope,
-            async (): Promise<null> => {
-                await context.resume();
-
-                return null;
-            },
-            waitMs,
-            `timeout ${waitMs} ms`,
-            'cancelled',
-            signal
-        );
-    } catch (error) {
-        return describeError(error);
-    }
-}
-
-/**
- * Close an audio context with a bounded timeout so a rejecting or hanging
- * close never discards valid collected audio facts.
- * @param scope - Browser scope, for its timer.
- * @param context - The audio context to close.
- * @param waitMs - Longest wait for close to finish.
- * @returns A promise that settles once close completes, fails or times out.
- */
-async function safeClose(
-    scope: ProbeScope,
-    context: AudioContextLike,
-    waitMs: number
-): Promise<void> {
-    try {
-        await raceBounded(
-            scope,
-            async () => context.close(),
-            waitMs,
-            undefined,
-            undefined
-        );
-    } catch {
-        // Ignore close errors during probe teardown.
     }
 }
 
@@ -447,12 +390,24 @@ export async function collectAudio(
     const context = new Context({ latencyHint: 'interactive' });
 
     try {
-        const resumeError = await tryResume(
-            scope,
-            context,
-            timing.resumeWaitMs,
-            signal
-        );
+        let resumeError: string | null;
+
+        try {
+            resumeError = await raceBounded<string | null>(
+                scope,
+                async (): Promise<null> => {
+                    await context.resume();
+
+                    return null;
+                },
+                timing.resumeWaitMs,
+                `timeout ${timing.resumeWaitMs} ms`,
+                'cancelled',
+                signal
+            );
+        } catch (error) {
+            resumeError = describeError(error);
+        }
 
         if (resumeError === null) {
             await raceBounded(
@@ -476,7 +431,17 @@ export async function collectAudio(
             state: context.state
         };
     } finally {
-        await safeClose(scope, context, timing.resumeWaitMs);
+        try {
+            await raceBounded(
+                scope,
+                async () => context.close(),
+                timing.resumeWaitMs,
+                undefined,
+                undefined
+            );
+        } catch {
+            // Ignore close errors during probe teardown.
+        }
     }
 }
 
@@ -508,15 +473,16 @@ function lowLatencyCanvas(scope: ProbeScope): boolean {
  * @returns One flag per API.
  */
 export function collectApis(scope: ProbeScope): JsonValue {
+    const has = (value: unknown): boolean => value !== undefined;
+
     return {
-        compressionStream: scope.CompressionStream !== undefined,
+        compressionStream: has(scope.CompressionStream),
         crossOriginIsolated: scope.crossOriginIsolated === true,
         lowLatencyCanvas: lowLatencyCanvas(scope),
-        mediaStreamTrackGenerator:
-            scope.MediaStreamTrackGenerator !== undefined,
-        offscreenCanvas: scope.OffscreenCanvas !== undefined,
-        videoFrame: scope.VideoFrame !== undefined,
-        webGpu: scope.navigator.gpu !== undefined,
-        webTransport: scope.WebTransport !== undefined
+        mediaStreamTrackGenerator: has(scope.MediaStreamTrackGenerator),
+        offscreenCanvas: has(scope.OffscreenCanvas),
+        videoFrame: has(scope.VideoFrame),
+        webGpu: has(scope.navigator.gpu),
+        webTransport: has(scope.WebTransport)
     };
 }

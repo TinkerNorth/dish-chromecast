@@ -540,11 +540,11 @@ async function awaitFrameAdvance(
 
 /**
  * Let the page's paused clock run, half a second at a time, until the TV
- * shows the line it says when the link is quiet.
+ * shows the State-4 corner Reconnecting pill over the held last frame.
  * @param page - Playwright page.
  * @returns How long that took on the page's clock.
  */
-async function runUntilLost(page: Page): Promise<number> {
+async function runUntilStalled(page: Page): Promise<number> {
     let elapsedMs = 0;
 
     await expect
@@ -553,11 +553,11 @@ async function runUntilLost(page: Page): Promise<number> {
                 await page.clock.runFor(500);
                 elapsedMs += 500;
 
-                return page.locator('#status').textContent();
+                return page.locator('#streamNotice').textContent();
             },
             { intervals: [10], timeout: 30_000 }
         )
-        .toBe('Connection lost');
+        .toBe('Reconnecting…');
 
     return elapsedMs;
 }
@@ -593,10 +593,12 @@ test('takes promised frames as proof of life: a still picture sent once a second
 
     await showPicture(page, 'none');
     await settledFrames(page);
-    expect(await runUntilLost(page)).toBeGreaterThan(
+    expect(await runUntilStalled(page)).toBeGreaterThan(
         STREAM_STALL_AFTER_MS - 1000
     );
-    await expect(page.locator('#screen')).toBeVisible();
+    await expect(page.locator('#screen')).toBeHidden();
+    await expect(page.locator('#streamNotice')).toBeVisible();
+    await expect(page.locator('#streamNotice')).toHaveText('Reconnecting…');
     expect(await lastBroadcast(page)).toMatchObject({
         phase: 'streaming',
         stream: { sessionId, stage: 'stalled' }
@@ -608,20 +610,22 @@ test('takes promised frames as proof of life: a still picture sent once a second
             async () => {
                 await page.clock.runFor(500);
 
-                return page.locator('#screen').isHidden();
+                return page.locator('#streamNotice').isHidden();
             },
             { timeout: 20_000 }
         )
         .toBe(true);
+    await expect(page.locator('#screen')).toBeHidden();
     expect(await lastBroadcast(page)).toMatchObject({
         stream: { sessionId, stage: 'live' }
     });
 
     await showPicture(page, 'none');
     await settledFrames(page);
-    await runUntilLost(page);
+    await runUntilStalled(page);
     await page.clock.runFor(STREAM_STALL_FAIL_AFTER_MS);
     await expect(page.locator('#streamStage')).toBeHidden();
+    await expect(page.locator('#screen')).toBeVisible();
     await expect(page.locator('#status')).toHaveText('Connection lost');
     expect(await lastBroadcast(page)).toMatchObject({
         phase: 'ready',

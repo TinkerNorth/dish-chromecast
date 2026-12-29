@@ -12,6 +12,7 @@ import {
 } from '../domain/receiverState';
 import type { ScreenView, StatusSnapshot } from '../domain/receiverView';
 import { deepFreeze } from '../domain/report';
+import type { StreamWords } from '../domain/streamWords';
 import type { ScreenWords } from '../domain/words';
 import type { ProbeCancelController, ProbeRunner } from '../probe/runProbe';
 import type { StreamEnginePort } from '../stream/types';
@@ -28,6 +29,7 @@ export interface ReceiverDependencies {
     readonly display: DisplaySize | null;
     readonly hud: StreamHudPort;
     readonly readDisplay?: () => DisplaySize | null;
+    readonly readStreamWords: () => StreamWords | null;
     readonly renderer: ScreenRenderer;
     readonly runProbe: ProbeRunner;
     readonly streamEngine: StreamEnginePort;
@@ -115,6 +117,20 @@ export function attempt(action: () => void): void {
     } catch {
         // Nothing can be told to anyone when a port itself fails.
     }
+}
+
+/**
+ * Broadcast a deeply frozen message to every sender on the Dish Cast namespace.
+ * @param rt - Receiver runtime.
+ * @param message - Outgoing message.
+ */
+export function broadcast(rt: ReceiverRuntime, message: OutgoingMessage): void {
+    attempt(() => {
+        rt.castRuntime.broadcastCustomMessage(
+            DISH_NAMESPACE,
+            deepFreeze(message)
+        );
+    });
 }
 
 /**

@@ -935,4 +935,53 @@ describe('startWebRtcMediaSession', () => {
         expect(snap.metrics).toMatchObject({ hdr10: true });
         started.session.stop();
     });
+
+    test('maps transient ICE disconnected to stalled and recovers cleanly to live on connected', async () => {
+        const env = createFakeStreamEnv();
+        const stage = createFakeStage();
+        const healthEvents: string[] = [];
+        const started = await startWebRtcMediaSession(env.scope, stage.port, {
+            audio: false,
+            audioRender: 'auto',
+            dcAudio: false,
+            frameKeepalive: false,
+            hintMs: null,
+            mode: 'webrtc-media',
+            onHealth: (health) => {
+                healthEvents.push(health);
+            },
+            onIceCandidate: () => undefined,
+            onKeyframeRequest: () => undefined,
+            onRendering: () => undefined,
+            present: 'immediate',
+            render: 'video',
+            sessionId: 's-ice-reconnect',
+            unorderedVideo: false,
+            videoSyncDelayMs: 0
+        });
+        const pc = env.pcs[0];
+
+        pc?.setConnectionState('connected');
+        pc?.onconnectionstatechange?.();
+        pc?.setConnectionState('disconnected');
+        pc?.onconnectionstatechange?.();
+        pc?.setConnectionState('connected');
+        pc?.onconnectionstatechange?.();
+        pc?.setConnectionState(undefined);
+        pc?.setIceConnectionState('disconnected');
+        pc?.oniceconnectionstatechange?.();
+        pc?.setIceConnectionState('connected');
+        pc?.oniceconnectionstatechange?.();
+        pc?.setIceConnectionState('failed');
+        pc?.oniceconnectionstatechange?.();
+
+        expect(healthEvents).toEqual([
+            'stalled',
+            'live',
+            'stalled',
+            'live',
+            'connection-failed'
+        ]);
+        started.session.stop();
+    });
 });

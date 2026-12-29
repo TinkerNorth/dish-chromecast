@@ -165,8 +165,16 @@ function formatAudioBadge(metrics: DcAudioMetricsFields): string | null {
         return null;
     }
 
+    let layout = '2.0';
+
+    if (metrics.audioChannels === 8) {
+        layout = '7.1';
+    } else if (metrics.audioChannels === 6) {
+        layout = '5.1';
+    }
+
     return joinBadge(
-        `${metrics.audioCodec.toUpperCase()} ${metrics.audioChannels === 6 ? '5.1' : '2.0'}`,
+        `${metrics.audioCodec.toUpperCase()} ${layout}`,
         metrics.audioRender === null
             ? null
             : AUDIO_SINK_BADGES[metrics.audioRender]
@@ -319,25 +327,37 @@ function formatCodecStrategyBadge(
 }
 
 /**
+ * Format the multi-viewer count badge when more than one viewer shares the screen.
+ * @param viewerCount - Active viewer count.
+ * @returns Multi-viewer badge text, or null for a single viewer.
+ */
+function viewerBadge(viewerCount: number): string | null {
+    return viewerCount > 1 ? `${viewerCount} VIEWERS` : null;
+}
+
+/**
  * Build the visible view model shown before the first metrics arrive.
  * @param snapshot - Latest stream metrics snapshot without metrics.
  * @param phase - Visible or fading HUD phase.
  * @param captureStrategy - Optional capture strategy from Satellite.
  * @param hdr10 - Whether HDR10 was requested on STREAM_START.
+ * @param viewerCount - Active viewer count on the shared screen.
  * @returns Frozen OverlayViewModel with the mode badge and stream state.
  */
 function buildPendingViewModel(
     snapshot: OverlayMetricsSnapshot,
     phase: OverlayPhase,
     captureStrategy: CaptureStrategy | null,
-    hdr10: boolean
+    hdr10: boolean,
+    viewerCount: number
 ): OverlayViewModel {
     return createOverlayModel(
         phase,
         compactStrings([
             snapshot.mode === null ? null : PENDING_MODE_BADGES[snapshot.mode],
             formatCodecStrategyBadge(null, captureStrategy),
-            hdr10 ? 'HDR10' : null
+            hdr10 ? 'HDR10' : null,
+            viewerBadge(viewerCount)
         ]),
         Object.freeze([`STATE ${snapshot.state.toUpperCase()}`])
     );
@@ -353,13 +373,15 @@ function buildPendingViewModel(
  * @param metrics - Active stream metrics.
  * @param captureStrategy - Optional capture strategy from Satellite.
  * @param preservesHdr10 - Whether the active renderer preserves 10-bit PQ HDR10.
+ * @param viewerCount - Active viewer count on the shared screen.
  * @returns Frozen badge list.
  */
 function withMediaBadges(
     leading: readonly string[],
     metrics: WebCodecsDcMetrics | WebRtcMediaMetrics,
     captureStrategy: CaptureStrategy | null,
-    preservesHdr10: boolean
+    preservesHdr10: boolean,
+    viewerCount: number
 ): readonly string[] {
     let hdrBadge: string | null = null;
 
@@ -374,7 +396,8 @@ function withMediaBadges(
             formatOverlayResolution(metrics.frameWidth, metrics.frameHeight),
             hdrBadge
         ),
-        formatAudioBadge(metrics)
+        formatAudioBadge(metrics),
+        viewerBadge(viewerCount)
     ]);
 }
 
@@ -400,12 +423,14 @@ function formatWebRtcAudioLine(metrics: WebRtcMediaMetrics): string | null {
  * @param metrics - Active WebCodecs DataChannel metrics.
  * @param phase - Visible or fading HUD phase.
  * @param captureStrategy - Optional capture strategy from Satellite.
+ * @param viewerCount - Active viewer count on the shared screen.
  * @returns Frozen OverlayViewModel.
  */
 function buildDcViewModel(
     metrics: WebCodecsDcMetrics,
     phase: OverlayPhase,
-    captureStrategy: CaptureStrategy | null
+    captureStrategy: CaptureStrategy | null,
+    viewerCount: number
 ): OverlayViewModel {
     return createOverlayModel(
         phase,
@@ -416,7 +441,8 @@ function buildDcViewModel(
             ],
             metrics,
             captureStrategy,
-            metrics.render === 'mstg'
+            metrics.render === 'mstg',
+            viewerCount
         ),
         compactStrings([
             formatPerfLine(
@@ -436,16 +462,24 @@ function buildDcViewModel(
  * @param metrics - Active WebRTC media metrics.
  * @param phase - Visible or fading HUD phase.
  * @param captureStrategy - Optional capture strategy from Satellite.
+ * @param viewerCount - Active viewer count on the shared screen.
  * @returns Frozen OverlayViewModel.
  */
 function buildWebRtcViewModel(
     metrics: WebRtcMediaMetrics,
     phase: OverlayPhase,
-    captureStrategy: CaptureStrategy | null
+    captureStrategy: CaptureStrategy | null,
+    viewerCount: number
 ): OverlayViewModel {
     return createOverlayModel(
         phase,
-        withMediaBadges(['WEBRTC', 'VIDEO'], metrics, captureStrategy, true),
+        withMediaBadges(
+            ['WEBRTC', 'VIDEO'],
+            metrics,
+            captureStrategy,
+            true,
+            viewerCount
+        ),
         compactStrings([
             formatPerfLine(
                 metrics.fps ?? metrics.rvfcFps,
@@ -466,6 +500,7 @@ function buildWebRtcViewModel(
  * @param elapsedSinceRenderMs - Milliseconds since first frame rendered, or null.
  * @param captureStrategy - Optional capture strategy from Satellite.
  * @param hdr10 - Whether 10-bit HDR10 was negotiated on STREAM_START.
+ * @param viewerCount - Active viewer count on the shared screen.
  * @returns Deeply frozen OverlayViewModel.
  */
 export function buildOverlayViewModel(
@@ -473,7 +508,8 @@ export function buildOverlayViewModel(
     snapshot: OverlayMetricsSnapshot,
     elapsedSinceRenderMs: number | null,
     captureStrategy: CaptureStrategy | null = null,
-    hdr10 = false
+    hdr10 = false,
+    viewerCount = 1
 ): OverlayViewModel {
     const phase = computeOverlayPhase(mode, elapsedSinceRenderMs);
     const { metrics } = snapshot;
@@ -483,10 +519,16 @@ export function buildOverlayViewModel(
     }
 
     if (metrics === null) {
-        return buildPendingViewModel(snapshot, phase, captureStrategy, hdr10);
+        return buildPendingViewModel(
+            snapshot,
+            phase,
+            captureStrategy,
+            hdr10,
+            viewerCount
+        );
     }
 
     return isWebCodecsDcMetrics(metrics)
-        ? buildDcViewModel(metrics, phase, captureStrategy)
-        : buildWebRtcViewModel(metrics, phase, captureStrategy);
+        ? buildDcViewModel(metrics, phase, captureStrategy, viewerCount)
+        : buildWebRtcViewModel(metrics, phase, captureStrategy, viewerCount);
 }

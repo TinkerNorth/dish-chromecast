@@ -113,6 +113,7 @@ export function endStream(
             ...NO_LAUNCH_APP,
             generation: state.generation + 1,
             notice: null,
+            pcName: streamFailure === null ? null : state.pcName,
             session: null,
             streamFailure
         }),
@@ -201,6 +202,7 @@ export function reduceStreamStart(
             launchApp,
             launchAppSenderId: launchApp === null ? null : senderId,
             notice: null,
+            pcName: launchApp?.badge ?? null,
             session: Object.freeze({
                 captureStrategy: command.captureStrategy,
                 generation,
@@ -209,7 +211,8 @@ export function reduceStreamStart(
                 overlay: command.overlay,
                 ownerId: senderId,
                 sessionId,
-                stage: 'starting'
+                stage: 'starting',
+                viewerCount: command.viewerCount ?? 1
             }),
             streamFailure: null
         }),
@@ -412,17 +415,25 @@ export function reduceStreamNotice(
     senderId: string,
     command: StreamNoticeCommand
 ): Reduction {
-    const { kind, label, requestId } = command;
+    const { kind, label, requestId, viewerCount } = command;
 
     return withSession(state, senderId, requestId, null, (session) => {
         const ack = sendStreamAck(senderId, requestId, session.sessionId);
+        const nextSession =
+            viewerCount !== undefined && viewerCount !== session.viewerCount
+                ? Object.freeze({ ...session, viewerCount })
+                : session;
+        const baseState =
+            nextSession === session
+                ? state
+                : withState(state, { session: nextSession });
 
         if (session.stage !== 'live') {
-            return reduction(state, [ack]);
+            return reduction(baseState, [ack]);
         }
 
         return reduction(
-            withState(state, {
+            withState(baseState, {
                 notice: Object.freeze({ kind, label })
             }),
             [

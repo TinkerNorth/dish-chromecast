@@ -394,14 +394,16 @@ test('marks a live stream stalled when its sender goes quiet and live again when
             timeout: STREAM_STALL_AFTER_MS + 8_000
         })
         .toBe('stalled');
-    await expect(page.locator('#screen')).toBeVisible();
-    await expect(page.locator('#status')).toHaveText('Connection lost');
+    await expect(page.locator('#screen')).toBeHidden();
+    await expect(page.locator('#streamNotice')).toBeVisible();
+    await expect(page.locator('#streamNotice')).toHaveText('Reconnecting…');
 
     await setSenderQuiet(page, false);
     await expect
         .poll(async () => lastStreamStage(page), { timeout: 8_000 })
         .toBe('live');
     await expect(page.locator('#screen')).toBeHidden();
+    await expect(page.locator('#streamNotice')).toBeHidden();
 
     await page.evaluate((namespace) => {
         const stopSender: unknown = Reflect.get(window, '__stopLoopbackSender');

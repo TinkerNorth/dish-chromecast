@@ -4,7 +4,16 @@ import {
     OVERLAY_INTRO_HOLD_MS,
     OVERLAY_REFRESH_MS
 } from '../../domain/overlay';
-import { flush, setup } from './receiver.helpers';
+import { streamWordsFor } from '../../domain/streamWords';
+import { chooseScreenWords } from '../../domain/words';
+import {
+    createFakeCastRuntime,
+    createFakeRenderer,
+    createFakeStreamEngine,
+    createFakeTimers
+} from '../../test/fakes';
+import { createReceiver } from '../receiver';
+import { flush, REPORT, setup } from './receiver.helpers';
 
 describe('createReceiver overlay HUD', () => {
     test('manages intro and pinned overlay HUD lifecycles, auto-stop, cleanup and getMetrics errors', async () => {
@@ -284,8 +293,28 @@ describe('createReceiver overlay HUD', () => {
         expect(overlay.rendered[0]?.badges).toEqual(['WC-DC', 'Virtual']);
         expect(timers.pendingDelays()).toEqual([OVERLAY_REFRESH_MS]);
 
-        // Start second poll, then toggle off before it resolves: stale result is ignored.
-        timers.fireAll();
+        // Live viewerCount update from STREAM_NOTICE surfaces N VIEWERS on next poll.
+        cast.deliver({
+            data: {
+                kind: 'viewer-joined',
+                requestId: 'vj-1',
+                type: 'STREAM_NOTICE',
+                viewerCount: 3
+            },
+            senderId: 's1'
+        });
+        timers.fire(OVERLAY_REFRESH_MS);
+        resolvers.shift()?.();
+        await flush();
+        expect(overlay.rendered).toHaveLength(2);
+        expect(overlay.rendered[1]?.badges).toEqual([
+            'WC-DC',
+            'Virtual',
+            '3 VIEWERS'
+        ]);
+
+        // Start third poll, then toggle off before it resolves: stale result is ignored.
+        timers.fire(OVERLAY_REFRESH_MS);
         expect(inFlight).toBe(1);
 
         const hidesBeforeOff = overlay.hideCalls();
@@ -309,7 +338,50 @@ describe('createReceiver overlay HUD', () => {
 
         resolvers.shift()?.();
         await flush();
-        expect(overlay.rendered).toHaveLength(1);
+        expect(overlay.rendered).toHaveLength(2);
+        timers.fire(3_500);
         expect(timers.pending()).toBe(0);
+
+        // Retired generation reader passed to hud.start returns null once stopped.
+        const spyCast = createFakeCastRuntime();
+        const spyScreen = createFakeRenderer();
+        const spyStream = createFakeStreamEngine();
+        const spyTimers = createFakeTimers();
+        const readers: (() => number | null)[] = [];
+        const spyReceiver = createReceiver({
+            castRuntime: spyCast.port,
+            display: { height: 1080, width: 1920 },
+            hud: {
+                start: (_mode, readViewerCount): void => {
+                    readers.push(readViewerCount);
+                },
+                stop: (): void => undefined
+            },
+            readStreamWords: () => streamWordsFor('en'),
+            renderer: spyScreen.renderer,
+            runProbe: async () => Promise.resolve(REPORT),
+            streamEngine: spyStream.port,
+            timers: spyTimers.port,
+            version: '0.1.0',
+            words: chooseScreenWords(['en'])
+        });
+
+        spyReceiver.start();
+        spyCast.emitReady(1);
+        spyCast.deliver({
+            data: {
+                mode: 'webcodecs-dc',
+                overlay: 'pinned',
+                requestId: 'ret-1',
+                type: 'STREAM_START',
+                viewerCount: 2
+            },
+            senderId: 's1'
+        });
+        await flush();
+        spyStream.starts[0]?.onRendering();
+        expect(readers[0]?.()).toBe(2);
+        spyReceiver.shutdown();
+        expect(readers[0]?.()).toBeNull();
     });
 });

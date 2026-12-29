@@ -74,6 +74,13 @@ const TEMPLATES: readonly Readonly<Record<string, unknown>>[] = [
         requestId: 'n-1',
         type: 'STREAM_NOTICE'
     },
+    {
+        kind: 'viewer-joined',
+        requestId: 'n-3',
+        type: 'STREAM_NOTICE',
+        viewerCount: 2
+    },
+    { kind: 'viewer-left', requestId: 'n-4', type: 'STREAM_NOTICE' },
     { kind: 'controller', requestId: 'n-2', type: 'STREAM_NOTICE' },
     { requestId: 'd-1', type: 'STREAM_SYNC_DELAY', videoSyncDelayMs: 120 }
 ];

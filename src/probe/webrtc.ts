@@ -1,4 +1,4 @@
-import type { JsonValue } from '../domain/report';
+import { isObject, type JsonValue } from '../domain/report';
 import type { ProbeScope, RtpCodecLike } from './types';
 
 /**
@@ -9,7 +9,7 @@ import type { ProbeScope, RtpCodecLike } from './types';
  * @returns True when property is in target.
  */
 function hasProperty(target: unknown, property: string): boolean {
-    return typeof target === 'object' && target !== null && property in target;
+    return isObject(target) && property in target;
 }
 
 /**
@@ -24,16 +24,17 @@ export function collectWebRtc(scope: ProbeScope): JsonValue {
         return { available: false };
     }
 
-    let videoCodecs: readonly RtpCodecLike[] = [];
-    let audioCodecs: readonly RtpCodecLike[] = [];
+    const readCaps = (kind: 'audio' | 'video'): readonly RtpCodecLike[] => {
+        if (typeof receiver.getCapabilities !== 'function') {
+            return [];
+        }
 
-    if (typeof receiver.getCapabilities === 'function') {
-        const videoCap = receiver.getCapabilities('video');
-        const audioCap = receiver.getCapabilities('audio');
+        const cap = receiver.getCapabilities(kind);
 
-        videoCodecs = videoCap === null ? [] : videoCap.codecs;
-        audioCodecs = audioCap === null ? [] : audioCap.codecs;
-    }
+        return cap === null ? [] : cap.codecs;
+    };
+    const videoCodecs = readCaps('video');
+    const audioCodecs = readCaps('audio');
 
     const profiles = new Set<string>();
 

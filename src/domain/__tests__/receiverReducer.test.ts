@@ -422,6 +422,10 @@ describe('receiver machine: life cycle and senders', () => {
             session: null
         });
         expect(busy.effects.slice(1)).toEqual([
+            {
+                message: { sessionId: 's-1', type: 'RECEIVER_LEAVE' },
+                type: 'Broadcast'
+            },
             CLEAR_LEAVE,
             ...STOP_STREAM,
             { type: 'CancelProbe' },
@@ -711,6 +715,34 @@ describe('receiver machine: commands', () => {
         });
 
         expect(clearedOnEmpty.state.launchApp).toBeNull();
+    });
+
+    test('ShutdownRequested broadcasts RECEIVER_LEAVE before tearing down an active session and stays quiet while idle', () => {
+        const idle = reduceReceiver(readyState(), {
+            type: 'ShutdownRequested'
+        });
+
+        expect(idle.effects).not.toContainEqual(
+            expect.objectContaining({ type: 'Broadcast' })
+        );
+
+        for (const state of [startingState(), liveState(), stalledState()]) {
+            const shuttingDown = reduceReceiver(state, {
+                type: 'ShutdownRequested'
+            });
+
+            expect(shuttingDown.state.lifecycle).toBe('stopped');
+            expect(shuttingDown.effects[0]).toEqual({
+                message: { sessionId: 's-1', type: 'RECEIVER_LEAVE' },
+                type: 'Broadcast'
+            });
+            expect(shuttingDown.effects).toContainEqual({
+                type: 'ReleaseListeners'
+            });
+            expect(shuttingDown.effects).not.toContainEqual({
+                type: 'StopApplication'
+            });
+        }
     });
 });
 
