@@ -94,12 +94,13 @@ describe('createReceiver status broadcasts', () => {
             phase: 'streaming',
             stream: { stage: 'stalled' }
         });
-        expect(screen.hiddenStates.slice(-1)).toEqual([false]);
-        expect(screen.statuses.slice(-1)).toEqual(['Connection lost']);
+        expect(screen.hiddenStates.slice(-1)).toEqual([true]);
+        expect(screen.notices.slice(-1)).toEqual(['Reconnecting…']);
 
         stream.starts[0]?.onHealth('live');
         expect(lastBroadcast(rig)).toMatchObject({ stream: { stage: 'live' } });
         expect(screen.hiddenStates.slice(-1)).toEqual([true]);
+        expect(screen.notices.slice(-1)).toEqual(['']);
 
         cast.deliver({
             data: { requestId: 'stop-1', type: 'STREAM_STOP' },
@@ -124,7 +125,7 @@ describe('createReceiver status broadcasts', () => {
             '',
             'Starting…',
             '',
-            'Connection lost',
+            'Reconnecting…',
             ''
         ]);
     });
@@ -148,7 +149,13 @@ describe('createReceiver status broadcasts', () => {
         stream.starts[0]?.onRendering();
         stream.starts[0]?.onHealth('stalled');
         cast.emitReady(1);
-        expect(cast.broadcasts).toHaveLength(1);
+        expect(
+            cast.broadcasts.filter((entry) => entry.message.type === 'STATUS')
+        ).toHaveLength(1);
+        expect(cast.broadcasts.slice(-1)[0]?.message).toEqual({
+            sessionId: 's-1',
+            type: 'RECEIVER_LEAVE'
+        });
         expect(cast.applicationStates).toEqual(['Starting…']);
     });
 

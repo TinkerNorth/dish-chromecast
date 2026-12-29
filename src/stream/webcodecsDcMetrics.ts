@@ -1,7 +1,7 @@
 import { lookupDhwcCodec } from '../domain/dhwc';
 import { roundOrNull } from '../domain/rollingStats';
 import { readWebCodecsAudioMetrics } from './audioRenderers';
-import { mapPeerState } from './guards';
+import { closedMetricsSnapshot, mapPeerState } from './guards';
 import type { DcContext } from './webcodecsDcContext';
 import type { StreamMetricsSnapshot, StreamPeerConnectionLike } from './types';
 
@@ -46,12 +46,7 @@ export function readDcMetricsSnapshot(
     const { renderer, request, state } = ctx;
 
     if (state.stopped) {
-        return Object.freeze({
-            metrics: null,
-            mode: 'webcodecs-dc',
-            sessionId: request.sessionId,
-            state: 'closed'
-        });
+        return closedMetricsSnapshot('webcodecs-dc', request.sessionId);
     }
 
     const nowMs = ctx.scope.performance.now();

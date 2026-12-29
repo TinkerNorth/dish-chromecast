@@ -690,8 +690,14 @@ describe('parseCommand', () => {
         }
     });
 
-    test('parses, sanitizes, clamps and validates STREAM_NOTICE', () => {
-        for (const kind of ['audio-phone', 'audio-tv', 'controller'] as const) {
+    test('parses, sanitizes, clamps and validates STREAM_NOTICE including viewer-joined, viewer-left and viewerCount', () => {
+        for (const kind of [
+            'audio-phone',
+            'audio-tv',
+            'controller',
+            'viewer-joined',
+            'viewer-left'
+        ] as const) {
             expect(
                 parseCommand({ kind, requestId: 'n-1', type: 'STREAM_NOTICE' })
             ).toEqual({
@@ -704,6 +710,83 @@ describe('parseCommand', () => {
                 ok: true
             });
         }
+
+        expect(
+            parseCommand({
+                kind: 'viewer-joined',
+                requestId: 'n-vc',
+                type: 'STREAM_NOTICE',
+                viewerCount: 3
+            })
+        ).toEqual({
+            command: {
+                kind: 'viewer-joined',
+                label: null,
+                requestId: 'n-vc',
+                type: 'STREAM_NOTICE',
+                viewerCount: 3
+            },
+            ok: true
+        });
+
+        expect(
+            parseCommand({
+                kind: 'viewer-left',
+                type: 'STREAM_NOTICE',
+                viewerCount: null
+            })
+        ).toEqual({
+            command: {
+                kind: 'viewer-left',
+                label: null,
+                requestId: null,
+                type: 'STREAM_NOTICE'
+            },
+            ok: true
+        });
+
+        for (const badCount of [0, -1, 17, 1.5, '2', true]) {
+            expect(
+                parseCommand({
+                    kind: 'viewer-joined',
+                    requestId: 'bad-vc',
+                    type: 'STREAM_NOTICE',
+                    viewerCount: badCount
+                })
+            ).toEqual({
+                error: 'invalid viewerCount',
+                ok: false,
+                requestId: 'bad-vc'
+            });
+            expect(
+                parseCommand({
+                    mode: 'webrtc-media',
+                    requestId: 'bad-start-vc',
+                    type: 'STREAM_START',
+                    viewerCount: badCount
+                })
+            ).toEqual({
+                error: 'invalid viewerCount',
+                ok: false,
+                requestId: 'bad-start-vc'
+            });
+        }
+
+        expect(
+            parseCommand({
+                mode: 'webrtc-media',
+                requestId: 'start-vc',
+                type: 'STREAM_START',
+                viewerCount: 4
+            })
+        ).toMatchObject({
+            command: {
+                mode: 'webrtc-media',
+                type: 'STREAM_START',
+                viewerCount: 4
+            },
+            ok: true
+        });
 
         expect(
             parseCommand({

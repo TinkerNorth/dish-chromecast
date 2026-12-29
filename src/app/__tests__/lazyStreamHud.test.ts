@@ -9,8 +9,8 @@ interface RecordingHud {
     readonly hud: StreamHudPort;
     readonly starts: {
         readonly captureStrategy: CaptureStrategy | null;
-        readonly isCurrent: () => boolean;
         readonly mode: HudMode;
+        readonly readViewerCount: () => number | null;
     }[];
     readonly stops: () => number;
 }
@@ -22,15 +22,15 @@ interface RecordingHud {
 function createRecordingHud(): RecordingHud {
     const starts: {
         readonly captureStrategy: CaptureStrategy | null;
-        readonly isCurrent: () => boolean;
         readonly mode: HudMode;
+        readonly readViewerCount: () => number | null;
     }[] = [];
     let stops = 0;
 
     return {
         hud: {
-            start: (mode, isCurrent, captureStrategy = null): void => {
-                starts.push({ captureStrategy, isCurrent, mode });
+            start: (mode, readViewerCount, captureStrategy = null): void => {
+                starts.push({ captureStrategy, mode, readViewerCount });
             },
             stop: (): void => {
                 stops += 1;
@@ -44,7 +44,7 @@ function createRecordingHud(): RecordingHud {
 describe('createLazyStreamHud', () => {
     test('loads the HUD on the first start, starts it once loaded and loads it only once', async () => {
         const recording = createRecordingHud();
-        const isCurrent = (): boolean => true;
+        const readViewerCount = (): number | null => 1;
         let loads = 0;
         const hud = createLazyStreamHud(async () => {
             loads += 1;
@@ -55,16 +55,16 @@ describe('createLazyStreamHud', () => {
         expect(Object.isFrozen(hud)).toBe(true);
         expect(loads).toBe(0);
 
-        hud.start('pinned', isCurrent, 'virtual');
+        hud.start('pinned', readViewerCount, 'virtual');
         expect(recording.starts).toEqual([]);
 
         await flush();
         expect(loads).toBe(1);
         expect(recording.starts).toEqual([
-            { captureStrategy: 'virtual', isCurrent, mode: 'pinned' }
+            { captureStrategy: 'virtual', mode: 'pinned', readViewerCount }
         ]);
 
-        hud.start('intro', isCurrent, 'mirror');
+        hud.start('intro', readViewerCount, 'mirror');
         expect(loads).toBe(1);
         expect(recording.starts).toHaveLength(2);
         expect(recording.starts[1]?.mode).toBe('intro');
@@ -80,7 +80,7 @@ describe('createLazyStreamHud', () => {
         hud.stop();
         expect(recording.stops()).toBe(0);
 
-        hud.start('pinned', () => true);
+        hud.start('pinned', () => 1);
         hud.stop();
         await flush();
         expect(recording.starts).toEqual([]);
@@ -104,8 +104,8 @@ describe('createLazyStreamHud', () => {
             });
         });
 
-        hud.start('intro', () => false, 'mirror');
-        hud.start('pinned', () => true, 'virtual');
+        hud.start('intro', () => null, 'mirror');
+        hud.start('pinned', () => 2, 'virtual');
         expect(loads).toBe(1);
 
         deferred.resolve?.(recording.hud);
@@ -114,7 +114,7 @@ describe('createLazyStreamHud', () => {
         expect(loads).toBe(1);
         expect(recording.starts.map((start) => start.mode)).toEqual(['pinned']);
         expect(recording.starts[0]?.captureStrategy).toBe('virtual');
-        expect(recording.starts[0]?.isCurrent()).toBe(true);
+        expect(recording.starts[0]?.readViewerCount()).toBe(2);
     });
 
     test('a failed shared load clears pending once and the next start tries again', async () => {
@@ -135,15 +135,15 @@ describe('createLazyStreamHud', () => {
             return Promise.resolve(recording.hud);
         });
 
-        hud.start('intro', () => false);
-        hud.start('pinned', () => true);
+        hud.start('intro', () => null);
+        hud.start('pinned', () => 1);
         expect(attempts).toBe(1);
 
         deferred.reject?.(new Error('chunk failed'));
         await flush();
         expect(recording.starts).toEqual([]);
 
-        hud.start('pinned', () => true);
+        hud.start('pinned', () => 1);
         await flush();
         expect(attempts).toBe(2);
         expect(recording.starts).toHaveLength(1);
@@ -155,12 +155,16 @@ describe('the stream bundle', () => {
         expect(Object.keys(streamBundleModule)).toEqual(['streamBundle']);
         expect(Object.keys(streamBundleModule.streamBundle).sort()).toEqual([
             'createEngine',
-            'createHud'
+            'createHud',
+            'streamWordsFor'
         ]);
         expect(typeof streamBundleModule.streamBundle.createEngine).toBe(
             'function'
         );
         expect(typeof streamBundleModule.streamBundle.createHud).toBe(
+            'function'
+        );
+        expect(typeof streamBundleModule.streamBundle.streamWordsFor).toBe(
             'function'
         );
     });

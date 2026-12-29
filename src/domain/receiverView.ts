@@ -6,10 +6,10 @@ import {
     type ReceiverPhase,
     type StreamFailure,
     type StreamFailureReason,
-    type StreamStage,
     type StreamStatus
 } from './protocol';
 import type { ReceiverState } from './receiverState';
+import type { StreamWords } from './streamWords';
 import type { ScreenWords } from './words';
 
 export interface ScreenView {
@@ -46,25 +46,9 @@ function failureLine(reason: StreamFailureReason, words: ScreenWords): string {
 }
 
 /**
- * Say which stage a stream without a picture is in, in the TV's words.
- * @param stage - Stream stage.
- * @param words - The TV's words.
- * @returns One status line, empty while the picture shows.
- */
-function stageLine(stage: StreamStage, words: ScreenWords): string {
-    switch (stage) {
-        case 'live':
-            return '';
-        case 'stalled':
-            return words.lost;
-        case 'starting':
-            return words.starting;
-    }
-}
-
-/**
- * Derive the one line on the TV: the stream's stage, why the last stream
- * ended, or Starting… while a sender-pushed launch splash is preparing.
+ * Derive the one line on the TV: Starting… while a stream or prepared launch
+ * splash is starting, or why the last stream ended. Empty over live or
+ * stalled video (stalled video keeps #screen hidden and reuses #streamNotice).
  * @param state - Receiver state.
  * @param words - The TV's words.
  * @returns One status line, empty when there is nothing to say.
@@ -74,7 +58,7 @@ export function deriveStatusText(
     words: ScreenWords
 ): string {
     if (state.session !== null) {
-        return stageLine(state.session.stage, words);
+        return state.session.stage === 'starting' ? words.starting : '';
     }
 
     if (state.streamFailure !== null) {
@@ -98,16 +82,22 @@ function visibleLaunchApp(state: ReceiverState): LaunchAppMetadata | null {
 
 /**
  * Derive the Cast application state text mirrored to sender cards: mirrors
- * the prepared or active app title when present, falling back to the TV
- * status line on errors, stalls or legacy streams without app metadata.
+ * the prepared or active app title when present, Reconnecting… while stalled,
+ * falling back to the TV status line on errors or legacy streams.
  * @param state - Receiver state.
- * @param words - The TV's words.
+ * @param words - The TV's boot words.
+ * @param streamWords - Stream-phase words once the stream chunk has loaded.
  * @returns Application state text for setApplicationState().
  */
 export function deriveApplicationState(
     state: ReceiverState,
-    words: ScreenWords
+    words: ScreenWords,
+    streamWords: StreamWords | null = null
 ): string {
+    if (state.session?.stage === 'stalled') {
+        return streamWords === null ? '' : streamWords.reconnecting;
+    }
+
     const app = visibleLaunchApp(state);
 
     return app === null ? deriveStatusText(state, words) : app.title;
@@ -117,19 +107,26 @@ export function deriveApplicationState(
  * Say what action or explanation belongs on the secondary hint line for a
  * stream failure, or empty when no extra hint helps.
  * @param reason - Machine-readable failure reason.
- * @param words - The TV's words.
+ * @param pcName - Optional PC display name from APP_PREPARE or STREAM_START.
+ * @param words - The TV's boot words.
+ * @param streamWords - Stream-phase words once the stream chunk has loaded.
  * @returns Secondary hint text, or empty string.
  */
-function failureHint(reason: StreamFailureReason, words: ScreenWords): string {
+function failureHint(
+    reason: StreamFailureReason,
+    pcName: string | null,
+    words: ScreenWords,
+    streamWords: StreamWords | null
+): string {
     switch (reason) {
         case 'connection-failed':
         case 'start-timeout':
-            return words.checkNetwork;
+            return words.checkNetwork.replace('{s}', pcName ?? words.yourPc);
         case 'stall-timeout':
-            return words.streamPaused;
+            return streamWords === null ? '' : streamWords.streamPaused;
         case 'decoder-failed':
         case 'unsupported':
-            return words.decoderUnsupported;
+            return streamWords === null ? '' : streamWords.decoderUnsupported;
         case 'sender-failed':
         case 'start-failed':
             return '';
@@ -138,78 +135,86 @@ function failureHint(reason: StreamFailureReason, words: ScreenWords): string {
 
 /**
  * Derive the secondary hint line shown below #status on startup or failure.
- * Empty on bare cold boot and while a stream is live.
+ * Empty on bare cold boot and while a stream is live or stalled.
  * @param state - Receiver state.
- * @param words - The TV's words.
+ * @param words - The TV's boot words.
+ * @param streamWords - Stream-phase words once the stream chunk has loaded.
  * @returns Hint line text, or empty string.
  */
 export function deriveHintText(
     state: ReceiverState,
-    words: ScreenWords
+    words: ScreenWords,
+    streamWords: StreamWords | null = null
 ): string {
     if (state.session !== null) {
-        if (state.session.stage === 'starting') {
-            return words.controllerHint;
-        }
-
-        return state.session.stage === 'stalled' ? words.streamPaused : '';
+        return state.session.stage === 'starting' ? words.controllerHint : '';
     }
 
     if (state.streamFailure !== null) {
-        return failureHint(state.streamFailure.reason, words);
+        return failureHint(
+            state.streamFailure.reason,
+            state.pcName,
+            words,
+            streamWords
+        );
     }
 
     return state.launchApp === null ? '' : words.controllerHint;
 }
 
 /**
- * Derive the transient cold-path notification pill shown over live video.
+ * Derive the transient cold-path notification pill shown over live video, or
+ * Reconnecting… while stalled so the last decoded frame remains visible.
+ * Peer device labels are never rendered for audio-phone, viewer-joined or
+ * viewer-left notices (D-66 privacy invariant).
  * @param state - Receiver state.
- * @param words - The TV's words.
+ * @param streamWords - Stream-phase words once the stream chunk has loaded.
  * @returns Notice pill text, or empty string when hidden.
  */
 export function deriveNoticeText(
     state: ReceiverState,
-    words: ScreenWords
+    streamWords: StreamWords | null
 ): string {
-    if (state.session?.stage !== 'live' || state.notice === null) {
+    const { session } = state;
+
+    if (session === null || streamWords === null) {
+        return '';
+    }
+
+    if (session.stage === 'stalled') {
+        return streamWords.reconnecting;
+    }
+
+    if (session.stage !== 'live' || state.notice === null) {
         return '';
     }
 
     const { kind, label } = state.notice;
+    const text = streamWords.notices[kind];
 
-    if (kind === 'audio-tv') {
-        return words.noticeAudioTv;
-    }
-
-    if (kind === 'audio-phone') {
-        return label === null
-            ? words.noticeAudioPhone
-            : `${words.noticeAudio}: ${label}`;
-    }
-
-    return label === null
-        ? words.noticeController
-        : `${words.noticeController}: ${label}`;
+    return kind === 'controller' && label !== null ? `${text}: ${label}` : text;
 }
 
 /**
- * Derive what the TV shows when it is not the picture, which hides it only
- * while a stream is live: the glyph, optional launch splash, status line,
- * secondary hint and live notice pill.
+ * Derive what the TV shows when it is not the picture, which hides #screen
+ * while a stream is live or stalled (holding the last decoded frame under
+ * #streamNotice): the glyph, optional launch splash, status line, secondary
+ * hint and corner notice pill.
  * @param state - Receiver state.
- * @param words - The TV's words.
+ * @param words - The TV's boot words.
+ * @param streamWords - Stream-phase words once the stream chunk has loaded.
  * @returns Frozen screen view.
  */
 export function deriveScreenView(
     state: ReceiverState,
-    words: ScreenWords
+    words: ScreenWords,
+    streamWords: StreamWords | null = null
 ): ScreenView {
     return Object.freeze({
         app: visibleLaunchApp(state),
-        hidden: state.session?.stage === 'live',
-        hint: deriveHintText(state, words),
-        notice: deriveNoticeText(state, words),
+        hidden: state.session !== null && state.session.stage !== 'starting',
+        hint: deriveHintText(state, words, streamWords),
+        notice: deriveNoticeText(state, streamWords),
         status: deriveStatusText(state, words)
     });
 }

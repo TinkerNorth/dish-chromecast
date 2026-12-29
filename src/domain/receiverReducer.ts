@@ -220,7 +220,8 @@ function reduceCommand(
                 reduction(
                     withState(state, {
                         launchApp: command.app,
-                        launchAppSenderId: senderId
+                        launchAppSenderId: senderId,
+                        pcName: command.app.badge
                     }),
                     [replyStatus]
                 )
@@ -252,6 +253,30 @@ function reduceCommand(
         case 'STREAM_SYNC_DELAY':
             return reduceStreamSyncDelay(state, senderId, command);
     }
+}
+
+/**
+ * Handle SHUTDOWN or page unload, broadcasting RECEIVER_LEAVE when a stream
+ * is active so Satellite frees its Cast slot and virtual display immediately.
+ * @param state - Current state.
+ * @returns Reduction into the stopped state.
+ */
+function reduceShutdown(state: ReceiverState): Reduction {
+    return shutDown(
+        state,
+        false,
+        state.session === null
+            ? []
+            : [
+                  {
+                      message: {
+                          sessionId: state.session.sessionId,
+                          type: 'RECEIVER_LEAVE'
+                      },
+                      type: 'Broadcast'
+                  }
+              ]
+    );
 }
 
 /**
@@ -297,7 +322,7 @@ function reduceLiveEvent(
         case 'SenderDisconnected':
             return reduceSenderDisconnected(state, event);
         case 'ShutdownRequested':
-            return shutDown(state, false);
+            return reduceShutdown(state);
         case 'StreamHealthChanged':
             return reduceStreamHealth(state, event.generation, event.health);
         case 'StreamRendering':

@@ -51,20 +51,25 @@ export function createLazyStreamHud(load: StreamHudLoader): StreamHudPort {
     return Object.freeze({
         start: (
             mode: HudMode,
-            isCurrent: () => boolean,
+            readViewerCount: () => number | null,
             captureStrategy: CaptureStrategy | null = null,
             hdr10 = false
         ): void => {
             state.startToken += 1;
 
             if (state.loaded !== null) {
-                state.loaded.start(mode, isCurrent, captureStrategy, hdr10);
+                state.loaded.start(
+                    mode,
+                    readViewerCount,
+                    captureStrategy,
+                    hdr10
+                );
 
                 return;
             }
 
             void startAfterLoad(state, load, state.startToken, (hud) => {
-                hud.start(mode, isCurrent, captureStrategy, hdr10);
+                hud.start(mode, readViewerCount, captureStrategy, hdr10);
             });
         },
         stop: (): void => {

@@ -411,7 +411,9 @@ test('renders inline hero launch splash on APP_PREPARE, rejects external URLs, s
         type: 'STREAM_ACK'
     });
     await expect(page.locator('#streamNotice')).toBeVisible();
-    await expect(page.locator('#streamNotice')).toHaveText('Sound: Pixel 9');
+    await expect(page.locator('#streamNotice')).toHaveText(
+        'Private listening \u00b7 TV muted'
+    );
 
     await page.clock.fastForward(STREAM_NOTICE_MS - 1);
     await expect(page.locator('#streamNotice')).toBeVisible();

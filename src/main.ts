@@ -5,17 +5,13 @@ import { createLazyStreamHud } from './app/lazyStreamHud';
 import { createReceiver } from './app/receiver';
 import { showScreen } from './app/receiverProjection';
 import type { StreamBundle } from './app/streamBundle';
-import {
-    createCafRuntime,
-    readCaf4kSupport,
-    readCafHdrFormats,
-    readCafMaxRefreshRateHz
-} from './cast/cafRuntime';
+import { createCafRuntime, readCafDisplayHints } from './cast/cafRuntime';
 import './css/dish-tokens.css';
 import './css/screen.css';
 import { measureDisplay } from './domain/display';
 import type { DisplaySize } from './domain/protocol';
 import { deriveBootFailureView } from './domain/receiverView';
+import type { StreamWords } from './domain/streamWords';
 import { chooseScreenWords } from './domain/words';
 import { createScreenRenderer } from './ui/screen';
 
@@ -29,12 +25,19 @@ const timers = {
         window.setTimeout(callback, ms)
 };
 
+let loadedStreamWords: StreamWords | null = null;
+
 /**
- * Dynamically import the probe-free stream bundle once for streaming and HUD.
+ * Dynamically import the probe-free stream bundle once for streaming and HUD,
+ * caching the localized stream-phase words before engine startup completes.
  * @returns Loaded streamBundle object.
  */
 async function loadStreamBundle(): Promise<StreamBundle> {
-    return (await import('./app/streamBundle')).streamBundle;
+    const bundle = (await import('./app/streamBundle')).streamBundle;
+
+    loadedStreamWords = bundle.streamWordsFor(words.lang);
+
+    return bundle;
 }
 
 document.documentElement.lang = words.lang;
@@ -48,12 +51,9 @@ try {
         (await loadStreamBundle()).createEngine(window, document)
     );
     const readDisplay = (): DisplaySize | null => {
-        const is4k = readCaf4kSupport(cast);
+        const hints = readCafDisplayHints(cast);
 
-        return measureDisplay(window, is4k, false, {
-            hdrFormats: readCafHdrFormats(cast),
-            maxRefreshRateHz: readCafMaxRefreshRateHz(cast, is4k)
-        });
+        return measureDisplay(window, hints.is4k, false, hints);
     };
     const receiver = createReceiver({
         castRuntime: createCafRuntime(cast),
@@ -67,6 +67,7 @@ try {
             )
         ),
         readDisplay,
+        readStreamWords: (): StreamWords | null => loadedStreamWords,
         renderer,
         runProbe: createLazyProbeRunner(async () =>
             (await import('./probe/runProbe')).createBrowserProbeRunner(
@@ -81,13 +82,13 @@ try {
     });
 
     receiver.start();
-    window.addEventListener(
-        'pagehide',
-        () => {
-            receiver.shutdown();
-        },
-        { once: true }
-    );
+
+    const shutdown = (): void => {
+        receiver.shutdown();
+    };
+
+    window.addEventListener('beforeunload', shutdown, { once: true });
+    window.addEventListener('pagehide', shutdown, { once: true });
 } catch (error) {
     showScreen(renderer, null, deriveBootFailureView(words));
 

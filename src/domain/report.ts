@@ -122,6 +122,25 @@ export function describeError(error: unknown): string {
 }
 
 /**
+ * Tell whether an unknown value is a non-null object.
+ * @param value - Candidate value.
+ * @returns True when value is a non-null object.
+ */
+export function isObject(value: unknown): value is object {
+    return typeof value === 'object' && value !== null;
+}
+
+/**
+ * Tell whether a value is a non-null object exposing a callable method.
+ * @param value - Candidate object.
+ * @param name - Method name.
+ * @returns True when value[name] is a function.
+ */
+export function hasMethod(value: unknown, name: string): boolean {
+    return isObject(value) && typeof Reflect.get(value, name) === 'function';
+}
+
+/**
  * Narrow an unknown value to a plain object record.
  * @param value - Candidate value.
  * @returns True when value is a non-null, non-array object.
@@ -129,7 +148,7 @@ export function describeError(error: unknown): string {
 export function isRecord(
     value: unknown
 ): value is Readonly<Record<string, unknown>> {
-    return typeof value === 'object' && value !== null && !Array.isArray(value);
+    return isObject(value) && !Array.isArray(value);
 }
 
 /**

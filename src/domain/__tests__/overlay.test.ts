@@ -647,4 +647,74 @@ describe('buildOverlayViewModel', () => {
             ]
         });
     });
+
+    test('renders 7.1 audio channel badges and N VIEWERS badge when viewerCount > 1', () => {
+        const surround71 = buildOverlayViewModel(
+            'pinned',
+            {
+                metrics: {
+                    ...BASE_WC_METRICS,
+                    audioChannels: 8,
+                    audioCodec: 'opus',
+                    audioRender: 'mstg'
+                },
+                mode: 'webcodecs-dc',
+                state: 'connected'
+            },
+            0,
+            null,
+            false,
+            3
+        );
+
+        expect(surround71.badges).toEqual([
+            'WC-DC U',
+            'WEBGL2',
+            'H264',
+            '4K',
+            'OPUS 7.1 \u00b7 MSTG',
+            '3 VIEWERS'
+        ]);
+
+        const pendingMultiViewer = buildOverlayViewModel(
+            'pinned',
+            { metrics: null, mode: 'webrtc-media', state: 'connecting' },
+            0,
+            'virtual',
+            false,
+            2
+        );
+
+        expect(pendingMultiViewer.badges).toEqual([
+            'WEBRTC',
+            'Virtual',
+            '2 VIEWERS'
+        ]);
+
+        const singleViewer = buildOverlayViewModel(
+            'pinned',
+            {
+                metrics: {
+                    ...BASE_WEBRTC_METRICS,
+                    audioChannels: 8,
+                    audioCodec: 'opus',
+                    audioRender: 'webaudio'
+                },
+                mode: 'webrtc-media',
+                state: 'connected'
+            },
+            0,
+            null,
+            false,
+            1
+        );
+
+        expect(singleViewer.badges).toEqual([
+            'WEBRTC',
+            'VIDEO',
+            'H264',
+            '1440p',
+            'OPUS 7.1 \u00b7 WA'
+        ]);
+    });
 });

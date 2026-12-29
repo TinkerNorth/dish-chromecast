@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import { DHWA_CODEC_ID, DHWA_FLAG, encodeDhwaPacket } from '../../domain/dhwa';
 import { DHWC_CODEC_ID, DHWC_FLAG, encodeDhwcChunk } from '../../domain/dhwc';
+import { streamWordsFor } from '../../domain/streamWords';
 import { chooseScreenWords } from '../../domain/words';
 import { createStreamEngine } from '../../stream/streamEngine';
 import {
@@ -83,6 +84,7 @@ describe('createReceiver end-to-end hot-path law', () => {
                 streamEngine,
                 timers: timers.port
             }),
+            readStreamWords: () => streamWordsFor('en'),
             renderer: screen.renderer,
             runProbe: async () => Promise.resolve(REPORT),
             streamEngine,
@@ -216,6 +218,7 @@ describe('createReceiver end-to-end hot-path law', () => {
                 streamEngine,
                 timers: timers.port
             }),
+            readStreamWords: () => streamWordsFor('en'),
             renderer: screen.renderer,
             runProbe: async () => Promise.resolve(REPORT),
             streamEngine,
@@ -265,7 +268,9 @@ describe('createReceiver end-to-end hot-path law', () => {
             senderId: 's1'
         });
 
-        expect(screen.notices.slice(-1)).toEqual(['Sound: Pixel 9']);
+        expect(screen.notices.slice(-1)).toEqual([
+            'Private listening \u00b7 TV muted'
+        ]);
         expect(timers.pendingDelays()).toEqual([3_500]);
         expect(cast.broadcasts).toHaveLength(broadcastsBefore);
 

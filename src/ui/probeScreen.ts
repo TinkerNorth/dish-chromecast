@@ -31,18 +31,21 @@ export function createProbeScreenRenderer(doc: Document): ProbeScreenRenderer {
     const rows = findEl(doc, 'rows');
     const version = findEl(doc, 'version');
 
+    const span = (className: string, text: string): HTMLSpanElement => {
+        const el = doc.createElement('span');
+
+        el.className = className;
+        el.textContent = text;
+
+        return el;
+    };
+
     return Object.freeze({
         addRow: (label: string, text: string): void => {
             const row = doc.createElement('li');
-            const labelCell = doc.createElement('span');
-            const textCell = doc.createElement('span');
 
             row.className = 'row';
-            labelCell.className = 'rowLabel';
-            labelCell.textContent = label;
-            textCell.className = 'rowText';
-            textCell.textContent = text;
-            row.replaceChildren(labelCell, textCell);
+            row.replaceChildren(span('rowLabel', label), span('rowText', text));
             rows.append(row);
         },
         setStatus: (text: string): void => {

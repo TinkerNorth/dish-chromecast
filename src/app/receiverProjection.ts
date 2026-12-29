@@ -1,4 +1,3 @@
-import { DISH_NAMESPACE } from '../domain/protocol';
 import {
     buildStatusMessage,
     deriveApplicationState,
@@ -7,9 +6,8 @@ import {
     sameStatus,
     type ScreenView
 } from '../domain/receiverView';
-import { deepFreeze } from '../domain/report';
 import type { ScreenRenderer } from '../ui/screen';
-import { attempt, type ReceiverRuntime } from './receiverRuntime';
+import { attempt, broadcast, type ReceiverRuntime } from './receiverRuntime';
 
 /**
  * Write a screen view, touching only what changed since the last write. The
@@ -55,15 +53,14 @@ function publishStatus(rt: ReceiverRuntime): void {
 
     if (!sameStatus(rt.broadcastStatus, status)) {
         rt.broadcastStatus = status;
-        attempt(() => {
-            rt.castRuntime.broadcastCustomMessage(
-                DISH_NAMESPACE,
-                deepFreeze(buildStatusMessage(status, rt, null))
-            );
-        });
+        broadcast(rt, buildStatusMessage(status, rt, null));
     }
 
-    const appState = deriveApplicationState(rt.state, rt.words);
+    const appState = deriveApplicationState(
+        rt.state,
+        rt.words,
+        rt.readStreamWords()
+    );
 
     if (rt.applicationState !== appState) {
         rt.applicationState = appState;
@@ -87,7 +84,7 @@ export function publish(rt: ReceiverRuntime): void {
         return;
     }
 
-    const view = deriveScreenView(rt.state, rt.words);
+    const view = deriveScreenView(rt.state, rt.words, rt.readStreamWords());
 
     showScreen(rt.renderer, rt.screenView, view);
     rt.screenView = view;

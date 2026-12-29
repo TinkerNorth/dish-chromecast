@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import {
     defineConfig,
+    minifySync,
     type IndexHtmlTransformContext,
     type Plugin
 } from 'vite';
@@ -15,6 +16,146 @@ const PASSTHROUGH_PRELOAD_RE =
     /([A-Za-z0-9_$]+)\(async\(\)=>\{let\{([A-Za-z0-9_$]+):([A-Za-z0-9_$]+)\}=await import\(([^)]+)\);return\{\2:\3\}\},\[\],import\.meta\.url\)/gu;
 const LIGHTNINGCSS_LIGHT_DARK_RE =
     /--lightningcss-light:\s*;--lightningcss-dark:initial;/gu;
+/**
+ * Chunk-local private state/helper property names inside index-*.js that never
+ * appear on wire JSON, CAF/DOM APIs, Reflect lookups or cross-chunk interfaces.
+ */
+const INDEX_INTERNAL_PROPS_RE = new RegExp(
+    `^(?:${[
+        'applicationState',
+        'broadcastCustomMessage',
+        'broadcastStatus',
+        'cachedReport',
+        'castRuntime',
+        'checkNetwork',
+        'cleanups',
+        'controllerHint',
+        'generation',
+        'launchApp',
+        'launchAppSenderId',
+        'loaded',
+        'onReady',
+        'onSenderConnected',
+        'onSenderDisconnected',
+        'onShutdown',
+        'ownerId',
+        'pcName',
+        'probeCancel',
+        'probeWaiters',
+        'readDisplay',
+        'readStreamWords',
+        'remainingSenders',
+        'screenView',
+        'setApp',
+        'setHidden',
+        'setHint',
+        'setNotice',
+        'startToken',
+        'stopApplication',
+        'subscribeSystemEvents',
+        'timerIds',
+        'unshown',
+        'words',
+        'yourPc'
+    ].join('|')})$`,
+    'u'
+);
+/**
+ * Chunk-local private state/helper property names inside stream-*.js that never
+ * appear on wire JSON, browser Web APIs, Reflect lookups or cross-chunk interfaces.
+ */
+const STREAM_INTERNAL_PROPS_RE = new RegExp(
+    `^(?:${[
+        'EncodedVideoChunkCtor',
+        'VideoDecoderCtor',
+        'arrivalE2eWindow',
+        'audioInitError',
+        'audioPipeline',
+        'chainBroken',
+        'chunkCtor',
+        'clockPingFailures',
+        'clockSync',
+        'configFailures',
+        'configGeneration',
+        'configSupportCache',
+        'configuredChannels',
+        'configuredCodec',
+        'configuredCodecName',
+        'configuredDescription',
+        'configuredSampleRate',
+        'configuring',
+        'configuringCodec',
+        'createAndSetOffer',
+        'decodeFpsWindow',
+        'decodeWindow',
+        'decoderConfig',
+        'decoderConfiguredCodec',
+        'decoderCtor',
+        'decoderDescription',
+        'decoderFailed',
+        'decoderHealthySinceMs',
+        'decoderLags',
+        'decoderRecoveries',
+        'delayedFrames',
+        'drainDrops',
+        'drawWindow',
+        'drawnCount',
+        'droppedCount',
+        'droppedIncomplete',
+        'e2eWindow',
+        'explicitDescription',
+        'hasRvfc',
+        'hdr10Signaled',
+        'inFlightDecode',
+        'keyframeGate',
+        'lastBitrateBytes',
+        'lastBitrateKbps',
+        'lastBitrateMs',
+        'lastSubmittedFrameId',
+        'matchDrawMs',
+        'metaTable',
+        'mountAudio',
+        'mountCanvas',
+        'mountVideo',
+        'needsKeyFrame',
+        'observeLiveness',
+        'observedFrameId',
+        'observedFrameStepUs',
+        'onFirstPicture',
+        'owedAtMs',
+        'owedFrameId',
+        'owedReason',
+        'pendingDuringConfig',
+        'pendingRafFrame',
+        'pendingRafHandle',
+        'pendingRafHostDrawMs',
+        'pingSeq',
+        'pingTimeouts',
+        'presE2eWindow',
+        'presentE2eWindow',
+        'prevStats',
+        'pruneExpired',
+        'rafTracker',
+        'reassembler',
+        'recordSample',
+        'reportFailed',
+        'rttMinMs',
+        'rvfcFpsWindow',
+        'rvfcHandle',
+        'rxInternalWindow',
+        'setSrcObject',
+        'takeNext',
+        'timestampAnchor',
+        'totalSamples',
+        'unmount',
+        'useDcAudio',
+        'videoBytesReceived',
+        'videoTimestampAnchor',
+        'waitingSinceMs',
+        'watchPeer'
+    ].join('|')})$`,
+    'u'
+);
 /** License texts that go out with every build, by their name in dist/. */
 const LICENSE_TEXTS = Object.entries({
     'COPYING.GPL3.txt': 'COPYING.GPL3',
@@ -37,7 +178,7 @@ const BOTH_PAGES_CHUNK = {
  */
 const STREAM_CHUNK = {
     name: 'stream',
-    test: /\/src\/(?:app\/stream(?:Bundle|Hud)|domain\/(?:bytes|dhpp|dhwa|dhwc|dhwcReassembly|monotonicTimestamp|opusHead|overlay|rollingStats|serialNumber|streamLiveness|webrtcStats)|stream\/|ui\/overlay)/u
+    test: /\/src\/(?:app\/stream(?:Bundle|Hud)|domain\/(?:bytes|dhpp|dhwa|dhwc|dhwcReassembly|monotonicTimestamp|opusHead|overlay|rollingStats|serialNumber|streamLiveness|streamWords|webrtcStats)|stream\/|ui\/overlay)/u
 };
 /**
  * Capability probe modules loaded only by probe.html or an explicit PROBE
@@ -420,22 +561,151 @@ function inlineDynamicFacadesPlugin(): Plugin {
 
                     for (const helper of helpers) {
                         const escaped = escapeRegExp(helper);
-                        const declRe = new RegExp(
-                            `(?:const|let|var) ${escaped}=[A-Za-z0-9_$]+=>[A-Za-z0-9_$]+\\(\\);`,
-                            'u'
-                        );
 
                         if (
                             !new RegExp(`\\b${escaped}\\(`, 'u').test(item.code)
                         ) {
-                            item.code = item.code.replace(declRe, '');
+                            item.code = item.code
+                                .replace(
+                                    new RegExp(
+                                        `(?:const|let|var) ${escaped}=[A-Za-z0-9_$]+=>[A-Za-z0-9_$]+\\(\\);`,
+                                        'u'
+                                    ),
+                                    ''
+                                )
+                                .replace(
+                                    new RegExp(
+                                        `((?:const|let|var)\\s+)${escaped}=[A-Za-z0-9_$]+=>[A-Za-z0-9_$]+\\(\\),`,
+                                        'u'
+                                    ),
+                                    '$1'
+                                )
+                                .replace(
+                                    new RegExp(
+                                        `,${escaped}=[A-Za-z0-9_$]+=>[A-Za-z0-9_$]+\\(\\)(?=[,;])`,
+                                        'u'
+                                    ),
+                                    ''
+                                );
                         }
+                    }
+                }
+
+                for (const [key, item] of Object.entries(bundle)) {
+                    if (item.type !== 'chunk' || item.isEntry) {
+                        continue;
+                    }
+
+                    const exportMatch = /export\{([^}]+)\};?\s*$/u.exec(
+                        item.code
+                    );
+
+                    if (exportMatch === null) {
+                        continue;
+                    }
+
+                    const targetFile = key.replace(/^assets\//u, '');
+                    const otherCodes = Object.entries(bundle)
+                        .filter(
+                            ([otherKey, other]) =>
+                                otherKey !== key && other.type === 'chunk'
+                        )
+                        .map(([, other]) =>
+                            other.type === 'chunk' ? other.code : ''
+                        );
+                    const dynamicImportRe = new RegExp(
+                        `import\\([^)]*${escapeRegExp(targetFile)}`,
+                        'u'
+                    );
+                    const kept = (exportMatch[1] ?? '')
+                        .split(',')
+                        .filter((entry) => {
+                            const parts = entry.split(' as ');
+                            const exported = parts[1] ?? parts[0] ?? '';
+
+                            if (
+                                exported.length > 2 &&
+                                otherCodes.some((code) =>
+                                    dynamicImportRe.test(code)
+                                )
+                            ) {
+                                return true;
+                            }
+
+                            return isExportImportedElsewhere(
+                                otherCodes,
+                                targetFile,
+                                exported
+                            );
+                        });
+
+                    if (kept.length > 0) {
+                        item.code = `${item.code.slice(0, exportMatch.index)}export{${kept.join(',')}};`;
                     }
                 }
             },
             order: 'post'
         },
         name: 'inline-dynamic-facades'
+    };
+}
+
+/**
+ * Select the chunk-local internal property allowlist for one emitted chunk.
+ * @param fileName - Emitted chunk path under dist/.
+ * @returns Matching allowlist RegExp, or null to leave chunk properties intact.
+ */
+function internalPropsForChunk(fileName: string): RegExp | null {
+    const base = fileName.replace(/^assets\//u, '');
+
+    if (base.startsWith('index-')) {
+        return INDEX_INTERNAL_PROPS_RE;
+    }
+
+    return base.startsWith('stream-') ? STREAM_INTERNAL_PROPS_RE : null;
+}
+
+/**
+ * Mangles strictly allowlisted chunk-local private property names inside
+ * index-*.js and stream-*.js using Rolldown's built-in OXC minifier so source
+ * code stays readable while wire, DOM, CAF and cross-chunk APIs stay untouched.
+ * @returns Build-only post Vite plugin.
+ */
+function mangleInternalPropsPlugin(): Plugin {
+    return {
+        apply: 'build',
+        generateBundle: {
+            handler(_options, bundle): void {
+                for (const item of Object.values(bundle)) {
+                    if (item.type !== 'chunk') {
+                        continue;
+                    }
+
+                    const include = internalPropsForChunk(item.fileName);
+
+                    if (include === null) {
+                        continue;
+                    }
+
+                    const result = minifySync(item.fileName, item.code, {
+                        compress: { target: 'chrome90' },
+                        mangle: { toplevel: true },
+                        mangleProps: { include },
+                        module: true
+                    });
+
+                    if (result.errors.length > 0) {
+                        this.error(
+                            `mangleInternalPropsPlugin failed on ${item.fileName}`
+                        );
+                    }
+
+                    item.code = result.code;
+                }
+            },
+            order: 'post'
+        },
+        name: 'mangle-internal-props'
     };
 }
 
@@ -487,6 +757,9 @@ export default defineConfig({
                 index: resolve(import.meta.dirname, 'src/index.html'),
                 probe: resolve(import.meta.dirname, 'src/probe.html')
             },
+            optimization: {
+                inlineConst: true
+            },
             output: {
                 codeSplitting: {
                     groups: [BOTH_PAGES_CHUNK, STREAM_CHUNK, PROBE_CHUNK]
@@ -500,6 +773,7 @@ export default defineConfig({
         designTokensPlugin(),
         directDynamicImportPlugin(),
         inlineDynamicFacadesPlugin(),
+        mangleInternalPropsPlugin(),
         noticesPlugin(),
         probeDevCspPlugin(),
         stripEmptyCssCommentsPlugin(),

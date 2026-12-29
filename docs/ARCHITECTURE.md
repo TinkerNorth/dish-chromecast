@@ -265,7 +265,8 @@ src/
 │   ├── overlay.ts           # Pure on-screen stats HUD phase transitions, bitrate/HDR10 accuracy, resolution labels and frozen view models
 │   ├── launchApp.ts         # Strict validation of sender-pushed hero launch splash metadata and inline data-URL artwork
 │   ├── protocol.ts          # Namespace, table-driven own-property command validation, streaming, launch splash, keyframe and status message types
-│   ├── words.ts             # The TV's status lines, hints and notices in six languages and the choice by browser language
+│   ├── words.ts             # The TV's cold-boot status lines and hints in six languages and the choice by browser language
+│   ├── streamWords.ts       # Stream-phase notices, reconnecting pill and post-live hints in six languages (bundled in stream chunk)
 │   ├── display.ts           # The screen in physical pixels, refresh ceiling and HDR formats, read at start and on READY for STATUS
 │   ├── receiverState.ts     # Receiver life cycle state, events and effects as data, plus the schedule constants
 │   ├── receiverReducer.ts   # reduceReceiver: the pure, total life cycle machine (system, sender and command events)
@@ -345,6 +346,7 @@ e2e/
 ├── probe.spec.ts            # Probe page delivering its report by navigation
 ├── notices.spec.ts          # The license texts and notices in dist/
 ├── cast-bridge.spec.ts      # A CASTV2 sender launches, streams to and stops the receiver through the bridge
+├── overscan-and-stall.spec.ts # 5% overscan safe zone, 720p telemetry floor, token fonts, D-66 notices, multi-viewer HUD and RECEIVER_LEAVE
 └── bundle.spec.ts           # Gzip budgets (38 KB total, 32 KB streaming, 12 KB cold boot, 2 KB receiver page) and split stream/probe chunk contracts
 tools/
 ├── design-tokens/

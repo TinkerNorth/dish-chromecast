@@ -11,13 +11,13 @@ export type HudMode = Exclude<StreamOverlayMode, 'off'>;
 
 /**
  * The on-screen stats HUD of a stream. start begins a refresh loop that runs
- * while isCurrent() holds and the HUD is still due on screen; stop ends it and
- * hides the HUD.
+ * while readViewerCount() returns a non-null count and the HUD is still due
+ * on screen; stop ends it and hides the HUD.
  */
 export interface StreamHudPort {
     readonly start: (
         mode: HudMode,
-        isCurrent: () => boolean,
+        readViewerCount: () => number | null,
         captureStrategy?: CaptureStrategy | null,
         hdr10?: boolean
     ) => void;
@@ -40,8 +40,8 @@ interface HudRun {
     readonly captureStrategy: CaptureStrategy | null;
     readonly hdr10: boolean;
     readonly id: number;
-    readonly isCurrent: () => boolean;
     readonly mode: HudMode;
+    readonly readViewerCount: () => number | null;
     readonly startedAtMs: number;
 }
 
@@ -81,14 +81,15 @@ async function refresh(
     state: HudState,
     run: HudRun
 ): Promise<void> {
-    const active = (): boolean => run.id === state.runId && run.isCurrent();
+    const readCount = (): number | null =>
+        run.id === state.runId ? run.readViewerCount() : null;
     const elapsedMs = (): number => Math.max(0, deps.now() - run.startedAtMs);
     let snapshot: StreamMetricsSnapshot;
 
     try {
         snapshot = await deps.streamEngine.getMetrics();
     } catch {
-        if (active()) {
+        if (readCount() !== null) {
             if (computeOverlayPhase(run.mode, elapsedMs()) === 'hidden') {
                 deps.overlay.hide();
             } else {
@@ -99,7 +100,9 @@ async function refresh(
         return;
     }
 
-    if (!active()) {
+    const viewerCount = readCount();
+
+    if (viewerCount === null) {
         return;
     }
 
@@ -108,7 +111,8 @@ async function refresh(
         snapshot,
         elapsedMs(),
         run.captureStrategy,
-        run.hdr10
+        run.hdr10,
+        viewerCount
     );
 
     deps.overlay.render(model);
@@ -140,7 +144,7 @@ export function createStreamHud(deps: StreamHudDependencies): StreamHudPort {
     return Object.freeze({
         start: (
             mode: HudMode,
-            isCurrent: () => boolean,
+            readViewerCount: () => number | null,
             captureStrategy: CaptureStrategy | null = null,
             hdr10 = false
         ): void => {
@@ -149,8 +153,8 @@ export function createStreamHud(deps: StreamHudDependencies): StreamHudPort {
                 captureStrategy,
                 hdr10,
                 id: state.runId,
-                isCurrent,
                 mode,
+                readViewerCount,
                 startedAtMs: deps.now()
             });
         },

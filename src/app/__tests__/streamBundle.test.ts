@@ -31,7 +31,7 @@ describe('streamBundle', () => {
             state: 'idle'
         });
 
-        hud.start('pinned', () => true);
+        hud.start('pinned', () => 1);
         await Promise.resolve();
         await Promise.resolve();
         expect(document.getElementById('streamOverlay')?.hidden).toBe(false);

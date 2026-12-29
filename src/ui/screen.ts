@@ -113,6 +113,13 @@ export function createScreenRenderer(doc: Document): ScreenRenderer {
         screen.classList.remove('heroFading');
     };
 
+    const setOptional =
+        (element: HTMLElement) =>
+        (text: string): void => {
+            element.hidden = text.length === 0;
+            element.textContent = text;
+        };
+
     return Object.freeze({
         setApp: (app: ScreenHeroApp | null): void => {
             clearFade();
@@ -151,14 +158,8 @@ export function createScreenRenderer(doc: Document): ScreenRenderer {
 
             screen.hidden = hidden;
         },
-        setHint: (text: string): void => {
-            hint.hidden = text.length === 0;
-            hint.textContent = text;
-        },
-        setNotice: (text: string): void => {
-            notice.hidden = text.length === 0;
-            notice.textContent = text;
-        },
+        setHint: setOptional(hint),
+        setNotice: setOptional(notice),
         setStatus: (text: string): void => {
             status.textContent = text;
         }
