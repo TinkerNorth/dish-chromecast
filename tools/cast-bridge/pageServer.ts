@@ -80,16 +80,20 @@ export async function startPageServer(
         servePage(distDir, request, response);
     });
     const port = await listen(server, 0, LOOPBACK);
-    const origin = `http://${LOOPBACK}:${port}`;
+    const host = `${LOOPBACK}:${port}`;
+    const origin = `http://${host}`;
 
     server.on(
         'upgrade',
         (request: IncomingMessage, socket: Duplex, head: Buffer) => {
-            const sessionId = String(request.url).slice(LINK_PATH.length);
+            const url = String(request.url);
             const key = request.headers['sec-websocket-key'];
+            const sessionId = url.slice(LINK_PATH.length);
 
             if (
+                request.headers.host !== host ||
                 request.headers.origin !== origin ||
+                !url.startsWith(LINK_PATH) ||
                 key === undefined ||
                 links.get(sessionId) !== null
             ) {
@@ -97,9 +101,7 @@ export async function startPageServer(
                     'refusedPage',
                     'Refused a WebSocket that is not the page of this launch'
                 );
-                socket.end(
-                    'HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n'
-                );
+                refuseUpgrade(socket);
 
                 return;
             }
@@ -217,6 +219,21 @@ function createSender(
             links.get(sessionId)?.queue.addSenderList(JSON.stringify(command));
         }
     };
+}
+
+/**
+ * Reject an unauthorized WebSocket upgrade with 403 and destroy the socket once
+ * the response finishes flushing or if the peer resets the connection.
+ * @param socket - Raw socket from the HTTP upgrade event.
+ */
+function refuseUpgrade(socket: Duplex): void {
+    socket.on('error', () => {
+        socket.destroy();
+    });
+    socket.once('finish', () => {
+        socket.destroy();
+    });
+    socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
 }
 
 /**

@@ -1,4 +1,7 @@
+import { subscribe, unsubscribe } from 'node:diagnostics_channel';
+import { once } from 'node:events';
 import { mkdtempSync, rmSync } from 'node:fs';
+import { connect as connectTcp, Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
@@ -10,11 +13,95 @@ import { eventually } from './eventually.helpers.ts';
 import { FakePage } from './fakePage.helpers.ts';
 import { clientFrame } from './webSocket.helpers.ts';
 
+const SERVER_SOCKETS = 'net.server.socket';
 const SESSION = 'session-ws';
 const OPCODE_CONTINUATION = 0x0;
 const OPCODE_TEXT = 0x1;
 const OPCODE_BINARY = 0x2;
 const OPCODE_PING = 0x9;
+
+interface RawUpgradeOptions {
+    readonly hostHeader: string;
+    readonly onRefusalErrorListener?: (socket: Socket) => void;
+    readonly origin: string;
+    readonly path: string;
+    readonly port: number;
+}
+
+/**
+ * Send a raw HTTP WebSocket upgrade request and capture both the response bytes
+ * and the server-side TCP socket accepted for it.
+ * @param options - Target port, path, headers and optional server-socket hook.
+ * @returns Response text and the server-side socket.
+ */
+async function sendRawUpgrade(options: RawUpgradeOptions): Promise<{
+    readonly response: string;
+    readonly serverSocket: Socket;
+}> {
+    const { hostHeader, onRefusalErrorListener, origin, path, port } = options;
+    const taken: Socket[] = [];
+    let upgradeSent = false;
+    const remember = (event: unknown): void => {
+        const accepted: unknown = Reflect.get(Object(event), 'socket');
+
+        if (accepted instanceof Socket) {
+            taken.push(accepted);
+
+            if (onRefusalErrorListener !== undefined) {
+                accepted.on('newListener', (listenerEvent) => {
+                    if (upgradeSent && listenerEvent === 'error') {
+                        onRefusalErrorListener(accepted);
+                    }
+                });
+            }
+        }
+    };
+
+    subscribe(SERVER_SOCKETS, remember);
+
+    const client = connectTcp(port, '127.0.0.1');
+    const chunks: Buffer[] = [];
+
+    client.on('data', (chunk: Buffer) => {
+        chunks.push(chunk);
+    });
+    client.on('error', () => {
+        client.destroy();
+    });
+
+    try {
+        await once(client, 'connect');
+
+        const key = Buffer.alloc(16).toString('base64');
+
+        upgradeSent = true;
+        client.write(
+            [
+                `GET ${path} HTTP/1.1`,
+                `Host: ${hostHeader}`,
+                `Origin: ${origin}`,
+                'Upgrade: websocket',
+                'Connection: Upgrade',
+                `Sec-WebSocket-Key: ${key}`,
+                'Sec-WebSocket-Version: 13',
+                '\r\n'
+            ].join('\r\n')
+        );
+        await once(client, 'close');
+
+        const serverSocket =
+            taken.find((socket) => socket.remotePort === client.localPort) ??
+            expect.fail('server socket was not observed');
+
+        return {
+            response: Buffer.concat(chunks).toString('utf8'),
+            serverSocket
+        };
+    } finally {
+        unsubscribe(SERVER_SOCKETS, remember);
+        client.destroy();
+    }
+}
 
 let distDir = '';
 let page: FakePage;
@@ -133,5 +220,64 @@ describe('pageServer WebSocket handling', () => {
             expect(page.heard()).toContain('honest-2');
         });
         expect(gone).not.toHaveBeenCalled();
+    });
+
+    test('rejects wrong path prefix and mismatched Host header, destroying refused sockets cleanly', async () => {
+        const pendingSession = 'session-pending';
+        const linkUrl = server.allow(pendingSession);
+        const pageUrl = new URL(server.pageUrl);
+        const port = Number(pageUrl.port);
+
+        const wrongPrefix = await sendRawUpgrade({
+            hostHeader: pageUrl.host,
+            origin: pageUrl.origin,
+            path: `/xxxx/${pendingSession}`,
+            port
+        });
+
+        expect(wrongPrefix.response).toBe(
+            'HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n'
+        );
+        expect(wrongPrefix.serverSocket.destroyed).toBe(true);
+
+        const wrongHost = await sendRawUpgrade({
+            hostHeader: `evil.example:${port}`,
+            origin: pageUrl.origin,
+            path: `/link/${pendingSession}`,
+            port
+        });
+
+        expect(wrongHost.response).toBe(
+            'HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n'
+        );
+        expect(wrongHost.serverSocket.destroyed).toBe(true);
+
+        const validPage = new FakePage({
+            linkUrl,
+            log: (): void => undefined,
+            onClosed: (): void => undefined,
+            url: server.pageUrl
+        });
+
+        expect(await validPage.connect()).toBe(101);
+        validPage.vanish();
+    });
+
+    test('handles socket errors on refused upgrades without throwing an uncaught exception', async () => {
+        const pageUrl = new URL(server.pageUrl);
+        const port = Number(pageUrl.port);
+        const { serverSocket } = await sendRawUpgrade({
+            hostHeader: pageUrl.host,
+            onRefusalErrorListener: (socket) => {
+                queueMicrotask(() => {
+                    socket.emit('error', new Error('read ECONNRESET'));
+                });
+            },
+            origin: pageUrl.origin,
+            path: '/link/unknown-session',
+            port
+        });
+
+        expect(serverSocket.destroyed).toBe(true);
     });
 });
