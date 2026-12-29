@@ -58,20 +58,10 @@ export interface BundleBudgetReport {
  * @returns Sorted list of absolute file paths.
  */
 export function listFiles(directory: string): string[] {
-    const entries = readdirSync(directory, { withFileTypes: true });
-    const files: string[] = [];
-
-    for (const entry of entries) {
-        const fullPath = join(directory, entry.name);
-
-        if (entry.isDirectory()) {
-            files.push(...listFiles(fullPath));
-        } else {
-            files.push(fullPath);
-        }
-    }
-
-    return files.sort();
+    return readdirSync(directory, { recursive: true, withFileTypes: true })
+        .filter((entry) => entry.isFile())
+        .map((entry) => join(entry.parentPath, entry.name))
+        .sort();
 }
 
 /**

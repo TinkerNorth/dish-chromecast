@@ -256,6 +256,16 @@ class CheckNoSuppressionsTest(unittest.TestCase):
         self.assertIn("target path does not exist", stderr)
         self.assertIn(str(missing), stderr)
 
+    def test_unknown_cli_flag_exits_with_code_2(self) -> None:
+        stderr = io.StringIO()
+        with (
+            contextlib.redirect_stderr(stderr),
+            self.assertRaises(SystemExit) as ctx,
+        ):
+            checker.main(["--bogus"])
+        self.assertEqual(ctx.exception.code, 2)
+        self.assertIn("unrecognized arguments: --bogus", stderr.getvalue())
+
     def test_skips_checker_and_checker_test_files(self) -> None:
         scripts_dir = Path(__file__).resolve().parent
         collected = {path.resolve() for path in checker.iter_files((scripts_dir,))}

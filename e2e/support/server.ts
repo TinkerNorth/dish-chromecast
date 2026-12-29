@@ -7,6 +7,7 @@ import { resolve as resolvePath } from 'node:path';
 import { inflateSync } from 'node:zlib';
 import { expect, type Page } from '@playwright/test';
 import { REPORT_PATH } from '../../src/domain/reportTarget';
+import { closeServer, listen } from '../../tools/cast-bridge/listen';
 import { assertBuiltDistExists, readDistFile } from './distFiles';
 
 export const DIST_DIR = resolvePath(process.cwd(), 'dist');
@@ -281,45 +282,19 @@ export async function startServer(): Promise<TestServer> {
     const server = createServer((request, response) => {
         handle(request, response, reports);
     });
-
-    await new Promise<void>((resolve, reject) => {
-        server.once('error', reject);
-        server.listen(0, '127.0.0.1', () => {
-            server.off('error', reject);
-            resolve();
-        });
-    });
-
-    const address = server.address();
-
-    if (address === null || typeof address === 'string') {
-        server.closeAllConnections();
-        server.close();
-        throw new Error('Test server did not bind to a TCP port');
-    }
-
+    const port = await listen(server, 0, '127.0.0.1');
     let closed = false;
 
     return {
-        baseUrl: `http://127.0.0.1:${String(address.port)}`,
+        baseUrl: `http://127.0.0.1:${port}`,
         close: async (): Promise<void> => {
             if (closed) {
                 return;
             }
 
             closed = true;
-            await new Promise<void>((resolve, reject) => {
-                server.close((error) => {
-                    if (error !== undefined) {
-                        reject(error);
-
-                        return;
-                    }
-
-                    resolve();
-                });
-                server.closeAllConnections();
-            });
+            server.closeAllConnections();
+            await closeServer(server);
         },
         reports
     };
