@@ -94,6 +94,16 @@ describe('bundleBudget helpers', () => {
             './assets/index-a.js',
             './assets/screen-a.css'
         ]);
+        expect(
+            extractLocalAssetPaths(
+                [
+                    '<!-- <script src="./assets/commented.js"></script><link href="./assets/commented.css"> -->',
+                    "<link rel=stylesheet href='./assets/screen-a.css'>",
+                    '<script>/* inline */</script>',
+                    '<script type=module src=./assets/index-a.js></script>'
+                ].join('')
+            )
+        ).toEqual(['./assets/index-a.js', './assets/screen-a.css']);
     });
 });
 
@@ -208,6 +218,39 @@ describe('verifyBundleBudget', () => {
                 'CAF SDK script must appear before the module entry script'
             ])
         );
+    });
+
+    test('ignores commented-out tags and accepts single-quoted and unquoted attributes', () => {
+        const commentedDir = createTempDist();
+        const commentedHtml = [
+            '<!doctype html><html><head>',
+            '<!-- <link rel="preconnect" href="https://www.gstatic.com" /> -->',
+            '<!-- <script defer referrerpolicy="no-referrer" src="https://www.gstatic.com/cast/sdk/libs/caf_receiver/v3/cast_receiver_framework.js"></script> -->',
+            '<link href="./assets/screen-a.css" />',
+            '<script type="module" src="./assets/index-a.js"></script>',
+            '</head><body></body></html>'
+        ].join('');
+
+        seedValidDist(commentedDir, { html: commentedHtml });
+
+        expect(verifyBundleBudget(commentedDir).errors).toEqual([
+            'index.html is missing https://www.gstatic.com preconnect',
+            'index.html is missing the CAF v3 SDK script tag'
+        ]);
+
+        const quotedDir = createTempDist();
+        const quotedHtml = [
+            '<!doctype html><html><head>',
+            "<link href='https://www.gstatic.com' rel=preconnect>",
+            "<link rel='stylesheet' href='./assets/screen-a.css'>",
+            "<script src='https://www.gstatic.com/cast/sdk/libs/caf_receiver/v3/cast_receiver_framework.js' referrerpolicy=no-referrer defer></script>",
+            '<script src=./assets/index-a.js type=module></script>',
+            '</head><body></body></html>'
+        ].join('');
+
+        seedValidDist(quotedDir, { html: quotedHtml });
+
+        expect(verifyBundleBudget(quotedDir).errors).toEqual([]);
     });
 
     test('enforces all four gzip byte caps', () => {

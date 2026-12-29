@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 import { gzipSync } from 'node:zlib';
+import { DOCUMENT_POSITION_FOLLOWING, parseHtmlDocument } from './htmlDoc.ts';
 
 export const MAX_TOTAL_ASSET_GZIP_BYTES = 38 * 1024;
 export const MAX_RECEIVER_STREAM_GZIP_BYTES = 32 * 1024;
@@ -39,13 +40,9 @@ const FORBIDDEN_STREAM_CHUNK_TOKENS: readonly (readonly [string, string])[] = [
     ['encodeReport', 'stream chunk must not bundle probe report encoder']
 ];
 
-const CAF_SDK_SRC_RE =
-    /\bsrc="https:\/\/www\.gstatic\.com\/cast\/sdk\/libs\/caf_receiver\/v3\/cast_receiver_framework\.js"/u;
-
-interface ScriptTagMatch {
-    readonly index: number;
-    readonly tag: string;
-}
+const CAF_SDK_SRC =
+    'https://www.gstatic.com/cast/sdk/libs/caf_receiver/v3/cast_receiver_framework.js';
+const GSTATIC_ORIGIN = 'https://www.gstatic.com';
 
 export interface BundleBudgetReport {
     readonly coldBootGzipBytes: number;
@@ -92,38 +89,19 @@ export function gzipByteLength(content: Buffer): number {
  * @returns Unique relative asset paths starting with "./assets/".
  */
 export function extractLocalAssetPaths(html: string): string[] {
+    const document = parseHtmlDocument(html);
     const paths = new Set<string>();
 
-    html.replace(
-        /(?:href|src)="(\.\/assets\/[^"]+)"/gu,
-        (_match: string, assetPath: string): string => {
+    for (const element of document.querySelectorAll('link, script')) {
+        const assetPath =
+            element.getAttribute('href') ?? element.getAttribute('src');
+
+        if (assetPath?.startsWith('./assets/') === true) {
             paths.add(assetPath);
-
-            return '';
         }
-    );
-
-    return [...paths].sort();
-}
-
-/**
- * Locate all opening `<script>` tags with their UTF-16 byte offsets.
- * @param html - Built HTML document.
- * @returns Ordered script tag matches.
- */
-function findScriptTags(html: string): readonly ScriptTagMatch[] {
-    const pattern = /<script\b[^>]*>/giu;
-    const tags: ScriptTagMatch[] = [];
-
-    for (
-        let match = pattern.exec(html);
-        match !== null;
-        match = pattern.exec(html)
-    ) {
-        tags.push({ index: match.index, tag: match[0] });
     }
 
-    return tags;
+    return [...paths].sort();
 }
 
 /**
@@ -183,41 +161,42 @@ function checkAllAssets(distDir: string, errors: string[]): number {
  * @param errors - Mutable violation list.
  */
 function checkReceiverHtmlMarkup(html: string, errors: string[]): void {
-    const linkTags = [...html.matchAll(/<link\b[^>]*>/giu)].map(
-        (match) => match[0]
-    );
-    const preconnectTag = linkTags.find(
-        (tag) =>
-            /\brel="preconnect"/u.test(tag) &&
-            /\bhref="https:\/\/www\.gstatic\.com"/u.test(tag)
+    const document = parseHtmlDocument(html);
+    const preconnect = [...document.querySelectorAll('link')].find(
+        (link) =>
+            link.getAttribute('rel')?.toLowerCase() === 'preconnect' &&
+            link.getAttribute('href') === GSTATIC_ORIGIN
     );
 
-    if (preconnectTag === undefined) {
+    if (preconnect === undefined) {
         errors.push('index.html is missing https://www.gstatic.com preconnect');
-    } else if (/\bcrossorigin\b/u.test(preconnectTag)) {
+    } else if (preconnect.hasAttribute('crossorigin')) {
         errors.push('index.html preconnect must not set crossorigin');
     }
 
-    const scriptTags = findScriptTags(html);
-    const cafScript = scriptTags.find((entry) =>
-        CAF_SDK_SRC_RE.test(entry.tag)
+    const scripts = [...document.querySelectorAll('script')];
+    const cafScript = scripts.find(
+        (script) => script.getAttribute('src') === CAF_SDK_SRC
     );
-    const moduleScript = scriptTags.find((entry) =>
-        /\btype="module"/u.test(entry.tag)
+    const moduleScript = scripts.find(
+        (script) => script.getAttribute('type')?.toLowerCase() === 'module'
     );
 
     if (cafScript === undefined) {
         errors.push('index.html is missing the CAF v3 SDK script tag');
     } else {
-        if (!/\bdefer\b/u.test(cafScript.tag)) {
+        if (!cafScript.hasAttribute('defer')) {
             errors.push('CAF SDK script must be deferred');
         }
 
-        if (!/\breferrerpolicy="no-referrer"/u.test(cafScript.tag)) {
+        if (
+            cafScript.getAttribute('referrerpolicy')?.toLowerCase() !==
+            'no-referrer'
+        ) {
             errors.push('CAF SDK script must set referrerpolicy="no-referrer"');
         }
 
-        if (/\bcrossorigin\b/u.test(cafScript.tag)) {
+        if (cafScript.hasAttribute('crossorigin')) {
             errors.push('CAF SDK script must not set crossorigin');
         }
     }
@@ -226,7 +205,9 @@ function checkReceiverHtmlMarkup(html: string, errors: string[]): void {
         errors.push('index.html is missing the module entry script tag');
     } else if (
         cafScript !== undefined &&
-        cafScript.index >= moduleScript.index
+        (cafScript.compareDocumentPosition(moduleScript) &
+            DOCUMENT_POSITION_FOLLOWING) ===
+            0
     ) {
         errors.push(
             'CAF SDK script must appear before the module entry script'

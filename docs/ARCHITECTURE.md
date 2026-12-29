@@ -352,6 +352,7 @@ e2e/
 tools/
 ├── build/
 │   ├── bundleBudget.ts      # Single-sourced gzip byte caps and static dist/ contract verification
+│   ├── htmlDoc.ts           # Detached happy-dom HTML parsing and serialization helpers for build checks
 │   ├── inlineDynamicFacades.ts # Build plugin: folds 1-line dynamic-entry re-export facades into their target chunks
 │   ├── mangleAllowlist.ts   # Allowlisted chunk-local private property names for OXC property mangling
 │   └── plugins.ts           # Vite plugins (dev CSP relaxation, token pruning, notices, preload stripping, property mangling, LightningCSS cleanup)

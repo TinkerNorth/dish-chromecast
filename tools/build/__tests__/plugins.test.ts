@@ -76,6 +76,32 @@ describe('probeDevCspPlugin', () => {
         expect(
             plugin.transformIndexHtml('<head></head>', { path: '/probe.html' })
         ).toBe('<head></head>');
+        expect(
+            plugin.transformIndexHtml(
+                '<head><meta name="referrer" content="no-referrer" /><meta http-equiv="Content-Security-Policy" /></head>',
+                { path: '/probe.html' }
+            )
+        ).toBe(
+            '<head><meta name="referrer" content="no-referrer" /><meta http-equiv="Content-Security-Policy" /></head>'
+        );
+    });
+
+    test('handles reversed attributes, single quotes, and commented-out CSP metas', () => {
+        const plugin = probeDevCspPlugin();
+        const reversed =
+            "<!doctype html><html><head><meta content=\"default-src 'none'; style-src 'self'\" http-equiv='content-security-policy' /></head><body></body></html>";
+        const commented =
+            '<!doctype html><html><head><!-- <meta http-equiv="Content-Security-Policy" content="style-src \'self\'" /> --></head><body></body></html>';
+
+        const relaxed = plugin.transformIndexHtml(reversed, {
+            path: '/probe.html'
+        });
+
+        expect(relaxed).toContain("style-src 'self' 'unsafe-inline'");
+        expect(relaxed).toContain("connect-src 'self' ws://localhost:*");
+        expect(
+            plugin.transformIndexHtml(commented, { path: '/probe.html' })
+        ).toBe(commented);
     });
 
     test('supports an explicit path predicate', () => {
