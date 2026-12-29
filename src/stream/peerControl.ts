@@ -136,7 +136,7 @@ export function createPeerIceControl(
             const sdp = offer.sdp;
 
             if (typeof sdp !== 'string' || sdp.length === 0) {
-                throw new Error('failed to create SDP offer');
+                throw new Error('empty SDP offer');
             }
 
             await pc.setLocalDescription({ sdp, type: 'offer' });
@@ -176,7 +176,10 @@ export function createRafTracker(scope: StreamScope): RafTracker {
 
                 handle = null;
                 fpsWindow.push(scope.performance.now());
-                onFrame?.();
+
+                if (onFrame !== undefined) {
+                    onFrame();
+                }
 
                 if (isActive()) {
                     handle = scope.requestAnimationFrame(tick);

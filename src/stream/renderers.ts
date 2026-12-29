@@ -1,17 +1,10 @@
-import type {
-    WebCodecsRenderRequest,
-    WebGpuAdapterInfo
-} from '../domain/protocol';
+import type { WebCodecsRenderRequest } from '../domain/protocol';
 import {
     createMstgPump,
     isCanvas2dContext,
-    isGpuLike,
     isMediaStreamCtor,
     isMstgCtor,
     isWebGl2Context,
-    isWebGpuContext,
-    readRenderAttachmentUsage,
-    readWebGpuAdapterInfo,
     releaseWebGl2Context,
     startVideoPlayback,
     stopMstgMedia,
@@ -20,8 +13,6 @@ import {
 import type {
     StreamCanvasHandle,
     StreamFrameRenderer,
-    StreamGpuDeviceLike,
-    StreamGpuLike,
     StreamScope,
     StreamStagePort,
     StreamVideoFrameLike,
@@ -30,18 +21,10 @@ import type {
 } from './types';
 
 const WEBGL2_VERT = `#version 300 es
-out vec2 v;void main(){vec2 a[3]=vec2[3](vec2(-1.),vec2(3.,-1.),vec2(-1.,3.));vec2 p=a[gl_VertexID];v=vec2(p.x*.5+.5,.5-p.y*.5);gl_Position=vec4(p,0.,1.);}`;
+out vec2 v;void main(){v=vec2(gl_VertexID&1,gl_VertexID>>1)*2.;gl_Position=vec4(v*2.-1.,0,1);v.y=1.-v.y;}`;
 
 const WEBGL2_FRAG = `#version 300 es
 precision mediump float;in vec2 v;uniform sampler2D u;out vec4 c;void main(){c=texture(u,v);}`;
-
-const WEBGPU_SHADER =
-    'alias f2=vec2<f32>;struct V{@builtin(position) p:vec4<f32>,@location(0) u:f2};' +
-    '@vertex fn v(@builtin(vertex_index) i:u32)->V{var a=array<f2,3>(f2(-1,-1),f2(3,-1),f2(-1,3));let p=a[i];return V(vec4<f32>(p,0,1),f2((p.x+1)*0.5,1-(p.y+1)*0.5));}' +
-    '@group(0)@binding(0)var s:sampler;@group(0)@binding(1)var t:texture_external;' +
-    '@fragment fn f(i:V)->@location(0)vec4<f32>{return textureSampleBaseClampToEdge(t,s,i.u);}';
-
-const WEBGPU_CLEAR_COLOR = Object.freeze({ a: 1, b: 0, g: 0, r: 0 });
 
 /**
  * Compile one WebGL2 shader and throw with its info log on failure.
@@ -61,10 +44,10 @@ function compileShader(
     gl.compileShader(shader);
 
     if (gl.getShaderParameter(shader, gl.COMPILE_STATUS) !== true) {
-        const log = gl.getShaderInfoLog(shader) ?? 'unknown shader error';
+        const log = gl.getShaderInfoLog(shader) ?? 'unknown';
 
         gl.deleteShader(shader);
-        throw new Error(`Shader compile error: ${log}`);
+        throw new Error(`shader: ${log}`);
     }
 
     return shader;
@@ -95,10 +78,10 @@ function createWebGl2Program(gl: StreamWebGl2ContextLike): unknown {
     gl.deleteShader(fragment);
 
     if (gl.getProgramParameter(program, gl.LINK_STATUS) !== true) {
-        const log = gl.getProgramInfoLog(program) ?? 'unknown link error';
+        const log = gl.getProgramInfoLog(program) ?? 'unknown';
 
         gl.deleteProgram(program);
-        throw new Error(`Program link error: ${log}`);
+        throw new Error(`program: ${log}`);
     }
 
     return program;
@@ -152,8 +135,8 @@ function unmountCanvas(canvas: StreamCanvasHandle): void {
 }
 
 /**
- * Create a size-tracking canvas updater shared by 2D, WebGL2 and WebGPU
- * renderers: ignores zero-sized frames and resizes only when dimensions change.
+ * Create a size-tracking canvas updater shared by 2D and WebGL2 renderers:
+ * ignores zero-sized frames and resizes only when dimensions change.
  * @param canvas - Mounted canvas handle.
  * @param onResize - Optional backend callback invoked after canvas.resize.
  * @returns Returns false when the frame has non-positive dimensions.
@@ -176,7 +159,10 @@ function createCanvasSizer(
             lastWidth = displayWidth;
             lastHeight = displayHeight;
             canvas.resize(displayWidth, displayHeight);
-            onResize?.(displayWidth, displayHeight);
+
+            if (onResize !== undefined) {
+                onResize(displayWidth, displayHeight);
+            }
         }
 
         return true;
@@ -195,7 +181,7 @@ function create2dRenderer(canvas: StreamCanvasHandle): StreamFrameRenderer {
     });
 
     if (!isCanvas2dContext(rawContext)) {
-        throw unsupportedError('2D canvas context unavailable');
+        throw unsupportedError('2D unavailable');
     }
 
     const sizeCanvas = createCanvasSizer(canvas);
@@ -220,8 +206,7 @@ function create2dRenderer(canvas: StreamCanvasHandle): StreamFrameRenderer {
                 frame.displayHeight
             );
             drawn += 1;
-        },
-        webgpuAdapter: null
+        }
     });
 }
 
@@ -244,7 +229,7 @@ function createWebGl2Renderer(canvas: StreamCanvasHandle): StreamFrameRenderer {
     });
 
     if (!isWebGl2Context(rawGl)) {
-        throw unsupportedError('WebGL2 context unavailable');
+        throw unsupportedError('WebGL2 unavailable');
     }
 
     let program: unknown;
@@ -314,174 +299,8 @@ function createWebGl2Renderer(canvas: StreamCanvasHandle): StreamFrameRenderer {
             if (!rawGl.isContextLost()) {
                 drawn += 1;
             }
-        },
-        webgpuAdapter: null
+        }
     });
-}
-
-/**
- * Configure a WebGPU canvas context and build the external-texture video renderer.
- * @param gpu - WebGPU interface providing the preferred canvas format.
- * @param usage - Texture usage flag for render attachments.
- * @param device - Active WebGPU device.
- * @param canvas - Mounted stage canvas handle.
- * @param webgpuAdapter - Adapter metadata for telemetry, or null.
- * @returns Frozen StreamFrameRenderer backed by WebGPU.
- */
-function buildWebGpuRenderer(
-    gpu: StreamGpuLike,
-    usage: number,
-    device: StreamGpuDeviceLike,
-    canvas: StreamCanvasHandle,
-    webgpuAdapter: WebGpuAdapterInfo | null
-): StreamFrameRenderer {
-    const rawContext = canvas.getContext('webgpu');
-
-    if (!isWebGpuContext(rawContext)) {
-        throw unsupportedError('WebGPU canvas context unavailable');
-    }
-
-    const format = gpu.getPreferredCanvasFormat();
-    const canvasConfig = { alphaMode: 'opaque', device, format, usage };
-
-    rawContext.configure(canvasConfig);
-
-    const shaderModule = device.createShaderModule({ code: WEBGPU_SHADER });
-    const pipeline = device.createRenderPipeline({
-        fragment: {
-            entryPoint: 'f',
-            module: shaderModule,
-            targets: [{ format }]
-        },
-        layout: 'auto',
-        primitive: { topology: 'triangle-list' },
-        vertex: { entryPoint: 'v', module: shaderModule }
-    });
-    const sampler = device.createSampler({
-        magFilter: 'linear',
-        minFilter: 'linear'
-    });
-    const extTexDesc: { source: StreamVideoFrameLike | null } = {
-        source: null
-    };
-    const extTexEntry: { readonly binding: 1; resource: unknown } = {
-        binding: 1,
-        resource: null
-    };
-    const bindGroupDesc = {
-        entries: [{ binding: 0, resource: sampler }, extTexEntry],
-        layout: pipeline.getBindGroupLayout(0)
-    };
-    const colorAttachment: {
-        readonly clearValue: typeof WEBGPU_CLEAR_COLOR;
-        readonly loadOp: 'clear';
-        readonly storeOp: 'store';
-        view: unknown;
-    } = {
-        clearValue: WEBGPU_CLEAR_COLOR,
-        loadOp: 'clear',
-        storeOp: 'store',
-        view: null
-    };
-    const renderPassDesc = { colorAttachments: [colorAttachment] };
-    const commandBuffers: [unknown] = [null];
-    const sizeCanvas = createCanvasSizer(canvas, () => {
-        rawContext.configure(canvasConfig);
-    });
-    let drawn = 0;
-    let isLost = false;
-    const watchDevice = async (): Promise<void> => {
-        await device.lost;
-        isLost = true;
-    };
-
-    void watchDevice();
-
-    return Object.freeze({
-        destroy: (): void => {
-            rawContext.unconfigure?.();
-            device.destroy();
-            unmountCanvas(canvas);
-        },
-        drawnCount: (): number => drawn,
-        kind: 'webgpu',
-        render: (frame: StreamVideoFrameLike): void => {
-            if (!sizeCanvas(frame)) {
-                return;
-            }
-
-            extTexDesc.source = frame;
-            extTexEntry.resource = device.importExternalTexture(extTexDesc);
-            extTexDesc.source = null;
-
-            const bindGroup = device.createBindGroup(bindGroupDesc);
-
-            extTexEntry.resource = null;
-
-            const encoder = device.createCommandEncoder();
-
-            colorAttachment.view = rawContext.getCurrentTexture().createView();
-
-            const pass = encoder.beginRenderPass(renderPassDesc);
-
-            colorAttachment.view = null;
-            pass.setPipeline(pipeline);
-            pass.setBindGroup(0, bindGroup);
-            pass.draw(3);
-            pass.end();
-            commandBuffers[0] = encoder.finish();
-            device.queue.submit(commandBuffers);
-            commandBuffers[0] = null;
-
-            // A lost device takes every call and draws nothing.
-            if (!isLost) {
-                drawn += 1;
-            }
-        },
-        webgpuAdapter
-    });
-}
-
-/**
- * Create a WebGPU importExternalTexture VideoFrame renderer.
- * @param scope - Injected browser scope.
- * @param stage - Stage container port.
- * @returns Frozen StreamFrameRenderer.
- */
-async function createWebGpuRenderer(
-    scope: StreamScope,
-    stage: StreamStagePort
-): Promise<StreamFrameRenderer> {
-    const { gpu } = scope.navigator;
-
-    if (!isGpuLike(gpu)) {
-        throw unsupportedError('navigator.gpu unavailable');
-    }
-
-    const adapter = await gpu.requestAdapter({
-        powerPreference: 'high-performance'
-    });
-
-    if (adapter === null) {
-        throw unsupportedError('WebGPU adapter unavailable');
-    }
-
-    const device = await adapter.requestDevice();
-
-    try {
-        return onCanvas(stage, (canvas) =>
-            buildWebGpuRenderer(
-                gpu,
-                readRenderAttachmentUsage(scope.GPUTextureUsage),
-                device,
-                canvas,
-                readWebGpuAdapterInfo(adapter)
-            )
-        );
-    } catch (error) {
-        device.destroy();
-        throw error;
-    }
 }
 
 /**
@@ -503,7 +322,7 @@ function createMstgRenderer(
         !isMstgCtor(scope.MediaStreamTrackGenerator) ||
         !isMediaStreamCtor(scope.MediaStream)
     ) {
-        throw unsupportedError('MediaStreamTrackGenerator unavailable');
+        throw unsupportedError('MSTG unavailable');
     }
 
     const generator = new scope.MediaStreamTrackGenerator({ kind: 'video' });
@@ -538,7 +357,8 @@ function createMstgRenderer(
                 return 0;
             }
 
-            const total = video.getPlaybackQuality()?.totalVideoFrames ?? 0;
+            const quality = video.getPlaybackQuality();
+            const total = quality === null ? 0 : quality.totalVideoFrames;
 
             return total > 0 ? total : written;
         },
@@ -550,8 +370,7 @@ function createMstgRenderer(
             if (!destroyed) {
                 pump.push(frame);
             }
-        },
-        webgpuAdapter: null
+        }
     });
 }
 
@@ -585,18 +404,18 @@ function createAutoRenderer(
  * Instantiate the requested WebCodecs video frame renderer. Auto selects MSTG
  * (zero-copy hardware overlay) with automatic fallback to WebGL2 and finally
  * 2D canvas when earlier backends are unavailable or fail initialization.
- * @param kind - Render request (auto, 2d, webgl2, webgpu or mstg).
+ * @param kind - Render request (auto, 2d, webgl2 or mstg).
  * @param scope - Injected browser scope.
  * @param stage - Stage container port.
  * @param onPlayError - Optional callback invoked if MSTG video.play() rejects.
  * @returns Frozen StreamFrameRenderer.
  */
-export async function createWebCodecsRenderer(
+export function createWebCodecsRenderer(
     kind: WebCodecsRenderRequest,
     scope: StreamScope,
     stage: StreamStagePort,
     onPlayError?: (error: unknown) => void
-): Promise<StreamFrameRenderer> {
+): StreamFrameRenderer {
     switch (kind) {
         case 'auto':
             return createAutoRenderer(scope, stage, onPlayError);
@@ -604,8 +423,6 @@ export async function createWebCodecsRenderer(
             return onCanvas(stage, create2dRenderer);
         case 'webgl2':
             return onCanvas(stage, createWebGl2Renderer);
-        case 'webgpu':
-            return createWebGpuRenderer(scope, stage);
         case 'mstg':
             return createMstgRenderer(scope, stage, onPlayError);
     }

@@ -250,25 +250,25 @@ describe('createReceiver streaming', () => {
         expect(cast.sent.slice(1).map((entry) => entry.message)).toEqual([
             {
                 code: 'not-owner',
-                message: 'stream is owned by another sender',
+                message: 'not owner',
                 requestId: 'hijack-start',
                 type: 'ERROR'
             },
             {
                 code: 'not-owner',
-                message: 'stream is owned by another sender',
+                message: 'not owner',
                 requestId: 'hijack-ans',
                 type: 'ERROR'
             },
             {
                 code: 'not-owner',
-                message: 'stream is owned by another sender',
+                message: 'not owner',
                 requestId: 'hijack-ice',
                 type: 'ERROR'
             },
             {
                 code: 'not-owner',
-                message: 'stream is owned by another sender',
+                message: 'not owner',
                 requestId: 'hijack-stop',
                 type: 'ERROR'
             }
@@ -424,13 +424,13 @@ describe('createReceiver streaming', () => {
         expect(cast.sent.slice(1).map((entry) => entry.message)).toEqual([
             {
                 code: 'inactive-session',
-                message: 'unknown or inactive stream session',
+                message: 'inactive session',
                 requestId: 'ans-none',
                 type: 'ERROR'
             },
             {
                 code: 'inactive-session',
-                message: 'unknown or inactive stream session',
+                message: 'inactive session',
                 requestId: 'ice-none',
                 type: 'ERROR'
             },
@@ -800,7 +800,7 @@ describe('createReceiver streaming', () => {
         });
         expect(cast.sent.slice(-1)[0]?.message).toEqual({
             code: 'inactive-session',
-            message: 'unknown or inactive stream session',
+            message: 'inactive session',
             requestId: 'sync-idle',
             type: 'ERROR'
         });
@@ -832,7 +832,7 @@ describe('createReceiver streaming', () => {
         });
         expect(cast.sent.slice(-1)[0]?.message).toEqual({
             code: 'not-owner',
-            message: 'stream is owned by another sender',
+            message: 'not owner',
             requestId: 'sync-hijack',
             type: 'ERROR'
         });

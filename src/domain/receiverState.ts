@@ -6,6 +6,7 @@ import type {
     StreamFailure,
     StreamHealth,
     StreamMode,
+    StreamNoticeKind,
     StreamOverlayMode,
     StreamStage,
     StreamStartCommand
@@ -25,9 +26,17 @@ export const STREAM_START_TIMEOUT_MS = 12_000;
 /** How long a stalled stream may stay stalled before it is ended. */
 export const STREAM_STALL_FAIL_AFTER_MS = 15_000;
 
+/** How long a cold-path stream notice pill stays visible before auto-hiding. */
+export const STREAM_NOTICE_MS = 3_500;
+
 export type ReceiverLifecycle = 'created' | 'ready' | 'starting' | 'stopped';
 
-export type TimerName = 'leave' | 'stall' | 'start';
+export type TimerName = 'leave' | 'notice' | 'stall' | 'start';
+
+export interface StreamNotice {
+    readonly kind: StreamNoticeKind;
+    readonly label: string | null;
+}
 
 export interface ProbeWaiter {
     readonly requestId: string | null;
@@ -55,6 +64,7 @@ export interface ReceiverState {
     readonly launchApp: LaunchAppMetadata | null;
     readonly launchAppSenderId: string | null;
     readonly lifecycle: ReceiverLifecycle;
+    readonly notice: StreamNotice | null;
     readonly probe: 'idle' | 'running';
     readonly probeWaiters: readonly ProbeWaiter[];
     readonly session: StreamSessionState | null;
@@ -111,6 +121,9 @@ export type ReceiverWorkEvent =
     | {
           readonly generation: number;
           readonly type: 'StreamRendering' | 'StreamStallTimedOut';
+      }
+    | {
+          readonly type: 'StreamNoticeExpired';
       }
     | {
           readonly type: 'StreamStartTimedOut';
@@ -226,6 +239,7 @@ export const INITIAL_RECEIVER_STATE: ReceiverState = Object.freeze({
     cachedReport: null,
     generation: 0,
     lifecycle: 'created',
+    notice: null,
     probe: 'idle',
     probeWaiters: NO_WAITERS,
     session: null,
@@ -259,16 +273,26 @@ export function withState(
 }
 
 /**
+ * Build the effect that arms one named timer.
+ * @param timer - Named timer slot.
+ * @param delayMs - Delay in milliseconds.
+ * @param event - Event dispatched when the timer fires.
+ * @returns ArmTimer effect.
+ */
+export function armTimer(
+    timer: TimerName,
+    delayMs: number,
+    event: ReceiverEvent
+): ReceiverEffect {
+    return { delayMs, event, timer, type: 'ArmTimer' };
+}
+
+/**
  * Build the effect that arms the sender grace close.
  * @returns ArmTimer effect for the leave timer.
  */
 export function armLeaveTimer(): ReceiverEffect {
-    return {
-        delayMs: SENDER_GRACE_MS,
-        event: { type: 'LeaveGraceElapsed' },
-        timer: 'leave',
-        type: 'ArmTimer'
-    };
+    return armTimer('leave', SENDER_GRACE_MS, { type: 'LeaveGraceElapsed' });
 }
 
 /**

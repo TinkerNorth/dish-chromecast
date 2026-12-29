@@ -14,7 +14,7 @@ function findEl(doc: Document, id: string): HTMLElement {
     const element = doc.getElementById(id);
 
     if (element === null) {
-        throw new Error(`the page has no #${id} element`);
+        throw new Error(`missing #${id}`);
     }
 
     return element;

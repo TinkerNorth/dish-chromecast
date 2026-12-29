@@ -40,7 +40,7 @@ export async function runProbePage(deps: ProbePageDependencies): Promise<void> {
     const target = parseReportTarget(params.get('report'));
 
     deps.renderer.setVersion(`Dish Cast probe ${deps.version}`);
-    deps.renderer.setStatus(`Probing this device (${device})`);
+    deps.renderer.setStatus(`Probing (${device})`);
 
     const report = await deps.runProbe((name, outcome) => {
         deps.renderer.addRow(name, summarizeOutcome(outcome));
@@ -62,7 +62,7 @@ export async function runProbePage(deps: ProbePageDependencies): Promise<void> {
         return;
     }
 
-    deps.renderer.setStatus(`Done. Sending the report to ${target.host}.`);
+    deps.renderer.setStatus(`Sending to ${target.host}`);
 
     try {
         const reportUrl = buildReportUrl(
@@ -73,9 +73,7 @@ export async function runProbePage(deps: ProbePageDependencies): Promise<void> {
 
         deps.location.replace(reportUrl);
     } catch (error) {
-        deps.renderer.setStatus(
-            `Done, but the report could not be sent: ${describeError(error)}`
-        );
+        deps.renderer.setStatus(`Send failed: ${describeError(error)}`);
     }
 }
 
@@ -113,6 +111,6 @@ export async function bootProbePage(
             version
         });
     } catch (error) {
-        renderer.setStatus(`The probe stopped: ${describeError(error)}`);
+        renderer.setStatus(`Probe error: ${describeError(error)}`);
     }
 }

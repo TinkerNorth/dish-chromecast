@@ -62,7 +62,7 @@ describe('createWebCodecsAudioPipeline', () => {
                 stage.port,
                 clockSync
             )
-        ).toThrow('AudioDecoder is not supported on this device');
+        ).toThrow('AudioDecoder unsupported');
         expect(() =>
             createWebCodecsAudioPipeline(
                 'auto',
@@ -70,7 +70,7 @@ describe('createWebCodecsAudioPipeline', () => {
                 stage.port,
                 clockSync
             )
-        ).toThrow('AudioDecoder is not supported on this device');
+        ).toThrow('AudioDecoder unsupported');
     });
 
     test.each([

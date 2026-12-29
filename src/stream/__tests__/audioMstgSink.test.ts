@@ -16,13 +16,13 @@ describe('createMstgAudioSink', () => {
                 createFakeStreamEnv({ noMstg: true }).scope,
                 stage.port
             )
-        ).toThrow('Audio MediaStreamTrackGenerator unavailable');
+        ).toThrow('audio MSTG unavailable');
         expect(() =>
             createMstgAudioSink(
                 createFakeStreamEnv({ noMediaStream: true }).scope,
                 stage.port
             )
-        ).toThrow('Audio MediaStreamTrackGenerator unavailable');
+        ).toThrow('audio MSTG unavailable');
     });
 
     test('streams AudioData clones to MSTG, enforces in-flight/desiredSize backpressure, wall-clock drift shedding and cleans up on destroy', async () => {

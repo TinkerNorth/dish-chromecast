@@ -21,6 +21,7 @@ const ARM_LEAVE: ReceiverEffect = {
 
 const STOP_STREAM: readonly ReceiverEffect[] = [
     { type: 'StopOverlay' },
+    { timer: 'notice', type: 'ClearTimer' },
     { timer: 'stall', type: 'ClearTimer' },
     { timer: 'start', type: 'ClearTimer' },
     { type: 'StopStream' }
@@ -92,6 +93,7 @@ describe('receiver machine: starting a stream', () => {
         expect(Object.isFrozen(result.state.session)).toBe(true);
         expect(result.effects).toEqual([
             { type: 'StopOverlay' },
+            { timer: 'notice', type: 'ClearTimer' },
             { timer: 'stall', type: 'ClearTimer' },
             { timer: 'leave', type: 'ClearTimer' },
             {
@@ -130,6 +132,7 @@ describe('receiver machine: starting a stream', () => {
             'StopOverlay',
             'ClearTimer',
             'ClearTimer',
+            'ClearTimer',
             'StartStream',
             'ArmTimer'
         ]);
@@ -143,12 +146,7 @@ describe('receiver machine: starting a stream', () => {
 
             expect(result.state, command.type).toBe(state);
             expect(result.effects, command.type).toEqual([
-                refusal(
-                    's2',
-                    command.requestId ?? '',
-                    'stream is owned by another sender',
-                    'not-owner'
-                )
+                refusal('s2', command.requestId ?? '', 'not owner', 'not-owner')
             ]);
         }
     });
@@ -176,7 +174,7 @@ describe('receiver machine: starting a stream', () => {
         });
         const failed = reduceReceiver(state, {
             generation: 1,
-            message: 'failed to create SDP offer',
+            message: 'empty SDP offer',
             requestId: 'start-1',
             type: 'StreamStartFailed',
             unsupported: false
@@ -208,7 +206,7 @@ describe('receiver machine: starting a stream', () => {
             {
                 message: {
                     code: 'start-failed',
-                    message: 'failed to create SDP offer',
+                    message: 'empty SDP offer',
                     requestId: 'start-1',
                     type: 'ERROR'
                 },
@@ -303,7 +301,7 @@ describe('receiver machine: a stream and a probe', () => {
             ].map(([senderId, requestId]) => ({
                 message: {
                     code: 'probe-failed',
-                    message: 'probe cancelled by a stream',
+                    message: 'probe cancelled',
                     requestId,
                     type: 'ERROR'
                 },
@@ -373,7 +371,7 @@ describe('receiver machine: session commands', () => {
     test('ANSWER and ICE for another session, and any session command with no session, are refused as inactive', () => {
         const state = startingState();
         const idle = readyState();
-        const inactive = 'unknown or inactive stream session';
+        const inactive = 'inactive session';
 
         expect(
             reduceReceiver(
@@ -600,12 +598,7 @@ describe('receiver machine: a running stream', () => {
         );
 
         expect(nonOwner.effects).toEqual([
-            refusal(
-                's2',
-                'ov-no',
-                'stream is owned by another sender',
-                'not-owner'
-            )
+            refusal('s2', 'ov-no', 'not owner', 'not-owner')
         ]);
 
         const inactive = reduceReceiver(
@@ -618,12 +611,105 @@ describe('receiver machine: a running stream', () => {
         );
 
         expect(inactive.effects).toEqual([
-            refusal(
-                's1',
-                'ov-idle',
-                'unknown or inactive stream session',
-                'inactive-session'
-            )
+            refusal('s1', 'ov-idle', 'inactive session', 'inactive-session')
+        ]);
+    });
+
+    test('STREAM_NOTICE shows a transient notice while live, arms 3.5 s timer, ignores non-live and enforces ownership', () => {
+        const live = liveState();
+        const shown = reduceReceiver(
+            live,
+            received('s1', {
+                kind: 'controller',
+                label: 'Xbox',
+                requestId: 'n-1',
+                type: 'STREAM_NOTICE'
+            })
+        );
+
+        expect(shown.state.notice).toEqual({
+            kind: 'controller',
+            label: 'Xbox'
+        });
+        expect(Object.isFrozen(shown.state.notice)).toBe(true);
+        expect(shown.effects).toEqual([
+            {
+                delayMs: 3_500,
+                event: { type: 'StreamNoticeExpired' },
+                timer: 'notice',
+                type: 'ArmTimer'
+            },
+            {
+                message: {
+                    requestId: 'n-1',
+                    sessionId: 's-1',
+                    type: 'STREAM_ACK'
+                },
+                senderId: 's1',
+                type: 'Send'
+            }
+        ]);
+
+        const expired = reduceReceiver(shown.state, {
+            type: 'StreamNoticeExpired'
+        });
+
+        expect(expired.state.notice).toBeNull();
+        expect(expired.effects).toEqual([]);
+
+        // Expiring when already cleared is a no-op.
+        expect(
+            reduceReceiver(expired.state, { type: 'StreamNoticeExpired' }).state
+        ).toBe(expired.state);
+
+        // Non-live session acks without setting notice or arming a timer.
+        const whileStarting = reduceReceiver(
+            startingState(),
+            received('s1', {
+                kind: 'audio-tv',
+                label: null,
+                requestId: 'n-start',
+                type: 'STREAM_NOTICE'
+            })
+        );
+
+        expect(whileStarting.state.notice).toBeNull();
+        expect(whileStarting.effects).toEqual([
+            {
+                message: {
+                    requestId: 'n-start',
+                    sessionId: 's-1',
+                    type: 'STREAM_ACK'
+                },
+                senderId: 's1',
+                type: 'Send'
+            }
+        ]);
+
+        // Non-owner and inactive session are refused cleanly.
+        expect(
+            reduceReceiver(
+                live,
+                received('s2', {
+                    kind: 'audio-tv',
+                    label: null,
+                    requestId: 'n-no',
+                    type: 'STREAM_NOTICE'
+                })
+            ).effects
+        ).toEqual([refusal('s2', 'n-no', 'not owner', 'not-owner')]);
+        expect(
+            reduceReceiver(
+                readyState(),
+                received('s1', {
+                    kind: 'audio-tv',
+                    label: null,
+                    requestId: 'n-idle',
+                    type: 'STREAM_NOTICE'
+                })
+            ).effects
+        ).toEqual([
+            refusal('s1', 'n-idle', 'inactive session', 'inactive-session')
         ]);
     });
 
@@ -658,7 +744,9 @@ describe('receiver machine: a running stream', () => {
         });
 
         expect(stalled.state.session?.stage).toBe('stalled');
+        expect(stalled.state.notice).toBeNull();
         expect(stalled.effects).toEqual([
+            { timer: 'notice', type: 'ClearTimer' },
             {
                 delayMs: 15_000,
                 event: { generation: 1, type: 'StreamStallTimedOut' },

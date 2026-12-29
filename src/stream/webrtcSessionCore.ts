@@ -89,7 +89,7 @@ export function createWebRtcSessionCore(
         !isPeerConnectionCtor(scope.RTCPeerConnection) ||
         !isMediaStreamCtor(scope.MediaStream)
     ) {
-        throw unsupportedError('WebRTC is not supported on this device');
+        throw unsupportedError('WebRTC unsupported');
     }
 
     const pc = new scope.RTCPeerConnection({ iceServers: [] });
@@ -196,12 +196,18 @@ export function stopWebRtcSession(core: WebRtcSessionCore): void {
     closeDataChannels(core.channels);
 
     for (const track of core.mediaStream.getTracks()) {
-        track.stop?.();
+        if (track.stop !== undefined) {
+            track.stop();
+        }
     }
 
     video.pause();
     video.setSrcObject(null);
     closePeerConnection(core.pc);
-    state.audioPipeline?.destroy();
+
+    if (state.audioPipeline !== null) {
+        state.audioPipeline.destroy();
+    }
+
     video.unmount();
 }

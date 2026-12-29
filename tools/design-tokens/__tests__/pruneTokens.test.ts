@@ -101,7 +101,7 @@ describe('pruneTokens', () => {
         ).toThrow('dish-tokens.css has no --dish-gold, --dish-tin');
     });
 
-    test('ships from the real token file exactly the tokens the pages read', () => {
+    test('ships from the real token file exactly the tokens screen.css reads, including canonical telemetry HUD tokens', () => {
         const css = resolve(import.meta.dirname, '../../../src/css');
         const screen = readFileSync(resolve(css, 'screen.css'), 'utf8');
         const tokens = readFileSync(resolve(css, 'dish-tokens.css'), 'utf8');
@@ -111,6 +111,14 @@ describe('pruneTokens', () => {
         );
 
         expect(kept.sort()).toEqual([...usedTokens(screen)].sort());
+        expect(kept).toEqual(
+            expect.arrayContaining([
+                '--dish-telemetry-hud-border',
+                '--dish-telemetry-hud-muted',
+                '--dish-telemetry-hud-scrim',
+                '--dish-telemetry-hud-text'
+            ])
+        );
         expect(pruned).not.toContain('color-scheme: light');
     });
 });

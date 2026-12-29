@@ -4,7 +4,7 @@ import { createLazyStreamEngine } from './app/lazyStreamEngine';
 import { createLazyStreamHud } from './app/lazyStreamHud';
 import { createReceiver } from './app/receiver';
 import { showScreen } from './app/receiverProjection';
-import type { LazyParts } from './app/streamParts';
+import type { StreamBundle } from './app/streamBundle';
 import {
     createCafRuntime,
     readCaf4kSupport,
@@ -30,11 +30,11 @@ const timers = {
 };
 
 /**
- * Dynamically import the shared lazy bundle once for probing, streaming and HUD.
- * @returns Loaded lazyParts object.
+ * Dynamically import the probe-free stream bundle once for streaming and HUD.
+ * @returns Loaded streamBundle object.
  */
-async function loadLazyParts(): Promise<LazyParts> {
-    return (await import('./app/streamParts')).lazyParts;
+async function loadStreamBundle(): Promise<StreamBundle> {
+    return (await import('./app/streamBundle')).streamBundle;
 }
 
 document.documentElement.lang = words.lang;
@@ -45,7 +45,7 @@ try {
     }
 
     const streamEngine = createLazyStreamEngine(async () =>
-        (await loadLazyParts()).createEngine(window, document)
+        (await loadStreamBundle()).createEngine(window, document)
     );
     const readDisplay = (): DisplaySize | null => {
         const is4k = readCaf4kSupport(cast);
@@ -59,7 +59,7 @@ try {
         castRuntime: createCafRuntime(cast),
         display: readDisplay(),
         hud: createLazyStreamHud(async () =>
-            (await loadLazyParts()).createHud(
+            (await loadStreamBundle()).createHud(
                 window,
                 document,
                 streamEngine,
@@ -69,7 +69,10 @@ try {
         readDisplay,
         renderer,
         runProbe: createLazyProbeRunner(async () =>
-            (await loadLazyParts()).createProbe(window, version)
+            (await import('./probe/runProbe')).createBrowserProbeRunner(
+                window,
+                version
+            )
         ),
         streamEngine,
         timers,

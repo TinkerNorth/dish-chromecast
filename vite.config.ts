@@ -9,6 +9,12 @@ import { pruneTokens } from './tools/design-tokens/pruneTokens.ts';
 import { buildNotices } from './tools/notices/notices.ts';
 
 const SCREEN_CSS = resolve(import.meta.dirname, 'src/css/screen.css');
+const DYNAMIC_FACADE_RE =
+    /^(?:import"[^"]+";)*export\{([A-Za-z0-9_$]+) as ([A-Za-z0-9_$]+)\}from"\.\/([^"]+)";?$/u;
+const PASSTHROUGH_PRELOAD_RE =
+    /([A-Za-z0-9_$]+)\(async\(\)=>\{let\{([A-Za-z0-9_$]+):([A-Za-z0-9_$]+)\}=await import\(([^)]+)\);return\{\2:\3\}\},\[\],import\.meta\.url\)/gu;
+const LIGHTNINGCSS_LIGHT_DARK_RE =
+    /--lightningcss-light:\s*;--lightningcss-dark:initial;/gu;
 /** License texts that go out with every build, by their name in dist/. */
 const LICENSE_TEXTS = Object.entries({
     'COPYING.GPL3.txt': 'COPYING.GPL3',
@@ -25,13 +31,21 @@ const BOTH_PAGES_CHUNK = {
     test: /\/(?:package\.json|src\/(?:domain\/report|probe\/cancel)\.ts)$/u
 };
 /**
- * Everything index.html loads only on demand (STREAM_START or PROBE): keeping
- * the lazy runtime in one chunk avoids paying a second gzip dictionary while
- * leaving index.html cold boot free of probe, WebRTC, WebCodecs and HUD code.
+ * Streaming engine, framing and stats HUD loaded only on STREAM_START so
+ * streaming TVs stay isolated from probe-*.js (probe still shares three
+ * domain helpers from this chunk).
  */
-const LAZY_CHUNK = {
-    name: 'lazy',
-    test: /\/src\/(?:app\/(?:probePage|stream(?:Hud|Parts))|domain\/(?:bytes|dhpp|dhwa|dhwc|dhwcReassembly|jsonValue|monotonicTimestamp|opusHead|overlay|reportTarget|rollingStats|serialNumber|streamLiveness|webrtcStats)|probe\/(?!cancel\.ts)|stream\/|ui\/(?:overlay|probeScreen))/u
+const STREAM_CHUNK = {
+    name: 'stream',
+    test: /\/src\/(?:app\/stream(?:Bundle|Hud)|domain\/(?:bytes|dhpp|dhwa|dhwc|dhwcReassembly|monotonicTimestamp|opusHead|overlay|rollingStats|serialNumber|streamLiveness|webrtcStats)|stream\/|ui\/overlay)/u
+};
+/**
+ * Capability probe modules loaded only by probe.html or an explicit PROBE
+ * command on index.html.
+ */
+const PROBE_CHUNK = {
+    name: 'probe',
+    test: /\/src\/(?:app\/probePage|domain\/(?:jsonValue|reportTarget)|probe\/(?!cancel\.ts)|ui\/probeScreen)/u
 };
 const CSP_META_RE =
     /(<meta\b[^>]*http-equiv="Content-Security-Policy"[^>]*content=")([^"]*)(")/i;
@@ -114,7 +128,7 @@ function designTokensPlugin(): Plugin {
         enforce: 'pre',
         name: 'design-tokens',
         transform(code: string, id: string): string | null {
-            if (!id.endsWith('/dish-tokens.css')) {
+            if (!id.replace(/\\/gu, '/').endsWith('/dish-tokens.css')) {
                 return null;
             }
 
@@ -214,6 +228,245 @@ function stripEmptyCssCommentsPlugin(): Plugin {
     };
 }
 
+/**
+ * Escape special regular expression characters in a literal text fragment.
+ * @param text - Literal fragment to match.
+ * @returns Escaped regular expression source string.
+ */
+function escapeRegExp(text: string): string {
+    return text.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
+}
+
+/**
+ * Tell whether any non-facade chunk statically imports internalAlias (or a
+ * namespace import) from targetFile.
+ * @param otherChunkCodes - Source code of every other chunk in the bundle.
+ * @param targetFile - Target chunk filename inside assets/.
+ * @param internalAlias - Minified export alias on targetFile.
+ * @returns True when internalAlias must stay exported for static importers.
+ */
+function isExportImportedElsewhere(
+    otherChunkCodes: readonly string[],
+    targetFile: string,
+    internalAlias: string
+): boolean {
+    const importRe = new RegExp(
+        `import\\s*(?:\\*\\s*as\\s*[A-Za-z0-9_$]+|\\{([^}]*)\\})\\s*from\\s*["']\\./${escapeRegExp(targetFile)}["']`,
+        'gu'
+    );
+    const memberRe = new RegExp(
+        `(?:^|,)\\s*${escapeRegExp(internalAlias)}(?:\\s+as\\s+[A-Za-z0-9_$]+)?\\s*(?:,|$)`,
+        'u'
+    );
+
+    for (const code of otherChunkCodes) {
+        for (const match of code.matchAll(importRe)) {
+            const specifiers = match[1];
+
+            if (specifiers === undefined || memberRe.test(specifiers)) {
+                return true;
+            }
+        }
+    }
+
+    return false;
+}
+
+/**
+ * Resolve the local identifier inside a chunk's trailing export block for a
+ * minified alias, replacing it with the public alias or appending the public
+ * alias alongside it when another chunk still imports the internal alias.
+ * @param targetCode - Target chunk source code.
+ * @param internalAlias - Alias exported by the target chunk.
+ * @param publicName - Export name required by callers of the facade chunk.
+ * @param keepInternal - True when another non-facade chunk still imports internalAlias.
+ * @returns Updated target chunk code, or null if the export block was not found.
+ */
+function addPublicExport(
+    targetCode: string,
+    internalAlias: string,
+    publicName: string,
+    keepInternal: boolean
+): string | null {
+    const match = /export\{([^}]+)\};?\s*$/u.exec(targetCode);
+
+    if (match === null) {
+        return null;
+    }
+
+    const list = match[1] ?? '';
+    const entries = list.split(',');
+    let foundIndex = -1;
+    let localName: string | null = null;
+
+    for (const [index, entry] of entries.entries()) {
+        const parts = entry.split(' as ');
+        const exported = parts[1] ?? parts[0];
+
+        if (exported === internalAlias) {
+            foundIndex = index;
+            localName = parts[0] ?? null;
+            break;
+        }
+    }
+
+    if (localName === null || foundIndex === -1) {
+        return null;
+    }
+
+    const aliasEntry =
+        localName === publicName ? localName : `${localName} as ${publicName}`;
+    const updatedEntries =
+        keepInternal && internalAlias !== publicName
+            ? [...entries, aliasEntry]
+            : entries.map((entry, index) =>
+                  index === foundIndex ? aliasEntry : entry
+              );
+
+    return `${targetCode.slice(0, match.index)}export{${updatedEntries.join(',')}};`;
+}
+
+/**
+ * Folds pure 1-line dynamic-entry re-export facades produced by codeSplitting
+ * groups directly into their target chunk and rewrites callers to import the
+ * target chunk directly.
+ * @returns Build-only post Vite plugin.
+ */
+function inlineDynamicFacadesPlugin(): Plugin {
+    return {
+        apply: 'build',
+        generateBundle: {
+            handler(_options, bundle): void {
+                const rewrites: [string, string][] = [];
+
+                for (const [key, item] of Object.entries(bundle)) {
+                    if (item.type !== 'chunk' || !item.isDynamicEntry) {
+                        continue;
+                    }
+
+                    const match = DYNAMIC_FACADE_RE.exec(item.code.trim());
+
+                    if (match === null) {
+                        continue;
+                    }
+
+                    const internalAlias = match[1] ?? '';
+                    const publicName = match[2] ?? '';
+                    const targetFile = match[3] ?? '';
+                    const target = bundle[`assets/${targetFile}`];
+
+                    if (target?.type !== 'chunk') {
+                        continue;
+                    }
+
+                    const otherChunkCodes = Object.entries(bundle)
+                        .filter(
+                            ([otherKey, other]) =>
+                                otherKey !== key && other.type === 'chunk'
+                        )
+                        .map(([, other]) =>
+                            other.type === 'chunk' ? other.code : ''
+                        );
+                    const updatedCode = addPublicExport(
+                        target.code,
+                        internalAlias,
+                        publicName,
+                        isExportImportedElsewhere(
+                            otherChunkCodes,
+                            targetFile,
+                            internalAlias
+                        )
+                    );
+
+                    if (updatedCode === null) {
+                        continue;
+                    }
+
+                    target.code = updatedCode;
+
+                    const facadeBase = key.replace(/^assets\//u, '');
+
+                    rewrites.push([`./${facadeBase}`, `./${targetFile}`]);
+                    Reflect.deleteProperty(bundle, key);
+                }
+
+                for (const item of Object.values(bundle)) {
+                    if (item.type !== 'chunk') {
+                        continue;
+                    }
+
+                    for (const [fromPath, toPath] of rewrites) {
+                        if (item.code.includes(fromPath)) {
+                            item.code = item.code.replaceAll(fromPath, toPath);
+                        }
+                    }
+
+                    const helpers = new Set<string>();
+
+                    item.code = item.code.replace(
+                        PASSTHROUGH_PRELOAD_RE,
+                        (
+                            _match: string,
+                            helper: string,
+                            _exp: string,
+                            _local: string,
+                            spec: string
+                        ): string => {
+                            helpers.add(helper);
+
+                            return `import(${spec})`;
+                        }
+                    );
+
+                    for (const helper of helpers) {
+                        const escaped = escapeRegExp(helper);
+                        const declRe = new RegExp(
+                            `(?:const|let|var) ${escaped}=[A-Za-z0-9_$]+=>[A-Za-z0-9_$]+\\(\\);`,
+                            'u'
+                        );
+
+                        if (
+                            !new RegExp(`\\b${escaped}\\(`, 'u').test(item.code)
+                        ) {
+                            item.code = item.code.replace(declRe, '');
+                        }
+                    }
+                }
+            },
+            order: 'post'
+        },
+        name: 'inline-dynamic-facades'
+    };
+}
+
+/**
+ * Strips LightningCSS's unused light-dark helper custom properties emitted
+ * alongside color-scheme declarations when targeting Chrome 90.
+ * @returns Build-only post Vite plugin.
+ */
+function stripLightningCssLightDarkPlugin(): Plugin {
+    return {
+        apply: 'build',
+        enforce: 'post',
+        generateBundle(_options, bundle): void {
+            for (const item of Object.values(bundle)) {
+                if (
+                    item.type === 'asset' &&
+                    item.fileName.endsWith('.css') &&
+                    typeof item.source === 'string' &&
+                    item.source.includes('--lightningcss-light:')
+                ) {
+                    item.source = item.source.replace(
+                        LIGHTNINGCSS_LIGHT_DARK_RE,
+                        ''
+                    );
+                }
+            }
+        },
+        name: 'strip-lightningcss-light-dark'
+    };
+}
+
 export default defineConfig({
     base: './',
     build: {
@@ -235,7 +488,9 @@ export default defineConfig({
                 probe: resolve(import.meta.dirname, 'src/probe.html')
             },
             output: {
-                codeSplitting: { groups: [BOTH_PAGES_CHUNK, LAZY_CHUNK] }
+                codeSplitting: {
+                    groups: [BOTH_PAGES_CHUNK, STREAM_CHUNK, PROBE_CHUNK]
+                }
             }
         },
         target: 'chrome90'
@@ -244,9 +499,11 @@ export default defineConfig({
     plugins: [
         designTokensPlugin(),
         directDynamicImportPlugin(),
+        inlineDynamicFacadesPlugin(),
         noticesPlugin(),
         probeDevCspPlugin(),
-        stripEmptyCssCommentsPlugin()
+        stripEmptyCssCommentsPlugin(),
+        stripLightningCssLightDarkPlugin()
     ],
     root: 'src',
     server: {

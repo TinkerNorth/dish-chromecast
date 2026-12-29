@@ -240,11 +240,20 @@ test('shows intro overlay HUD on render, fades and auto-hides cleanly with zero 
         }
     );
 
-    await expect(page.locator('#streamOverlay')).toBeVisible({
+    const overlay = page.locator('#streamOverlay');
+
+    await expect(overlay).toBeVisible({
         timeout: 10_000
     });
-    await expect(page.locator('#streamOverlay')).toContainText('Dish');
-    await expect(page.locator('#streamOverlay')).toBeHidden({
+    await expect(overlay).toContainText('Dish');
+    await expect(overlay).toHaveCSS('background-color', 'rgba(6, 8, 24, 0.92)');
+    await expect(overlay).toHaveCSS('border-top-color', 'rgb(108, 119, 153)');
+    await expect(overlay).toHaveCSS('color', 'rgb(230, 236, 255)');
+    await expect(overlay.locator('.overlayLines')).toHaveCSS(
+        'color',
+        'rgb(147, 160, 200)'
+    );
+    await expect(overlay).toBeHidden({
         timeout: 12_000
     });
     await expect(page.locator('#screen')).toBeHidden();

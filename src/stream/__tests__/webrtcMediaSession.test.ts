@@ -42,7 +42,7 @@ describe('startWebRtcMediaSession', () => {
                 videoSyncDelayMs: 0
             })
         ).rejects.toMatchObject({
-            message: 'WebRTC is not supported on this device',
+            message: 'WebRTC unsupported',
             name: 'NotSupportedError'
         });
 
@@ -67,7 +67,7 @@ describe('startWebRtcMediaSession', () => {
                 videoSyncDelayMs: 0
             })
         ).rejects.toMatchObject({
-            message: 'WebRTC is not supported on this device',
+            message: 'WebRTC unsupported',
             name: 'NotSupportedError'
         });
     });
@@ -751,7 +751,7 @@ describe('startWebRtcMediaSession', () => {
         const degradedMetrics = await degraded.session.getMetrics();
 
         expect(degradedMetrics.metrics).toMatchObject({
-            audioError: 'AudioDecoder is not supported on this device',
+            audioError: 'AudioDecoder unsupported',
             audioFramesDecoded: 0,
             audioRender: null
         });

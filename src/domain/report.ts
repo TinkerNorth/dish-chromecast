@@ -153,7 +153,7 @@ export function readOwn(
  * @param label - Name used in the error message.
  * @returns The value.
  */
-export function expectDefined<T>(value: T | undefined, label: string): T {
+export function expectDefined<T>(value: T | undefined, label = 'value'): T {
     if (value === undefined) {
         throw new Error(`${label} is missing`);
     }

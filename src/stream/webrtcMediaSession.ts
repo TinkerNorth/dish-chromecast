@@ -81,7 +81,11 @@ function handleRemoteTrack(
             effectiveVideoHintMs(core)
         );
     } else {
-        const audioReceiver = event.receiver ?? transceivers.audio?.receiver;
+        const audioReceiver =
+            event.receiver ??
+            (transceivers.audio === null
+                ? undefined
+                : transceivers.audio.receiver);
 
         if (audioReceiver !== undefined) {
             applyReceiverLatencyHint(audioReceiver, 0);

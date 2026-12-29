@@ -63,7 +63,7 @@ export function createWebCodecsAudioPipeline(
         !isAudioDecoderStatic(scope.AudioDecoder) ||
         !isEncodedAudioChunkCtor(scope.EncodedAudioChunk)
     ) {
-        throw new Error('AudioDecoder is not supported on this device');
+        throw new Error('AudioDecoder unsupported');
     }
 
     const sink = createAudioSink(requestedRender, scope, stage);

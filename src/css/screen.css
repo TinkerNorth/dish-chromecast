@@ -95,13 +95,6 @@ body {
     opacity: 0.85;
 }
 
-.report {
-    display: flex;
-    flex-direction: column;
-    gap: 2vh;
-    padding: 5vh 6vw;
-}
-
 .glyph {
     color: var(--dish-brand-glyph);
     height: 30vh;
@@ -135,12 +128,20 @@ body {
     object-fit: contain;
 }
 
-.streamOverlay {
-    background: var(--dish-picture-ground);
-    border: 1px solid var(--dish-outline);
-    border-radius: 10px;
-    color: var(--dish-art-on-scrim);
+.streamOverlay,
+.streamNotice {
+    background: var(--dish-telemetry-hud-scrim);
+    border: 1px solid var(--dish-telemetry-hud-border);
+    color: var(--dish-telemetry-hud-text);
     contain: layout paint;
+    pointer-events: none;
+    position: fixed;
+    top: 5vh;
+    z-index: 3;
+}
+
+.streamOverlay {
+    border-radius: 10px;
     display: flex;
     flex-direction: column;
     gap: 0.7vh;
@@ -148,11 +149,7 @@ body {
     max-width: 90vw;
     opacity: 1;
     padding: 1.2vh 1.6vw;
-    pointer-events: none;
-    position: fixed;
-    top: 5vh;
     transition: opacity 1.2s ease-out;
-    z-index: 3;
 }
 
 .overlayFading {
@@ -189,6 +186,7 @@ body {
 }
 
 .overlayLines {
+    color: var(--dish-telemetry-hud-muted);
     display: flex;
     flex-direction: column;
     gap: 0.3vh;
@@ -199,6 +197,69 @@ body {
     font-size: 1.5vh;
     line-height: 1.3;
     white-space: pre;
+}
+
+.status,
+.hint {
+    position: absolute;
+    text-align: center;
+    z-index: 1;
+}
+
+.status {
+    font-size: 5vh;
+    inset: 70vh 5vw auto;
+    line-height: 1.3;
+}
+
+.hasHero > .status {
+    color: var(--dish-art-on-scrim);
+    font-size: 3.4vh;
+    inset: auto 6vw 10vh;
+}
+
+.hint {
+    color: var(--dish-muted);
+    font-size: 2.3vh;
+    inset: 79vh 8vw auto;
+    line-height: 1.35;
+}
+
+.hasHero > .hint {
+    color: var(--dish-art-on-scrim);
+    inset: auto 6vw 4vh;
+    opacity: 0.85;
+}
+
+.streamNotice {
+    border-radius: 999px;
+    font-size: 2.2vh;
+    line-height: 1.3;
+    max-width: 60vw;
+    overflow: hidden;
+    padding: 0.9vh 1.8vw;
+    right: 5vw;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+[hidden],
+.screen:not([hidden]) ~ .streamOverlay,
+.screen:not([hidden]) ~ .streamNotice {
+    display: none;
+}
+
+.screen[hidden].heroFading {
+    display: block;
+    opacity: 0;
+    pointer-events: none;
+}
+
+.report {
+    display: flex;
+    flex-direction: column;
+    gap: 2vh;
+    padding: 5vh 6vw;
 }
 
 .brand {
@@ -216,21 +277,6 @@ body {
 .brandSubtitle {
     color: var(--dish-muted);
     font-size: 3vh;
-}
-
-.status {
-    font-size: 5vh;
-    inset: 70vh 5vw auto;
-    line-height: 1.3;
-    position: absolute;
-    text-align: center;
-    z-index: 1;
-}
-
-.hasHero > .status {
-    color: var(--dish-art-on-scrim);
-    font-size: 3.4vh;
-    inset: auto 6vw 10vh;
 }
 
 .report > .status {
@@ -278,17 +324,4 @@ body {
 .footer {
     color: var(--dish-muted);
     font-size: 1.8vh;
-}
-
-.screen[hidden],
-.streamStage[hidden],
-.streamOverlay[hidden],
-.screen:not([hidden]) ~ .streamOverlay {
-    display: none;
-}
-
-.screen[hidden].heroFading {
-    display: block;
-    opacity: 0;
-    pointer-events: none;
 }

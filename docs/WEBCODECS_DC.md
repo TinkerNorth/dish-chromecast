@@ -8,21 +8,21 @@ This page has everything such a sender needs besides the [Custom Cast protocol](
 
 Send `STREAM_START` with `mode` `webcodecs-dc`. A field left out has its default.
 
-| Field              | Default     | In this mode                                                                                                                |
-| ------------------ | ----------- | --------------------------------------------------------------------------------------------------------------------------- |
-| `frameKeepalive`   | `false`     | Always send `true`: [a still picture](#a-still-picture) needs it                                                            |
-| `unorderedVideo`   | `false`     | `true` opens `video-u`, a second video channel                                                                              |
-| `audio`            | `false`     | `true` opens `audio`                                                                                                        |
-| `render`           | `auto`      | How the picture is drawn: `mstg`, `webgl2`, `webgpu`, `2d`, or `auto` for the first of `mstg`, `webgl2` and `2d` that works |
-| `audioRender`      | `auto`      | How the sound is played: `mstg`, `webaudio`, or `auto` for the first of the two that works                                  |
-| `present`          | `immediate` | When a picture is drawn: `immediate` as soon as it is decoded, `raf` with the next refresh of the screen                    |
-| `videoSyncDelayMs` | `0`         | Shows each picture this many milliseconds after its `hostDrawMs`, for sound that takes longer                               |
-| `overlay`          | `off`       | Shows figures over the picture: `intro` for a few seconds, `pinned` all the time                                            |
-| `captureStrategy`  | `null`      | Optional sender capture mode (`virtual` or `mirror`) surfaced in `STATUS` and the HUD                                       |
-| `hdr10`            | `false`     | `true` requests 10-bit HDR10 (PQ / BT.2020) decoder config and HUD badge                                                    |
-| `app`              | `null`      | Optional sender-pushed hero launch splash metadata (`title`, optional `subtitle`, `badge` and inline `artDataUrl`)          |
-| `dcAudio`          | `false`     | Nothing: it belongs to `webrtc-media`                                                                                       |
-| `hintMs`           | `0`         | Nothing: it belongs to `webrtc-media`                                                                                       |
+| Field              | Default     | In this mode                                                                                                       |
+| ------------------ | ----------- | ------------------------------------------------------------------------------------------------------------------ |
+| `frameKeepalive`   | `false`     | Always send `true`: [a still picture](#a-still-picture) needs it                                                   |
+| `unorderedVideo`   | `false`     | `true` opens `video-u`, a second video channel                                                                     |
+| `audio`            | `false`     | `true` opens `audio`                                                                                               |
+| `render`           | `auto`      | How the picture is drawn: `mstg`, `webgl2`, `2d`, or `auto` for the first of `mstg`, `webgl2` and `2d` that works  |
+| `audioRender`      | `auto`      | How the sound is played: `mstg`, `webaudio`, or `auto` for the first of the two that works                         |
+| `present`          | `immediate` | When a picture is drawn: `immediate` as soon as it is decoded, `raf` with the next refresh of the screen           |
+| `videoSyncDelayMs` | `0`         | Shows each picture this many milliseconds after its `hostDrawMs`, for sound that takes longer                      |
+| `overlay`          | `off`       | Shows figures over the picture: `intro` for a few seconds, `pinned` all the time                                   |
+| `captureStrategy`  | `null`      | Optional sender capture mode (`virtual` or `mirror`) surfaced in `STATUS` and the HUD                              |
+| `hdr10`            | `false`     | `true` requests 10-bit HDR10 (PQ / BT.2020) decoder config and HUD badge                                           |
+| `app`              | `null`      | Optional sender-pushed hero launch splash metadata (`title`, optional `subtitle`, `badge` and inline `artDataUrl`) |
+| `dcAudio`          | `false`     | Nothing: it belongs to `webrtc-media`                                                                              |
+| `hintMs`           | `0`         | Nothing: it belongs to `webrtc-media`                                                                              |
 
 The SDP of `STREAM_OFFER` has one `m=application` section and nothing else. Answer it with `STREAM_ANSWER`, exchange `STREAM_ICE`, and wait until the channels are open and the first ping has come on `clock`. The first frame is a keyframe, and it has to be on the screen within 12 seconds of `STREAM_START`.
 
@@ -205,7 +205,6 @@ The receiver sees that a frame is lost by the gap before the next one. When the 
 | `qMax`                                        | The most frames that ever waited in the decoder                                        |
 | `codec`, `frameWidth`, `frameHeight`, `hdr10` | What is decoded, with the name from [Picture codecs](#picture-codecs) and HDR10 status |
 | `render`, `present`, `unorderedVideo`         | How it is drawn, and what `STREAM_START` asked for                                     |
-| `webgpuAdapter`                               | The device's WebGPU adapter                                                            |
 | `videoPlaybackTotal`, `videoPlaybackDropped`  | What the video element counts with `render` `mstg`                                     |
 | `channelsRefused`                             | Channels of the sender's that were closed, because there was one of that label already |
 | `audioCodec`, `audioChannels`, `audioRender`  | What is played, and how                                                                |

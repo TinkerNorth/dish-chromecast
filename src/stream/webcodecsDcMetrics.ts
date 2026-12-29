@@ -55,10 +55,16 @@ export function readDcMetricsSnapshot(
     }
 
     const nowMs = ctx.scope.performance.now();
-    const playback = renderer.getPlaybackQuality?.() ?? null;
+    const playback =
+        renderer.getPlaybackQuality === undefined
+            ? null
+            : renderer.getPlaybackQuality();
     const decodeStats = ctx.decodeWindow.percentiles();
     const drawStats = ctx.drawWindow.percentiles();
     const presentStats = ctx.presentE2eWindow.percentiles();
+    const codecSpec = lookupDhwcCodec(state.decoderConfiguredCodec);
+    const rendererDropped =
+        renderer.droppedCount === undefined ? 0 : renderer.droppedCount();
 
     return Object.freeze({
         metrics: Object.freeze({
@@ -69,7 +75,7 @@ export function readDcMetricsSnapshot(
             arrivalE2eP50Ms: ctx.arrivalE2eWindow.percentiles().p50,
             bitrateKbps: sampleVideoBitrateKbps(ctx, nowMs),
             channelsRefused: state.channelsRefused,
-            codec: lookupDhwcCodec(state.decoderConfiguredCodec)?.name ?? null,
+            codec: codecSpec === null ? null : codecSpec.name,
             decodeP50Ms: decodeStats.p50,
             decodeP95Ms: decodeStats.p95,
             drawP50Ms: drawStats.p50,
@@ -80,7 +86,7 @@ export function readDcMetricsSnapshot(
             framesDropped:
                 state.framesDropped +
                 ctx.reassembler.droppedIncomplete() +
-                (renderer.droppedCount?.() ?? 0),
+                rendererDropped,
             frameWidth: state.frameWidth,
             hdr10: state.hdr10,
             keyframeRequests: ctx.keyframeGate.count(),
@@ -92,9 +98,10 @@ export function readDcMetricsSnapshot(
             render: renderer.kind,
             rttMs: ctx.clockSync.rttMinMs(),
             unorderedVideo: request.unorderedVideo,
-            videoPlaybackDropped: playback?.droppedVideoFrames ?? null,
-            videoPlaybackTotal: playback?.totalVideoFrames ?? null,
-            webgpuAdapter: renderer.webgpuAdapter
+            videoPlaybackDropped:
+                playback === null ? null : playback.droppedVideoFrames,
+            videoPlaybackTotal:
+                playback === null ? null : playback.totalVideoFrames
         }),
         mode: 'webcodecs-dc',
         sessionId: request.sessionId,

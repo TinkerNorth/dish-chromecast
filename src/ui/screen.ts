@@ -11,6 +11,8 @@ export interface ScreenHeroApp {
 export interface ScreenRenderer {
     readonly setApp: (app: ScreenHeroApp | null) => void;
     readonly setHidden: (hidden: boolean) => void;
+    readonly setHint: (text: string) => void;
+    readonly setNotice: (text: string) => void;
     readonly setStatus: (text: string) => void;
 }
 
@@ -24,7 +26,7 @@ export function requireElement(doc: Document, id: string): HTMLElement {
     const element = doc.getElementById(id);
 
     if (element === null) {
-        throw new Error(`the page has no #${id} element`);
+        throw new Error(`missing #${id}`);
     }
 
     return element;
@@ -97,19 +99,28 @@ function buildHeroSplash(doc: Document, app: ScreenHeroApp): HTMLDivElement {
 export function createScreenRenderer(doc: Document): ScreenRenderer {
     const screen = requireElement(doc, 'screen');
     const status = requireElement(doc, 'status');
+    const hint = requireElement(doc, 'hint');
+    const notice = requireElement(doc, 'streamNotice');
     let hero: HTMLDivElement | null = null;
     let stopFade: (() => void) | null = null;
 
     const clearFade = (): void => {
-        stopFade?.();
-        stopFade = null;
+        if (stopFade !== null) {
+            stopFade();
+            stopFade = null;
+        }
+
         screen.classList.remove('heroFading');
     };
 
     return Object.freeze({
         setApp: (app: ScreenHeroApp | null): void => {
             clearFade();
-            hero?.remove();
+
+            if (hero !== null) {
+                hero.remove();
+            }
+
             hero = app === null ? null : buildHeroSplash(doc, app);
             screen.classList.toggle('hasHero', hero !== null);
 
@@ -122,20 +133,31 @@ export function createScreenRenderer(doc: Document): ScreenRenderer {
 
             if (hidden && hero !== null && screen.hidden === false) {
                 const view = doc.defaultView;
-                const timerId = view?.setTimeout(
-                    clearFade,
-                    HERO_FADE_FALLBACK_MS
-                );
+                const timerId =
+                    view === null
+                        ? undefined
+                        : view.setTimeout(clearFade, HERO_FADE_FALLBACK_MS);
 
                 screen.addEventListener('transitionend', clearFade, ONCE);
                 stopFade = (): void => {
                     screen.removeEventListener('transitionend', clearFade);
-                    view?.clearTimeout(timerId);
+
+                    if (view !== null) {
+                        view.clearTimeout(timerId);
+                    }
                 };
                 screen.classList.add('heroFading');
             }
 
             screen.hidden = hidden;
+        },
+        setHint: (text: string): void => {
+            hint.hidden = text.length === 0;
+            hint.textContent = text;
+        },
+        setNotice: (text: string): void => {
+            notice.hidden = text.length === 0;
+            notice.textContent = text;
         },
         setStatus: (text: string): void => {
             status.textContent = text;

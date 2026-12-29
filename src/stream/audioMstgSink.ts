@@ -82,7 +82,7 @@ export function createMstgAudioSink(
         !isAudioMstgCtor(scope.MediaStreamTrackGenerator) ||
         !isMediaStreamCtor(scope.MediaStream)
     ) {
-        throw new Error('Audio MediaStreamTrackGenerator unavailable');
+        throw new Error('audio MSTG unavailable');
     }
 
     const generator = new scope.MediaStreamTrackGenerator({ kind: 'audio' });

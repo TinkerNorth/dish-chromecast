@@ -6,7 +6,7 @@ import {
     readUint8
 } from './bytes';
 import { expectDefined } from './report';
-import { computePercentiles, roundOrNull } from './rollingStats';
+import { roundOrNull } from './rollingStats';
 
 export const DHPP_MAGIC_0 = 0x44;
 
@@ -39,25 +39,14 @@ export interface ClockSample {
     readonly rttMs: number;
 }
 
-export interface ClockSyncSummary {
-    readonly offsetMs: number | null;
-    readonly rttMinMs: number | null;
-    readonly rttP50Ms: number | null;
-    readonly rttP95Ms: number | null;
-    readonly samples: number;
-}
-
 export interface ClockSyncTracker {
-    readonly bestSample: () => ClockSample | null;
     readonly hostToClientMs: (hostMs: number) => number | null;
     readonly recordSample: (
         clientT0Ms: number,
         hostNowMs: number,
         clientT1Ms: number
     ) => ClockSample | null;
-    readonly reset: () => void;
     readonly rttMinMs: () => number | null;
-    readonly summary: () => ClockSyncSummary;
     readonly totalSamples: () => number;
 }
 
@@ -151,12 +140,11 @@ export function createClockSync(windowSize = 16): ClockSyncTracker {
 
     const recomputeBest = (): void => {
         const startIndex = samples.length < limit ? 0 : cursor;
-        let best = expectDefined(samples[startIndex], 'clock sample');
+        let best = expectDefined(samples[startIndex]);
 
         for (let offset = 1; offset < samples.length; offset += 1) {
             const candidate = expectDefined(
-                samples[(startIndex + offset) % samples.length],
-                'clock sample'
+                samples[(startIndex + offset) % samples.length]
             );
 
             if (candidate.rttMs < best.rttMs) {
@@ -171,7 +159,6 @@ export function createClockSync(windowSize = 16): ClockSyncTracker {
         cachedBest === null ? null : roundOrNull(cachedBest.rttMs, 3);
 
     return Object.freeze({
-        bestSample: (): ClockSample | null => cachedBest,
         hostToClientMs: (hostMs: number): number | null => {
             if (cachedBest === null || !Number.isFinite(hostMs)) {
                 return null;
@@ -217,26 +204,7 @@ export function createClockSync(windowSize = 16): ClockSyncTracker {
 
             return sample;
         },
-        reset: (): void => {
-            samples.length = 0;
-            cachedBest = null;
-            cursor = 0;
-        },
         rttMinMs,
-        summary: (): ClockSyncSummary => {
-            const best = cachedBest;
-            const rttStats = computePercentiles(
-                samples.map((entry) => entry.rttMs)
-            );
-
-            return Object.freeze({
-                offsetMs: best === null ? null : roundOrNull(best.offsetMs, 3),
-                rttMinMs: rttMinMs(),
-                rttP50Ms: rttStats.p50,
-                rttP95Ms: rttStats.p95,
-                samples: samples.length
-            });
-        },
         totalSamples: (): number => total
     });
 }

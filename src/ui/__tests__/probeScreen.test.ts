@@ -30,17 +30,17 @@ function mountElements(ids: readonly ('rows' | 'status' | 'version')[]): void {
 describe('createProbeScreenRenderer', () => {
     test('throws when #status, #rows or #version is missing', () => {
         expect(() => createProbeScreenRenderer(document)).toThrow(
-            'the page has no #status element'
+            'missing #status'
         );
 
         mountElements(['status']);
         expect(() => createProbeScreenRenderer(document)).toThrow(
-            'the page has no #rows element'
+            'missing #rows'
         );
 
         mountElements(['status', 'rows']);
         expect(() => createProbeScreenRenderer(document)).toThrow(
-            'the page has no #version element'
+            'missing #version'
         );
     });
 

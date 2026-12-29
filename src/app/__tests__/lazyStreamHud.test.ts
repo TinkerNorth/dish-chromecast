@@ -2,7 +2,7 @@ import { describe, expect, test } from 'vitest';
 import type { CaptureStrategy } from '../../domain/protocol';
 import { createLazyStreamHud } from '../lazyStreamHud';
 import type { HudMode, StreamHudPort } from '../streamHud';
-import * as streamParts from '../streamParts';
+import * as streamBundleModule from '../streamBundle';
 import { flush } from './receiver.helpers';
 
 interface RecordingHud {
@@ -151,15 +151,17 @@ describe('createLazyStreamHud', () => {
 });
 
 describe('the stream bundle', () => {
-    test('exposes lazyParts with engine, HUD and probe factories', () => {
-        expect(Object.keys(streamParts)).toEqual(['lazyParts']);
-        expect(Object.keys(streamParts.lazyParts).sort()).toEqual([
+    test('exposes probe-free streamBundle with engine and HUD factories', () => {
+        expect(Object.keys(streamBundleModule)).toEqual(['streamBundle']);
+        expect(Object.keys(streamBundleModule.streamBundle).sort()).toEqual([
             'createEngine',
-            'createHud',
-            'createProbe'
+            'createHud'
         ]);
-        expect(typeof streamParts.lazyParts.createEngine).toBe('function');
-        expect(typeof streamParts.lazyParts.createHud).toBe('function');
-        expect(typeof streamParts.lazyParts.createProbe).toBe('function');
+        expect(typeof streamBundleModule.streamBundle.createEngine).toBe(
+            'function'
+        );
+        expect(typeof streamBundleModule.streamBundle.createHud).toBe(
+            'function'
+        );
     });
 });

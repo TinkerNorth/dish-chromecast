@@ -12,7 +12,6 @@ import {
     createFakeStreamEnv,
     createFakeVideoFrame,
     createFakeWebGl2,
-    createFakeWebGpu,
     type FakeDataChannel,
     type FakeStreamEnv
 } from '../../test/fakeStreamScope';
@@ -233,7 +232,7 @@ describe('frame path laws', () => {
         },
         {
             multiChunk: false,
-            render: 'webgpu',
+            render: 'webgl2',
             unorderedVideo: false
         },
         {
@@ -245,31 +244,9 @@ describe('frame path laws', () => {
         'webcodecs-dc $render with unorderedVideo=$unorderedVideo, multiChunk=$multiChunk and repeated DESC obeys zero-callback/zero-timer laws across 600 frames',
         async ({ multiChunk, render, unorderedVideo }) => {
             const glBundle = createFakeWebGl2();
-            const gpuBundle = createFakeWebGpu();
-            const env = createFakeStreamEnv({
-                gpu:
-                    render === 'webgpu'
-                        ? {
-                              getPreferredCanvasFormat: (): string =>
-                                  'bgra8unorm',
-                              requestAdapter: async (): Promise<
-                                  typeof gpuBundle.adapter
-                              > => Promise.resolve(gpuBundle.adapter)
-                          }
-                        : undefined
-            });
+            const env = createFakeStreamEnv();
             const stage = createFakeStage({
-                canvasContext: (id) => {
-                    if (id === 'webgl2') {
-                        return glBundle.gl;
-                    }
-
-                    if (id === 'webgpu') {
-                        return gpuBundle.context;
-                    }
-
-                    return null;
-                }
+                canvasContext: (id) => (id === 'webgl2' ? glBundle.gl : null)
             });
             const { callbacks, counters, scope } = instrument(env);
 

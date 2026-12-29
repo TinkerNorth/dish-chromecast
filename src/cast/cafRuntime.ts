@@ -65,7 +65,10 @@ function readCapabilityFlag(
     context: CafContextLike,
     enumKey: string
 ): boolean | null {
-    const caps = context.getDeviceCapabilities?.();
+    const caps =
+        context.getDeviceCapabilities === undefined
+            ? undefined
+            : context.getDeviceCapabilities();
 
     if (typeof caps !== 'object' || caps === null) {
         return null;
@@ -111,15 +114,15 @@ function canDisplayTypes(
         return false;
     }
 
-    return types.some(([mime, codec]) => {
-        if (dims === undefined) {
-            return check.call(context, mime, codec);
-        }
-
-        return framerate === undefined
-            ? check.call(context, mime, codec, dims[0], dims[1])
-            : check.call(context, mime, codec, dims[0], dims[1], framerate);
-    });
+    return types.some(([mime, codec]) =>
+        check.call(
+            context,
+            mime,
+            codec,
+            ...(dims ?? []),
+            ...(framerate === undefined ? [] : [framerate])
+        )
+    );
 }
 
 /**
@@ -241,20 +244,19 @@ export function readCafHdrFormats(caf: CafGlobal): readonly HdrFormat[] {
         const hdrFlag = readCapabilityFlag(caf, context, 'IS_HDR_SUPPORTED');
         const dvFlag = readCapabilityFlag(caf, context, 'IS_DV_SUPPORTED');
         const canHdr = hdrFlag !== false;
+        const can = (types: readonly DisplayTypeEntry[]): boolean =>
+            canDisplayTypes(caf, context, types);
         const formats: HdrFormat[] = [];
 
-        if (hdrFlag ?? canDisplayTypes(caf, context, HDR10_CAN_DISPLAY_TYPES)) {
+        if (hdrFlag ?? can(HDR10_CAN_DISPLAY_TYPES)) {
             formats.push('hdr10');
         }
 
-        if (canHdr && canDisplayTypes(caf, context, HLG_CAN_DISPLAY_TYPES)) {
+        if (canHdr && can(HLG_CAN_DISPLAY_TYPES)) {
             formats.push('hlg');
         }
 
-        if (
-            dvFlag ??
-            (canHdr && canDisplayTypes(caf, context, DV_CAN_DISPLAY_TYPES))
-        ) {
+        if (dvFlag ?? (canHdr && can(DV_CAN_DISPLAY_TYPES))) {
             formats.push('dv');
         }
 

@@ -12,7 +12,6 @@ export interface PercentileSummary {
 export interface SampleWindow {
     readonly percentiles: () => PercentileSummary;
     readonly push: (value: number) => void;
-    readonly reset: () => void;
 }
 
 export interface FpsWindow {
@@ -88,7 +87,7 @@ function readAt(
     values: Float64Array | readonly number[],
     index: number
 ): number {
-    return expectDefined(values[index], 'index');
+    return expectDefined(values[index]);
 }
 
 /**
@@ -187,10 +186,6 @@ export function createSampleWindow(capacity = 256): SampleWindow {
             if (count < limit) {
                 count += 1;
             }
-        },
-        reset: (): void => {
-            count = 0;
-            cursor = 0;
         }
     });
 }

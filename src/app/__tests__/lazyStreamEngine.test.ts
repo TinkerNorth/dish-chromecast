@@ -130,14 +130,14 @@ describe('createLazyStreamEngine', () => {
         });
         expect(Object.isFrozen(idle)).toBe(true);
         await expect(lazy.addIceCandidate('s-1', ICE)).rejects.toThrow(
-            'unknown or inactive stream session'
+            'inactive session'
         );
         await expect(lazy.applyAnswer('s-1', 'answer')).rejects.toThrow(
-            'unknown or inactive stream session'
+            'inactive session'
         );
         expect(() => {
             lazy.setSyncDelay(40);
-        }).toThrow('unknown or inactive stream session');
+        }).toThrow('inactive session');
         lazy.stop();
         expect(control.loads()).toBe(0);
     });
@@ -185,7 +185,7 @@ describe('createLazyStreamEngine', () => {
         const second = lazy.start({ ...REQUEST, sessionId: 's-2' });
 
         control.resolve(engine);
-        await expect(first).rejects.toThrow('stream start superseded');
+        await expect(first).rejects.toThrow('start superseded');
         await expect(second).resolves.toEqual({
             sdp: 'offer',
             sessionId: 's-2'
@@ -198,7 +198,7 @@ describe('createLazyStreamEngine', () => {
 
         lazy2.stop();
         control2.resolve(recordingEngine().engine);
-        await expect(stopped).rejects.toThrow('stream start superseded');
+        await expect(stopped).rejects.toThrow('start superseded');
         expect(calls).toEqual(['start:s-2']);
     });
 

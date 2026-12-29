@@ -15,12 +15,24 @@ const IDLE_STREAM_METRICS: StreamMetricsSnapshot = Object.freeze({
     state: 'idle'
 });
 
-const INACTIVE_SESSION = 'unknown or inactive stream session';
+const INACTIVE_SESSION = 'inactive session';
 
 export interface LazyLoaderState<T> {
     loaded: T | null;
     pending: Promise<T> | null;
     startToken: number;
+}
+
+/**
+ * Create a fresh empty lazy loader state record.
+ * @returns Initial lazy loader state.
+ */
+export function createLazyState<T>(): LazyLoaderState<T> {
+    return {
+        loaded: null,
+        pending: null,
+        startToken: 0
+    };
 }
 
 /**
@@ -69,7 +81,7 @@ async function startAfterLoad(
     const engine = await loadLazyResource(state, load);
 
     if (token !== state.startToken) {
-        throw new Error('stream start superseded');
+        throw new Error('start superseded');
     }
 
     return engine.start(request);
@@ -96,18 +108,14 @@ function requireLoaded(
  * STREAM_START so Cast cold launch parses only the core receiver shell.
  * Before the engine loads, metrics report idle, session-scoped calls fail as
  * an inactive session and stop does nothing; a start superseded by a later
- * start or stop while loading rejects with 'stream start superseded'.
+ * start or stop while loading rejects with 'start superseded'.
  * @param load - Loader resolving the real engine (a dynamic import).
  * @returns Frozen lazy StreamEnginePort.
  */
 export function createLazyStreamEngine(
     load: StreamEngineLoader
 ): StreamEnginePort {
-    const state: LazyLoaderState<StreamEnginePort> = {
-        loaded: null,
-        pending: null,
-        startToken: 0
-    };
+    const state = createLazyState<StreamEnginePort>();
 
     return Object.freeze({
         addIceCandidate: async (
@@ -139,7 +147,10 @@ export function createLazyStreamEngine(
         },
         stop: (): void => {
             state.startToken += 1;
-            state.loaded?.stop();
+
+            if (state.loaded !== null) {
+                state.loaded.stop();
+            }
         }
     });
 }

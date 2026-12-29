@@ -2,9 +2,7 @@ import { describe, expect, test } from 'vitest';
 import { isNotSupportedError } from '../../domain/report';
 import {
     createFakePeerConnection,
-    createFakeStreamEnv,
-    createFakeWebGl2,
-    createFakeWebGpu
+    createFakeWebGl2
 } from '../../test/fakeStreamScope';
 import {
     applyReceiverLatencyHint,
@@ -17,18 +15,13 @@ import {
     isCanvas2dContext,
     isEncodedAudioChunkCtor,
     isEncodedVideoChunkCtor,
-    isGpuLike,
     isMediaStreamCtor,
     isMstgCtor,
-    isMstgWriterSaturated,
     isPeerConnectionCtor,
     isVideoDecoderStatic,
     isWebGl2Context,
-    isWebGpuContext,
+    isMstgWriterSaturated,
     mapPeerState,
-    probeWebGpuAdapter,
-    readRenderAttachmentUsage,
-    readWebGpuAdapterInfo,
     releaseWebGl2Context,
     toBinaryBytes,
     unsupportedError
@@ -36,7 +29,7 @@ import {
 import type { StreamRtpReceiverLike } from '../types';
 
 describe('stream runtime guards', () => {
-    test('validates constructors, canvas contexts, WebGPU surface and binary buffers', () => {
+    test('validates constructors, canvas contexts and binary buffers', () => {
         expect(hasMethod({ run: () => undefined }, 'run')).toBe(true);
         expect(hasMethod(null, 'run')).toBe(false);
         expect(hasMethod({}, 'run')).toBe(false);
@@ -74,25 +67,6 @@ describe('stream runtime guards', () => {
         expect(isWebGl2Context(glBundle.gl)).toBe(true);
         expect(isWebGl2Context({})).toBe(false);
         expect(isWebGl2Context(null)).toBe(false);
-
-        const gpuBundle = createFakeWebGpu();
-
-        expect(
-            isGpuLike({
-                getPreferredCanvasFormat: () => 'bgra8unorm',
-                requestAdapter: async () => Promise.resolve(gpuBundle.adapter)
-            })
-        ).toBe(true);
-        expect(isGpuLike({})).toBe(false);
-
-        expect(isWebGpuContext(gpuBundle.context)).toBe(true);
-        expect(isWebGpuContext({})).toBe(false);
-
-        expect(readRenderAttachmentUsage({ RENDER_ATTACHMENT: 32 })).toBe(32);
-        expect(readRenderAttachmentUsage({ RENDER_ATTACHMENT: 'bad' })).toBe(
-            0x10
-        );
-        expect(readRenderAttachmentUsage(null)).toBe(0x10);
 
         const buf = new Uint8Array([1, 2, 3]).buffer;
         const u8 = new Uint8Array([4, 5]);
@@ -174,89 +148,6 @@ describe('stream runtime guards', () => {
         });
         expect(written).toEqual([okFrame]);
         expect(pump.written()).toBe(1);
-    });
-
-    test('probes WebGPU adapter safely across missing, null, valid, fallback and throwing runtimes', async () => {
-        const noGpu = createFakeStreamEnv();
-
-        expect(await probeWebGpuAdapter(noGpu.scope)).toEqual({
-            architecture: '',
-            available: false,
-            description: '',
-            device: '',
-            isFallbackAdapter: false,
-            reason: 'navigator.gpu missing',
-            vendor: ''
-        });
-
-        const nullAdapter = createFakeStreamEnv({
-            gpu: {
-                getPreferredCanvasFormat: () => 'bgra8unorm',
-                requestAdapter: async () => Promise.resolve(null)
-            }
-        });
-
-        expect(await probeWebGpuAdapter(nullAdapter.scope)).toEqual({
-            architecture: '',
-            available: false,
-            description: '',
-            device: '',
-            isFallbackAdapter: false,
-            reason: 'requestAdapter returned null',
-            vendor: ''
-        });
-
-        const throwingGpu = createFakeStreamEnv({
-            gpu: {
-                getPreferredCanvasFormat: () => 'bgra8unorm',
-                requestAdapter: async () =>
-                    Promise.reject(new Error('gpu blocked'))
-            }
-        });
-
-        expect((await probeWebGpuAdapter(throwingGpu.scope)).reason).toBe(
-            'gpu blocked'
-        );
-
-        const gpuBundle = createFakeWebGpu();
-        const validGpu = createFakeStreamEnv({
-            gpu: {
-                getPreferredCanvasFormat: () => 'bgra8unorm',
-                requestAdapter: async () => Promise.resolve(gpuBundle.adapter)
-            }
-        });
-
-        expect(await probeWebGpuAdapter(validGpu.scope)).toEqual({
-            architecture: 'rdna',
-            available: true,
-            description: 'Fake GPU',
-            device: 'fake-0',
-            isFallbackAdapter: false,
-            reason: null,
-            vendor: 'tinkernorth'
-        });
-
-        expect(
-            readWebGpuAdapterInfo({
-                isFallbackAdapter: true,
-                requestDevice: async () => Promise.resolve(gpuBundle.device)
-            })
-        ).toEqual({
-            architecture: '',
-            available: true,
-            description: '',
-            device: '',
-            isFallbackAdapter: true,
-            reason: null,
-            vendor: ''
-        });
-
-        expect(
-            readWebGpuAdapterInfo({
-                info: { isFallbackAdapter: true },
-                requestDevice: async () => Promise.resolve(gpuBundle.device)
-            }).isFallbackAdapter
-        ).toBe(true);
     });
 
     test('names what this device cannot do the way the platform does, so the receiver reports it as unsupported', () => {

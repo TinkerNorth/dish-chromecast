@@ -538,7 +538,7 @@ describe('collectAudio', () => {
         await expect(
             collectAudio(hangingScope, { resumeWaitMs: 5, settleMs: 60_000 })
         ).resolves.toMatchObject({
-            resumeError: 'did not start within 5 ms',
+            resumeError: 'timeout 5 ms',
             state: 'suspended'
         });
         expect(hanging.made[0]?.closed).toBe(true);

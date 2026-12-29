@@ -4,6 +4,8 @@ import {
     buildStatusMessage,
     deriveApplicationState,
     deriveBootFailureView,
+    deriveHintText,
+    deriveNoticeText,
     deriveScreenView,
     deriveStatus,
     deriveStatusText,
@@ -138,11 +140,31 @@ describe('receiver view: the screen without a picture', () => {
         expect(deriveScreenView(readyState(), EN)).toEqual({
             app: null,
             hidden: false,
+            hint: '',
+            notice: '',
             status: ''
         });
-        expect(deriveScreenView(startingState(), EN).hidden).toBe(false);
-        expect(deriveScreenView(liveState(), EN).hidden).toBe(true);
-        expect(deriveScreenView(stalledState(), EN).hidden).toBe(false);
+        expect(deriveScreenView(startingState(), EN)).toEqual({
+            app: null,
+            hidden: false,
+            hint: EN.controllerHint,
+            notice: '',
+            status: EN.starting
+        });
+        expect(deriveScreenView(liveState(), EN)).toEqual({
+            app: null,
+            hidden: true,
+            hint: '',
+            notice: '',
+            status: ''
+        });
+        expect(deriveScreenView(stalledState(), EN)).toEqual({
+            app: null,
+            hidden: false,
+            hint: EN.streamPaused,
+            notice: '',
+            status: EN.lost
+        });
         expect(Object.isFrozen(deriveScreenView(readyState(), EN))).toBe(true);
     });
 
@@ -150,6 +172,8 @@ describe('receiver view: the screen without a picture', () => {
         expect(deriveScreenView(probeRunningOn(readyState()), EN)).toEqual({
             app: null,
             hidden: false,
+            hint: '',
+            notice: '',
             status: ''
         });
     });
@@ -159,9 +183,120 @@ describe('receiver view: the screen without a picture', () => {
             expect(deriveBootFailureView(words)).toEqual({
                 app: null,
                 hidden: false,
+                hint: '',
+                notice: '',
                 status: words.unshown
             });
         }
+    });
+
+    test('derives actionable failure hints for each StreamFailureReason and formats live notices across all locales', () => {
+        const failHint = (
+            state: ReceiverState,
+            event: Parameters<typeof run>[1][number]
+        ): string => deriveHintText(run(state, [event]).state, EN);
+
+        expect(failHint(startingState(), { type: 'StreamStartTimedOut' })).toBe(
+            EN.checkNetwork
+        );
+        expect(
+            failHint(liveState(), {
+                generation: 1,
+                health: 'connection-failed',
+                type: 'StreamHealthChanged'
+            })
+        ).toBe(EN.checkNetwork);
+        expect(
+            failHint(stalledState(), {
+                generation: 1,
+                type: 'StreamStallTimedOut'
+            })
+        ).toBe(EN.streamPaused);
+        expect(
+            failHint(liveState(), {
+                generation: 1,
+                health: 'decoder-failed',
+                type: 'StreamHealthChanged'
+            })
+        ).toBe(EN.decoderUnsupported);
+        expect(
+            failHint(startingState(), {
+                generation: 1,
+                message: 'unsupported',
+                requestId: 's',
+                type: 'StreamStartFailed',
+                unsupported: true
+            })
+        ).toBe(EN.decoderUnsupported);
+        expect(
+            failHint(
+                liveState(),
+                received('s1', {
+                    reason: 'failed',
+                    requestId: null,
+                    type: 'STOP'
+                })
+            )
+        ).toBe('');
+
+        for (const words of SCREEN_LANGUAGES) {
+            const withPhone = run(liveState(), [
+                received('s1', {
+                    kind: 'audio-phone',
+                    label: null,
+                    requestId: 'n1',
+                    type: 'STREAM_NOTICE'
+                })
+            ]).state;
+            const withLabeledPhone = run(liveState(), [
+                received('s1', {
+                    kind: 'audio-phone',
+                    label: 'Pixel 9',
+                    requestId: 'n2',
+                    type: 'STREAM_NOTICE'
+                })
+            ]).state;
+            const withTv = run(liveState(), [
+                received('s1', {
+                    kind: 'audio-tv',
+                    label: null,
+                    requestId: 'n3',
+                    type: 'STREAM_NOTICE'
+                })
+            ]).state;
+            const withPad = run(liveState(), [
+                received('s1', {
+                    kind: 'controller',
+                    label: null,
+                    requestId: 'n4',
+                    type: 'STREAM_NOTICE'
+                })
+            ]).state;
+            const withLabeledPad = run(liveState(), [
+                received('s1', {
+                    kind: 'controller',
+                    label: 'DualSense',
+                    requestId: 'n5',
+                    type: 'STREAM_NOTICE'
+                })
+            ]).state;
+
+            expect(deriveNoticeText(withPhone, words)).toBe(
+                words.noticeAudioPhone
+            );
+            expect(deriveNoticeText(withLabeledPhone, words)).toBe(
+                `${words.noticeAudio}: Pixel 9`
+            );
+            expect(deriveNoticeText(withTv, words)).toBe(words.noticeAudioTv);
+            expect(deriveNoticeText(withPad, words)).toBe(
+                words.noticeController
+            );
+            expect(deriveNoticeText(withLabeledPad, words)).toBe(
+                `${words.noticeController}: DualSense`
+            );
+        }
+
+        expect(deriveNoticeText(readyState(), EN)).toBe('');
     });
 });
 
@@ -377,6 +512,8 @@ describe('receiver view: the status senders are told', () => {
         expect(deriveScreenView(prepared, EN)).toEqual({
             app,
             hidden: false,
+            hint: EN.controllerHint,
+            notice: '',
             status: 'Starting\u2026'
         });
 
@@ -385,6 +522,8 @@ describe('receiver view: the status senders are told', () => {
         expect(deriveScreenView(live, EN)).toEqual({
             app,
             hidden: true,
+            hint: '',
+            notice: '',
             status: ''
         });
         expect(deriveApplicationState(live, EN)).toBe('Cyberpunk 2077');
@@ -396,6 +535,8 @@ describe('receiver view: the status senders are told', () => {
         expect(deriveScreenView(stalled, EN)).toEqual({
             app: null,
             hidden: false,
+            hint: EN.streamPaused,
+            notice: '',
             status: 'Connection lost'
         });
         expect(deriveApplicationState(stalled, EN)).toBe('Connection lost');
@@ -407,6 +548,8 @@ describe('receiver view: the status senders are told', () => {
         expect(deriveScreenView(failed, EN)).toEqual({
             app: null,
             hidden: false,
+            hint: EN.checkNetwork,
+            notice: '',
             status: "Couldn't show the screen"
         });
         expect(deriveApplicationState(failed, EN)).toBe(

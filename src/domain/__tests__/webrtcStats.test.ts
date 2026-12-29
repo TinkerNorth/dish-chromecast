@@ -667,8 +667,5 @@ describe('createMetaFrameTable', () => {
         table.record(60.0, 93_000);
         expect(table.matchDrawMs(90_000)).toBeNull();
         expect(table.matchDrawMs(93_000)).toBe(60.0);
-
-        table.reset();
-        expect(table.matchDrawMs(93_000)).toBeNull();
     });
 });

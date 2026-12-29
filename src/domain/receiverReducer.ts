@@ -23,6 +23,8 @@ import {
     reduceStreamAnswer,
     reduceStreamHealth,
     reduceStreamIce,
+    reduceStreamNotice,
+    reduceStreamNoticeExpired,
     reduceStreamOverlay,
     reduceStreamRendering,
     reduceStreamStart,
@@ -233,6 +235,8 @@ function reduceCommand(
             return reduceStreamAnswer(state, senderId, command);
         case 'STREAM_ICE':
             return reduceStreamIce(state, senderId, command);
+        case 'STREAM_NOTICE':
+            return reduceStreamNotice(state, senderId, command);
         case 'STREAM_OVERLAY':
             return reduceStreamOverlay(state, senderId, command);
         case 'STREAM_START':
@@ -251,15 +255,19 @@ function reduceCommand(
 }
 
 /**
- * Reduce one live event (other than Started) for a receiver that has not
- * stopped. Exhaustive over every remaining event with no default branch.
+ * Reduce one live event (other than Started and StreamNoticeExpired) for a
+ * receiver that has not stopped. Exhaustive over every remaining event with no
+ * default branch.
  * @param state - Current state (not stopped).
  * @param event - What happened.
  * @returns Reduction.
  */
 function reduceLiveEvent(
     state: ReceiverState,
-    event: Exclude<ReceiverEvent, { readonly type: 'Started' }>
+    event: Exclude<
+        ReceiverEvent,
+        { readonly type: 'Started' | 'StreamNoticeExpired' }
+    >
 ): Reduction {
     switch (event.type) {
         case 'CastReady':
@@ -326,6 +334,10 @@ export function reduceReceiver(
                 ? withState(state, { lifecycle: 'starting' })
                 : state
         );
+    }
+
+    if (event.type === 'StreamNoticeExpired') {
+        return reduceStreamNoticeExpired(state);
     }
 
     return reduceLiveEvent(state, event);

@@ -10,7 +10,6 @@ import type {
     WebCodecsAudioRenderMode,
     WebCodecsDcMetrics,
     WebCodecsRenderMode,
-    WebGpuAdapterInfo,
     WebRtcMediaMetrics
 } from '../domain/protocol';
 import type { StatsReportLike } from '../domain/webrtcStats';
@@ -108,8 +107,6 @@ export interface StreamAudioHandle {
 
 export interface StreamCanvasHandle {
     readonly getContext: (contextId: string, options?: object) => unknown;
-    readonly getHeight: () => number;
-    readonly getWidth: () => number;
     readonly resize: (width: number, height: number) => void;
     readonly unmount: () => void;
 }
@@ -210,63 +207,6 @@ export interface StreamWebGl2ContextLike {
         width: number,
         height: number
     ) => void;
-}
-
-export interface StreamGpuRenderPassLike {
-    readonly draw: (vertexCount: number) => void;
-    readonly end: () => void;
-    readonly setBindGroup: (index: number, bindGroup: unknown) => void;
-    readonly setPipeline: (pipeline: unknown) => void;
-}
-
-export interface StreamGpuCommandEncoderLike {
-    readonly beginRenderPass: (descriptor: object) => StreamGpuRenderPassLike;
-    readonly finish: () => unknown;
-}
-
-export interface StreamGpuPipelineLike {
-    readonly getBindGroupLayout: (index: number) => unknown;
-}
-
-export interface StreamGpuDeviceLike {
-    readonly createBindGroup: (descriptor: object) => unknown;
-    readonly createCommandEncoder: () => StreamGpuCommandEncoderLike;
-    readonly createRenderPipeline: (
-        descriptor: object
-    ) => StreamGpuPipelineLike;
-    readonly createSampler: (descriptor: object) => unknown;
-    readonly createShaderModule: (descriptor: object) => unknown;
-    readonly destroy: () => void;
-    readonly importExternalTexture: (descriptor: object) => unknown;
-    readonly lost: Promise<unknown>;
-    readonly queue: {
-        readonly submit: (commandBuffers: readonly unknown[]) => void;
-    };
-}
-
-export interface StreamGpuAdapterLike {
-    readonly info?: {
-        readonly architecture?: string;
-        readonly description?: string;
-        readonly device?: string;
-        readonly isFallbackAdapter?: boolean;
-        readonly vendor?: string;
-    };
-    readonly isFallbackAdapter?: boolean;
-    readonly requestDevice: () => Promise<StreamGpuDeviceLike>;
-}
-
-export interface StreamGpuLike {
-    readonly getPreferredCanvasFormat: () => string;
-    readonly requestAdapter: (
-        options?: object
-    ) => Promise<StreamGpuAdapterLike | null>;
-}
-
-export interface StreamWebGpuContextLike {
-    readonly configure: (configuration: object) => void;
-    readonly getCurrentTexture: () => { readonly createView: () => unknown };
-    readonly unconfigure?: () => void;
 }
 
 export interface StreamMstgWriterLike {
@@ -545,7 +485,6 @@ export interface StreamFrameRenderer {
     readonly getPlaybackQuality?: () => VideoPlaybackQualityLike | null;
     readonly kind: WebCodecsRenderMode;
     readonly render: (frame: StreamVideoFrameLike) => void;
-    readonly webgpuAdapter: WebGpuAdapterInfo | null;
 }
 
 export interface StreamScope {
@@ -556,10 +495,8 @@ export interface StreamScope {
     readonly clearTimeout: (id: number) => void;
     readonly EncodedAudioChunk?: unknown;
     readonly EncodedVideoChunk?: unknown;
-    readonly GPUTextureUsage?: unknown;
     readonly MediaStream?: unknown;
     readonly MediaStreamTrackGenerator?: unknown;
-    readonly navigator: { readonly gpu?: unknown };
     readonly performance: { readonly now: () => number };
     readonly requestAnimationFrame: (
         callback: (time: number) => void

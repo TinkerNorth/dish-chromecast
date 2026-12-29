@@ -35,6 +35,14 @@ export function showScreen(
     if (previous?.status !== view.status) {
         renderer.setStatus(view.status);
     }
+
+    if (previous?.hint !== view.hint) {
+        renderer.setHint(view.hint);
+    }
+
+    if (previous?.notice !== view.notice) {
+        renderer.setNotice(view.notice);
+    }
 }
 
 /**

@@ -93,8 +93,8 @@ describe('runProbePage', () => {
             ['webCodecs', 'error: timed out']
         ]);
         expect(screen.statuses).toEqual([
-            'Probing this device (cast-device)',
-            'Done. Sending the report to 192.168.1.20:8765.'
+            'Probing (cast-device)',
+            'Sending to 192.168.1.20:8765'
         ]);
         expect(encodedReports).toEqual([REPORT]);
         expect(navigations).toEqual([
@@ -112,8 +112,8 @@ describe('runProbePage', () => {
         );
 
         expect(screen.statuses).toEqual([
-            'Probing this device (unnamed)',
-            'Done. Sending the report to 10.0.0.2.'
+            'Probing (unnamed)',
+            'Sending to 10.0.0.2'
         ]);
         expect(encodedReports).toEqual([REPORT]);
         expect(navigations).toEqual([
@@ -125,7 +125,7 @@ describe('runProbePage', () => {
         const { encodedReports, navigations, screen } = await run('');
 
         expect(screen.statuses).toEqual([
-            'Probing this device (unnamed)',
+            'Probing (unnamed)',
             'Done. No report address was given, so the results stay on this screen.'
         ]);
         expect(encodedReports).toEqual([]);
@@ -154,7 +154,7 @@ describe('runProbePage', () => {
         );
 
         expect(errorReject.screen.statuses.slice(-1)).toEqual([
-            'Done, but the report could not be sent: compression failed'
+            'Send failed: compression failed'
         ]);
         expect(errorReject.navigations).toEqual([]);
 
@@ -167,7 +167,7 @@ describe('runProbePage', () => {
         );
 
         expect(nonErrorReject.screen.statuses.slice(-1)).toEqual([
-            'Done, but the report could not be sent: unknown error'
+            'Send failed: unknown error'
         ]);
         expect(nonErrorReject.navigations).toEqual([]);
 
@@ -181,7 +181,7 @@ describe('runProbePage', () => {
         );
 
         expect(replaceThrows.screen.statuses.slice(-1)).toEqual([
-            'Done, but the report could not be sent: navigation blocked'
+            'Send failed: navigation blocked'
         ]);
     });
 });

@@ -9,7 +9,7 @@ beforeEach(() => {
 describe('requireStreamStage and createDomStreamStage', () => {
     test('throws when #streamStage is missing and returns it when present', () => {
         expect(() => requireStreamStage(document)).toThrow(
-            'the page has no #streamStage element'
+            'missing #streamStage'
         );
 
         const stageEl = document.createElement('div');
@@ -38,8 +38,16 @@ describe('requireStreamStage and createDomStreamStage', () => {
         expect(stageEl.firstElementChild?.className).toBe('streamSurface');
 
         canvas.resize(1920, 1080);
-        expect(canvas.getWidth()).toBe(1920);
-        expect(canvas.getHeight()).toBe(1080);
+
+        const canvasEl = stageEl.firstElementChild;
+
+        expect(canvasEl).toBeInstanceOf(HTMLCanvasElement);
+
+        if (canvasEl instanceof HTMLCanvasElement) {
+            expect(canvasEl.width).toBe(1920);
+            expect(canvasEl.height).toBe(1080);
+        }
+
         expect(canvas.getContext('2d')).toBeNull();
 
         canvas.unmount();

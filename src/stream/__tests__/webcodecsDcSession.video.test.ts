@@ -15,7 +15,7 @@ import {
     createFakeStage,
     createFakeStreamEnv,
     createFakeVideoFrame,
-    createFakeWebGpu
+    createFakeWebGl2
 } from '../../test/fakeStreamScope';
 import { isVideoDecoderStatic } from '../guards';
 import type {
@@ -468,12 +468,8 @@ describe('startWebCodecsDcSession', () => {
     test('supports raf latest-frame-wins presentation, pending-frame cleanup, decoder errors and config edge cases', async () => {
         const health: string[] = [];
         let configStep = 0;
-        const gpuBundle = createFakeWebGpu();
+        const glBundle = createFakeWebGl2();
         const env = createFakeStreamEnv({
-            gpu: {
-                getPreferredCanvasFormat: () => 'bgra8unorm',
-                requestAdapter: async () => Promise.resolve(gpuBundle.adapter)
-            },
             isConfigSupported: async (_config) => {
                 configStep += 1;
 
@@ -489,7 +485,7 @@ describe('startWebCodecsDcSession', () => {
             }
         });
         const stage = createFakeStage({
-            canvasContext: (id) => (id === 'webgpu' ? gpuBundle.context : null)
+            canvasContext: (id) => (id === 'webgl2' ? glBundle.gl : null)
         });
         const started = await startWebCodecsDcSession(env.scope, stage.port, {
             audio: false,
@@ -505,7 +501,7 @@ describe('startWebCodecsDcSession', () => {
             onKeyframeRequest: () => undefined,
             onRendering: () => undefined,
             present: 'raf',
-            render: 'webgpu',
+            render: 'webgl2',
             sessionId: 's-raf',
             unorderedVideo: false,
             videoSyncDelayMs: 0
@@ -619,7 +615,7 @@ describe('startWebCodecsDcSession', () => {
             codec: null,
             fps: null,
             present: 'raf',
-            render: 'webgpu'
+            render: 'webgl2'
         });
 
         const savedVideoMsg = videoDc?.onmessage;

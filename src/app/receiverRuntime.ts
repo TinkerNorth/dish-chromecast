@@ -98,7 +98,7 @@ export function createReceiverRuntime(
         probeCancel: null,
         screenView: null,
         state: INITIAL_RECEIVER_STATE,
-        timerIds: { leave: null, stall: null, start: null }
+        timerIds: { leave: null, notice: null, stall: null, start: null }
     };
 
     return rt;

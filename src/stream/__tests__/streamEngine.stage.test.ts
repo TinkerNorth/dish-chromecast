@@ -3,7 +3,6 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import type { StreamMode, StreamRenderMode } from '../../domain/protocol';
 import {
     createFakeStreamEnv,
-    createFakeWebGpu,
     type FakeStreamEnv,
     type FakeStreamEnvOptions
 } from '../../test/fakeStreamScope';
@@ -152,7 +151,7 @@ describe('the stage under overlapping starts', () => {
             const first = engine.start(request('s-1', mode, render));
             const second = engine.start(request('s-2', mode, render));
 
-            await expect(first).rejects.toThrow('stream start superseded');
+            await expect(first).rejects.toThrow('start superseded');
             await expect(second).resolves.toMatchObject({ sessionId: 's-2' });
             expect(env.pcs[0]?.closed()).toBe(true);
             expect(env.pcs[1]?.closed()).toBe(false);
@@ -173,7 +172,7 @@ describe('the stage under overlapping starts', () => {
 
             const second = engine.start(request('s-2', mode, render));
 
-            await expect(first).rejects.toThrow('stream start superseded');
+            await expect(first).rejects.toThrow('start superseded');
             await expect(second).resolves.toMatchObject({ sessionId: 's-2' });
             expectOnlyNewest(engine);
         }
@@ -213,37 +212,56 @@ describe('the stage under overlapping starts', () => {
         }
     );
 
-    test('keeps the newer session on screen when a superseded start mounts after it', async () => {
-        const gpu = createFakeWebGpu();
-        const holder: { grant: ((adapter: unknown) => void) | null } = {
-            grant: null
-        };
-        const { engine } = setUp({
-            gpu: {
-                getPreferredCanvasFormat: () => 'bgra8unorm',
-                requestAdapter: async () =>
-                    new Promise((resolve) => {
-                        holder.grant = resolve;
-                    })
-            }
-        });
+    test('keeps the newer session on screen when a superseded start resolves after it', async () => {
+        const holder: {
+            resolve: ((offer: { readonly sdp: string }) => void) | null;
+        } = { resolve: null };
+        const env = createFakeStreamEnv();
+        const { RTCPeerConnection: Peer } = env.scope;
 
-        Reflect.set(
-            HTMLCanvasElement.prototype,
-            'getContext',
-            () => gpu.context
+        if (typeof Peer !== 'function') {
+            throw new TypeError('the fake browser has no peer connection');
+        }
+
+        const { engine } = setUp(
+            {},
+            {
+                ...env.scope,
+                RTCPeerConnection: function create(config: unknown): unknown {
+                    const pc: unknown = Reflect.construct(Peer, [config]);
+
+                    if (env.pcs.length === 1) {
+                        Reflect.set(
+                            Object(pc),
+                            'createOffer',
+                            async () =>
+                                new Promise<{ readonly sdp: string }>(
+                                    (resolve) => {
+                                        holder.resolve = resolve;
+                                    }
+                                )
+                        );
+                    }
+
+                    return pc;
+                }
+            }
         );
 
-        const first = engine.start(request('s-1', 'webcodecs-dc', 'webgpu'));
+        const first = engine.start(request('s-1', 'webcodecs-dc', 'mstg'));
 
+        await vi.waitFor(() => {
+            expect(holder.resolve).not.toBeNull();
+        });
         await expect(
             engine.start(request('s-2', 'webrtc-media', 'video'))
         ).resolves.toMatchObject({ sessionId: 's-2' });
 
-        const [picture] = surfaces();
+        const [, picture] = surfaces();
 
-        holder.grant?.(gpu.adapter);
-        await expect(first).rejects.toThrow('stream start superseded');
+        expect(picture).toBeDefined();
+        holder.resolve?.({ sdp: 'v=0\r\n;late' });
+        await expect(first).rejects.toThrow('start superseded');
         expect(surfaces()).toEqual([picture]);
         expectOnlyNewest(engine);
     });

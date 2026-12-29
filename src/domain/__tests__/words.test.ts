@@ -12,10 +12,40 @@ describe('the words on the TV', () => {
             'pt-BR'
         ]);
 
-        for (const { lost, starting, unshown } of SCREEN_LANGUAGES) {
+        for (const words of SCREEN_LANGUAGES) {
+            const {
+                checkNetwork,
+                controllerHint,
+                decoderUnsupported,
+                lost,
+                noticeAudio,
+                noticeAudioPhone,
+                noticeAudioTv,
+                noticeController,
+                starting,
+                streamPaused,
+                unshown
+            } = words;
+
             for (const line of [lost, starting, unshown]) {
                 expect(line).toMatch(/^\S.{4,38}\S$/u);
                 expect(line).not.toMatch(/[.!\u2014]$/u);
+            }
+
+            expect(noticeAudio).toMatch(/^\S.{1,10}\S$/u);
+            expect(noticeAudio).not.toMatch(/[.!\u2014]/u);
+
+            for (const extra of [
+                checkNetwork,
+                controllerHint,
+                decoderUnsupported,
+                noticeAudioPhone,
+                noticeAudioTv,
+                noticeController,
+                streamPaused
+            ]) {
+                expect(extra).toMatch(/^\S.{6,54}\S$/u);
+                expect(extra).not.toMatch(/[.!\u2014]/u);
             }
 
             expect(starting).toMatch(/…$/u);

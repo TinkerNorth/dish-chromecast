@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { dependencies, devDependencies, homepage } from '../../package.json';
 import {
+    STREAM_NOTICE_MS,
     STREAM_STALL_FAIL_AFTER_MS,
     STREAM_START_TIMEOUT_MS
 } from '../domain/receiverState';
@@ -629,7 +630,8 @@ describe('documentation agrees with the code', () => {
             ['`SENDER_GRACE_MS`', SENDER_GRACE_MS],
             ['`STREAM_START_TIMEOUT_MS`', STREAM_START_TIMEOUT_MS],
             ['`STREAM_STALL_AFTER_MS`', STREAM_STALL_AFTER_MS],
-            ['`STREAM_STALL_FAIL_AFTER_MS`', STREAM_STALL_FAIL_AFTER_MS]
+            ['`STREAM_STALL_FAIL_AFTER_MS`', STREAM_STALL_FAIL_AFTER_MS],
+            ['`STREAM_NOTICE_MS`', STREAM_NOTICE_MS]
         ]);
     });
 

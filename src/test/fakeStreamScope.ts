@@ -11,8 +11,6 @@ import type {
     StreamAudioHandle,
     StreamCanvasHandle,
     StreamDataChannelLike,
-    StreamGpuAdapterLike,
-    StreamGpuDeviceLike,
     StreamIceCandidateLike,
     StreamMediaStreamLike,
     StreamMediaTrackLike,
@@ -28,7 +26,6 @@ import type {
     StreamVideoFrameLike,
     StreamVideoHandle,
     StreamWebGl2ContextLike,
-    StreamWebGpuContextLike,
     VideoFrameMetadataLike,
     VideoPlaybackQualityLike
 } from '../stream/types';
@@ -546,109 +543,6 @@ export function createFakeWebGl2(
     };
 }
 
-export interface FakeWebGpuBundle {
-    readonly adapter: StreamGpuAdapterLike;
-    readonly context: StreamWebGpuContextLike;
-    readonly destroyedCount: () => number;
-    readonly device: StreamGpuDeviceLike;
-    readonly loseDevice: () => void;
-    readonly ops: string[];
-    readonly unconfiguredCount: () => number;
-}
-
-/**
- * Create an in-memory WebGPU adapter, device and canvas context fake.
- * @param withUnconfigure - Whether the context exposes unconfigure().
- * @returns Fake WebGPU bundle.
- */
-export function createFakeWebGpu(withUnconfigure = true): FakeWebGpuBundle {
-    const ops: string[] = [];
-    let destroyed = 0;
-    let resolveLost: () => void = (): void => undefined;
-    let unconfigured = 0;
-
-    const device: StreamGpuDeviceLike = {
-        createBindGroup: (): unknown => ({ kind: 'bindGroup' }),
-        createCommandEncoder: () => ({
-            beginRenderPass: () => ({
-                draw: (vertices: number): void => {
-                    ops.push(`draw:${vertices}`);
-                },
-                end: (): void => {
-                    ops.push('passEnd');
-                },
-                setBindGroup: (): void => {
-                    ops.push('setBindGroup');
-                },
-                setPipeline: (): void => {
-                    ops.push('setPipeline');
-                }
-            }),
-            finish: (): unknown => ({ kind: 'cmdBuf' })
-        }),
-        createRenderPipeline: () => ({
-            getBindGroupLayout: (): unknown => ({ kind: 'layout' })
-        }),
-        createSampler: (): unknown => ({ kind: 'sampler' }),
-        createShaderModule: (): unknown => ({ kind: 'module' }),
-        destroy: (): void => {
-            destroyed += 1;
-        },
-        importExternalTexture: (): unknown => {
-            ops.push('importExternalTexture');
-
-            return { kind: 'extTex' };
-        },
-        lost: new Promise<void>((resolve) => {
-            resolveLost = resolve;
-        }),
-        queue: {
-            submit: (): void => {
-                ops.push('submit');
-            }
-        }
-    };
-    const adapter: StreamGpuAdapterLike = {
-        info: {
-            architecture: 'rdna',
-            description: 'Fake GPU',
-            device: 'fake-0',
-            isFallbackAdapter: false,
-            vendor: 'tinkernorth'
-        },
-        isFallbackAdapter: false,
-        requestDevice: async (): Promise<StreamGpuDeviceLike> =>
-            Promise.resolve(device)
-    };
-    const context: StreamWebGpuContextLike = {
-        configure: (): void => {
-            ops.push('configure');
-        },
-        getCurrentTexture: () => ({
-            createView: (): unknown => ({ kind: 'view' })
-        }),
-        ...(withUnconfigure
-            ? {
-                  unconfigure: (): void => {
-                      unconfigured += 1;
-                  }
-              }
-            : {})
-    };
-
-    return {
-        adapter,
-        context,
-        destroyedCount: (): number => destroyed,
-        device,
-        loseDevice: (): void => {
-            resolveLost();
-        },
-        ops,
-        unconfiguredCount: (): number => unconfigured
-    };
-}
-
 export interface FakeAudioHandle extends StreamAudioHandle {
     readonly pauseCalls: () => number;
     readonly playCalls: () => number;
@@ -698,7 +592,6 @@ export function createFakeStage(
     ) => void)[] = [];
     const srcObjects: unknown[] = [];
     let firstPictureCb: (() => void) | null = null;
-    let height = 0;
     let nextRvfcId = 1;
     let pauses = 0;
     let playbackQuality: VideoPlaybackQualityLike | null = null;
@@ -706,7 +599,6 @@ export function createFakeStage(
     let rvfcCb: ((now: number, meta: VideoFrameMetadataLike) => void) | null =
         null;
     let surfaceUnmounts = 0;
-    let width = 0;
 
     const canvas: StreamCanvasHandle = {
         getContext: (contextId: string): unknown => {
@@ -724,12 +616,7 @@ export function createFakeStage(
 
             return null;
         },
-        getHeight: (): number => height,
-        getWidth: (): number => width,
-        resize: (nextWidth: number, nextHeight: number): void => {
-            width = nextWidth;
-            height = nextHeight;
-        },
+        resize: (): void => undefined,
         unmount: (): void => {
             surfaceUnmounts += 1;
         }
@@ -946,7 +833,6 @@ export interface FakeStreamEnvOptions {
     readonly audioMstgCtorThrows?: boolean | undefined;
     readonly audioSourceDisconnectThrows?: boolean | undefined;
     readonly audioSourceStopThrows?: boolean | undefined;
-    readonly gpu?: unknown;
     readonly isConfigSupported?:
         | ((config: StreamVideoDecoderConfigLike) => Promise<{
               readonly config?: StreamVideoDecoderConfigLike;
@@ -1696,14 +1582,12 @@ export function createFakeStreamEnv(
         ...(options.noEncodedVideoChunk === true
             ? {}
             : { EncodedVideoChunk: EncodedVideoChunkCtor }),
-        GPUTextureUsage: { RENDER_ATTACHMENT: 0x10 },
         ...(options.noMediaStream === true
             ? {}
             : { MediaStream: MediaStreamCtor }),
         ...(options.noMstg === true
             ? {}
             : { MediaStreamTrackGenerator: MstgCtor }),
-        navigator: options.gpu === undefined ? {} : { gpu: options.gpu },
         performance: {
             now: (): number => nowMs
         },

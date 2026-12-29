@@ -2,6 +2,7 @@ import { describe, expect, test } from 'vitest';
 import {
     DISH_NAMESPACE,
     isCaptureStrategy,
+    isStreamNoticeKind,
     isStreamOverlayMode,
     isWebCodecsAudioRenderMode,
     isWebCodecsRenderMode,
@@ -19,28 +20,37 @@ describe('DISH_NAMESPACE', () => {
 });
 
 describe('isWebCodecsRenderMode and isWebCodecsRenderRequest', () => {
-    test('recognizes 2d, webgl2, webgpu, mstg and auto appropriately', () => {
+    test('recognizes 2d, webgl2, mstg and auto appropriately and rejects removed webgpu', () => {
         expect(isWebCodecsRenderMode('2d')).toBe(true);
         expect(isWebCodecsRenderMode('webgl2')).toBe(true);
-        expect(isWebCodecsRenderMode('webgpu')).toBe(true);
         expect(isWebCodecsRenderMode('mstg')).toBe(true);
+        expect(isWebCodecsRenderMode('webgpu')).toBe(false);
         expect(isWebCodecsRenderMode('auto')).toBe(false);
         expect(isWebCodecsRenderMode('video')).toBe(false);
         expect(isWebCodecsRenderMode(123)).toBe(false);
 
         expect(isWebCodecsRenderRequest('auto')).toBe(true);
         expect(isWebCodecsRenderRequest('webgl2')).toBe(true);
+        expect(isWebCodecsRenderRequest('webgpu')).toBe(false);
         expect(isWebCodecsRenderRequest('video')).toBe(false);
     });
 });
 
-describe('isStreamOverlayMode and isCaptureStrategy', () => {
+describe('isStreamOverlayMode, isStreamNoticeKind and isCaptureStrategy', () => {
     test('recognizes off, intro and pinned and rejects others', () => {
         expect(isStreamOverlayMode('off')).toBe(true);
         expect(isStreamOverlayMode('intro')).toBe(true);
         expect(isStreamOverlayMode('pinned')).toBe(true);
         expect(isStreamOverlayMode('hud')).toBe(false);
         expect(isStreamOverlayMode(null)).toBe(false);
+    });
+
+    test('recognizes audio-phone, audio-tv and controller notice kinds and rejects others', () => {
+        expect(isStreamNoticeKind('audio-phone')).toBe(true);
+        expect(isStreamNoticeKind('audio-tv')).toBe(true);
+        expect(isStreamNoticeKind('controller')).toBe(true);
+        expect(isStreamNoticeKind('toast')).toBe(false);
+        expect(isStreamNoticeKind(null)).toBe(false);
     });
 
     test('recognizes virtual and mirror capture strategies and rejects others', () => {
@@ -178,7 +188,7 @@ describe('parseCommand', () => {
             const result = parseCommand(data);
 
             expect(result).toEqual({
-                error: 'message must be a JSON object',
+                error: 'invalid message',
                 ok: false,
                 requestId: null
             });
@@ -192,7 +202,7 @@ describe('parseCommand', () => {
             const result = parseCommand({ requestId, type: 'PING' });
 
             expect(result).toEqual({
-                error: 'requestId must be 1-64 letters, digits or _.:-',
+                error: 'invalid requestId',
                 ok: false,
                 requestId: null
             });
@@ -202,7 +212,7 @@ describe('parseCommand', () => {
 
     test('checks requestId before command type on combined errors', () => {
         expect(parseCommand({ requestId: '', type: 'PLAY' })).toEqual({
-            error: 'requestId must be 1-64 letters, digits or _.:-',
+            error: 'invalid requestId',
             ok: false,
             requestId: null
         });
@@ -383,13 +393,7 @@ describe('parseCommand', () => {
             ok: true
         });
 
-        for (const render of [
-            'auto',
-            '2d',
-            'webgl2',
-            'webgpu',
-            'mstg'
-        ] as const) {
+        for (const render of ['auto', '2d', 'webgl2', 'mstg'] as const) {
             expect(
                 parseCommand({
                     audioRender: 'mstg',
@@ -427,7 +431,7 @@ describe('parseCommand', () => {
         expect(
             parseCommand({ mode: 'hls', requestId: 'r1', type: 'STREAM_START' })
         ).toEqual({
-            error: 'mode must be webrtc-media or webcodecs-dc',
+            error: 'invalid mode',
             ok: false,
             requestId: 'r1'
         });
@@ -438,7 +442,7 @@ describe('parseCommand', () => {
                 type: 'STREAM_START'
             })
         ).toEqual({
-            error: 'render must be auto or video for webrtc-media',
+            error: 'invalid render',
             ok: false,
             requestId: null
         });
@@ -449,7 +453,18 @@ describe('parseCommand', () => {
                 type: 'STREAM_START'
             })
         ).toEqual({
-            error: 'render must be auto, 2d, webgl2, webgpu or mstg for webcodecs-dc',
+            error: 'invalid render',
+            ok: false,
+            requestId: null
+        });
+        expect(
+            parseCommand({
+                mode: 'webcodecs-dc',
+                render: 'webgpu',
+                type: 'STREAM_START'
+            })
+        ).toEqual({
+            error: 'invalid render',
             ok: false,
             requestId: null
         });
@@ -460,7 +475,7 @@ describe('parseCommand', () => {
                 type: 'STREAM_START'
             })
         ).toEqual({
-            error: 'present must be immediate or raf',
+            error: 'invalid present',
             ok: false,
             requestId: null
         });
@@ -471,7 +486,7 @@ describe('parseCommand', () => {
                 type: 'STREAM_START'
             })
         ).toEqual({
-            error: 'audio must be a boolean',
+            error: 'invalid audio',
             ok: false,
             requestId: null
         });
@@ -483,7 +498,7 @@ describe('parseCommand', () => {
                 type: 'STREAM_START'
             })
         ).toEqual({
-            error: 'audioRender must be auto, mstg or webaudio',
+            error: 'invalid audioRender',
             ok: false,
             requestId: 'ar1'
         });
@@ -495,7 +510,7 @@ describe('parseCommand', () => {
                 type: 'STREAM_START'
             })
         ).toEqual({
-            error: 'overlay must be off, intro or pinned',
+            error: 'invalid overlay',
             ok: false,
             requestId: 'ov1'
         });
@@ -507,7 +522,7 @@ describe('parseCommand', () => {
                 unorderedVideo: 'yes'
             })
         ).toEqual({
-            error: 'unorderedVideo must be a boolean',
+            error: 'invalid unorderedVideo',
             ok: false,
             requestId: 'uv1'
         });
@@ -518,7 +533,7 @@ describe('parseCommand', () => {
                 type: 'STREAM_START'
             })
         ).toEqual({
-            error: 'hintMs must be a finite number between 0 and 4000',
+            error: 'invalid hintMs',
             ok: false,
             requestId: null
         });
@@ -530,7 +545,7 @@ describe('parseCommand', () => {
                 type: 'STREAM_START'
             })
         ).toEqual({
-            error: 'dcAudio must be a boolean',
+            error: 'invalid dcAudio',
             ok: false,
             requestId: 'dc1'
         });
@@ -542,7 +557,7 @@ describe('parseCommand', () => {
                 type: 'STREAM_START'
             })
         ).toEqual({
-            error: 'frameKeepalive must be a boolean',
+            error: 'invalid frameKeepalive',
             ok: false,
             requestId: 'fk1'
         });
@@ -553,7 +568,7 @@ describe('parseCommand', () => {
                 type: 'STREAM_START'
             })
         ).toEqual({
-            error: 'hintMs must be a finite number between 0 and 4000',
+            error: 'invalid hintMs',
             ok: false,
             requestId: null
         });
@@ -564,7 +579,7 @@ describe('parseCommand', () => {
                 videoSyncDelayMs: 501
             })
         ).toEqual({
-            error: 'videoSyncDelayMs must be an integer between 0 and 500',
+            error: 'invalid videoSyncDelayMs',
             ok: false,
             requestId: null
         });
@@ -575,7 +590,7 @@ describe('parseCommand', () => {
                 videoSyncDelayMs: 12.5
             })
         ).toEqual({
-            error: 'videoSyncDelayMs must be an integer between 0 and 500',
+            error: 'invalid videoSyncDelayMs',
             ok: false,
             requestId: null
         });
@@ -587,7 +602,7 @@ describe('parseCommand', () => {
                 type: 'STREAM_START'
             })
         ).toEqual({
-            error: 'captureStrategy must be virtual or mirror',
+            error: 'invalid captureStrategy',
             ok: false,
             requestId: 'cs1'
         });
@@ -599,7 +614,7 @@ describe('parseCommand', () => {
                 type: 'STREAM_START'
             })
         ).toEqual({
-            error: 'hdr10 must be a boolean',
+            error: 'invalid hdr10',
             ok: false,
             requestId: 'hdr1'
         });
@@ -612,7 +627,7 @@ describe('parseCommand', () => {
                 type: 'STREAM_START'
             })
         ).toEqual({
-            error: 'audio must be a boolean',
+            error: 'invalid audio',
             ok: false,
             requestId: 'multi1'
         });
@@ -657,7 +672,7 @@ describe('parseCommand', () => {
                     type: 'STREAM_OVERLAY'
                 })
             ).toEqual({
-                error: 'overlay must be off, intro or pinned',
+                error: 'invalid overlay',
                 ok: false,
                 requestId: 'bad-ov'
             });
@@ -668,11 +683,101 @@ describe('parseCommand', () => {
                     type: 'STREAM_OVERLAY'
                 })
             ).toEqual({
-                error: 'overlay must be off, intro or pinned',
+                error: 'invalid overlay',
                 ok: false,
                 requestId: 'bad-om'
             });
         }
+    });
+
+    test('parses, sanitizes, clamps and validates STREAM_NOTICE', () => {
+        for (const kind of ['audio-phone', 'audio-tv', 'controller'] as const) {
+            expect(
+                parseCommand({ kind, requestId: 'n-1', type: 'STREAM_NOTICE' })
+            ).toEqual({
+                command: {
+                    kind,
+                    label: null,
+                    requestId: 'n-1',
+                    type: 'STREAM_NOTICE'
+                },
+                ok: true
+            });
+        }
+
+        expect(
+            parseCommand({
+                kind: 'controller',
+                label: ' \u0007DualSense\u202e Wireless Controller Extra Long Name ',
+                requestId: 'n-2',
+                type: 'STREAM_NOTICE'
+            })
+        ).toEqual({
+            command: {
+                kind: 'controller',
+                label: 'DualSense Wireless Controller Ex',
+                requestId: 'n-2',
+                type: 'STREAM_NOTICE'
+            },
+            ok: true
+        });
+
+        expect(
+            parseCommand({
+                kind: 'audio-phone',
+                label: '   \u0000\u202e   ',
+                type: 'STREAM_NOTICE'
+            })
+        ).toEqual({
+            command: {
+                kind: 'audio-phone',
+                label: null,
+                requestId: null,
+                type: 'STREAM_NOTICE'
+            },
+            ok: true
+        });
+
+        expect(
+            parseCommand({
+                kind: 'audio-tv',
+                label: null,
+                type: 'STREAM_NOTICE'
+            })
+        ).toEqual({
+            command: {
+                kind: 'audio-tv',
+                label: null,
+                requestId: null,
+                type: 'STREAM_NOTICE'
+            },
+            ok: true
+        });
+
+        expect(
+            parseCommand({
+                kind: 'unknown',
+                requestId: 'bad-n',
+                type: 'STREAM_NOTICE'
+            })
+        ).toEqual({
+            error: 'invalid notice',
+            ok: false,
+            requestId: 'bad-n'
+        });
+
+        expect(
+            parseCommand({
+                kind: 'controller',
+                label: 42,
+                requestId: 'bad-l',
+                type: 'STREAM_NOTICE'
+            })
+        ).toEqual({
+            error: 'invalid label',
+            ok: false,
+            requestId: 'bad-l'
+        });
     });
 
     test('parses and validates STREAM_SYNC_DELAY', () => {
@@ -712,7 +817,7 @@ describe('parseCommand', () => {
                     videoSyncDelayMs: bad
                 })
             ).toEqual({
-                error: 'videoSyncDelayMs must be an integer between 0 and 500',
+                error: 'invalid videoSyncDelayMs',
                 ok: false,
                 requestId: 'bad-sync'
             });
@@ -743,7 +848,7 @@ describe('parseCommand', () => {
                 type: 'STREAM_ANSWER'
             })
         ).toEqual({
-            error: 'sessionId must be 1-64 letters, digits or _.:-',
+            error: 'invalid sessionId',
             ok: false,
             requestId: null
         });
@@ -754,7 +859,7 @@ describe('parseCommand', () => {
                 type: 'STREAM_ANSWER'
             })
         ).toEqual({
-            error: 'sdp must be a non-empty string',
+            error: 'invalid sdp',
             ok: false,
             requestId: null
         });
@@ -826,7 +931,7 @@ describe('parseCommand', () => {
                 type: 'STREAM_ICE'
             })
         ).toEqual({
-            error: 'sessionId must be 1-64 letters, digits or _.:-',
+            error: 'invalid sessionId',
             ok: false,
             requestId: null
         });
@@ -837,7 +942,7 @@ describe('parseCommand', () => {
                 type: 'STREAM_ICE'
             })
         ).toEqual({
-            error: 'candidate must be a string or null',
+            error: 'invalid candidate',
             ok: false,
             requestId: null
         });
@@ -849,7 +954,7 @@ describe('parseCommand', () => {
                 type: 'STREAM_ICE'
             })
         ).toEqual({
-            error: 'sdpMid must be a string or null',
+            error: 'invalid sdpMid',
             ok: false,
             requestId: null
         });
@@ -861,7 +966,7 @@ describe('parseCommand', () => {
                 type: 'STREAM_ICE'
             })
         ).toEqual({
-            error: 'sdpMLineIndex must be an integer between 0 and 65535',
+            error: 'invalid sdpMLineIndex',
             ok: false,
             requestId: null
         });

@@ -31,7 +31,7 @@ function convertContainer(value: object, seen: WeakSet<object>): JsonValue {
     seen.add(value);
 
     try {
-        if (Array.isArray(value)) {
+        if (Array.isArray(value) || isTypedArray(value)) {
             return Object.freeze(
                 Array.from(value, (item: unknown): JsonValue =>
                     item === undefined ? null : convertToJson(item, seen)
@@ -88,14 +88,6 @@ function convertObject(value: object, seen: WeakSet<object>): JsonValue {
 
     if (value instanceof Error) {
         return describeError(value);
-    }
-
-    if (isTypedArray(value)) {
-        return Object.freeze(
-            Array.from(value, (item: unknown): JsonValue =>
-                convertToJson(item, seen)
-            )
-        );
     }
 
     return convertContainer(value, seen);

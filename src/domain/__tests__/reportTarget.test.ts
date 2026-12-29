@@ -7,7 +7,7 @@ import {
     REPORT_PATH
 } from '../reportTarget';
 
-const CANONICAL_REASON = `it must be a canonical http://<private-ipv4>[:port]${REPORT_PATH} URL`;
+const CANONICAL_REASON = `non-canonical ${REPORT_PATH} URL`;
 
 describe('parseDeviceLabel', () => {
     test.each(['a', 'cast-device_2', 'x'.repeat(32)])(
@@ -99,18 +99,15 @@ describe('parseReportTarget', () => {
     });
 
     test.each([
-        ['not a url', 'it is not a URL'],
-        ['http://192.168.1.1:65536/result', 'it is not a URL'],
-        ['https://192.168.1.2/result', 'it must use http'],
-        ['javascript:alert(1)', 'it must use http'],
-        ['http://user@192.168.1.2/result', 'it must not carry credentials'],
-        ['http://:secret@192.168.1.2/result', 'it must not carry credentials'],
-        ['http://@192.168.1.1/result', 'it must not carry credentials'],
-        ['http://:@192.168.1.1/result', 'it must not carry credentials'],
-        [
-            'http://192.168.1.20@evil.com/result',
-            'it must not carry credentials'
-        ],
+        ['not a url', 'not a URL'],
+        ['http://192.168.1.1:65536/result', 'not a URL'],
+        ['https://192.168.1.2/result', 'must use http'],
+        ['javascript:alert(1)', 'must use http'],
+        ['http://user@192.168.1.2/result', 'no credentials'],
+        ['http://:secret@192.168.1.2/result', 'no credentials'],
+        ['http://@192.168.1.1/result', 'no credentials'],
+        ['http://:@192.168.1.1/result', 'no credentials'],
+        ['http://192.168.1.20@evil.com/result', 'no credentials'],
         ['http://8.8.8.8/result', 'it must be a private IPv4 address'],
         ['http://0.0.0.0/result', 'it must be a private IPv4 address'],
         ['http://169.254.169.254/result', 'it must be a private IPv4 address'],
@@ -120,17 +117,11 @@ describe('parseReportTarget', () => {
             'http://[::ffff:127.0.0.1]/result',
             'it must be a private IPv4 address'
         ],
-        ['http://192.168.1.2/other', 'its path must be exactly /result'],
-        [
-            'http://192.168.1.2/result?x=1',
-            'it must not carry a query or fragment'
-        ],
-        ['http://192.168.1.1/result?', 'it must not carry a query or fragment'],
-        [
-            'http://192.168.1.2/result#x',
-            'it must not carry a query or fragment'
-        ],
-        ['http://192.168.1.1/result#', 'it must not carry a query or fragment'],
+        ['http://192.168.1.2/other', 'path must be /result'],
+        ['http://192.168.1.2/result?x=1', 'no query or fragment'],
+        ['http://192.168.1.1/result?', 'no query or fragment'],
+        ['http://192.168.1.2/result#x', 'no query or fragment'],
+        ['http://192.168.1.1/result#', 'no query or fragment'],
         ['http://192.168.1.1:0/result', CANONICAL_REASON],
         ['http://192.168.1.1:080/result', CANONICAL_REASON],
         ['http://192.168.001.020/result', CANONICAL_REASON],

@@ -47,16 +47,19 @@ function resolveHdrFormats(
     isHdr10Supported: boolean,
     hints?: DisplayCapabilityHints
 ): readonly HdrFormat[] {
+    const mm = scope.matchMedia;
     const hasHdr10 =
         isHdr10Supported ||
-        (scope.matchMedia?.('(video-dynamic-range: high)').matches === true &&
-            scope.matchMedia('(color-gamut: rec2020)').matches);
+        (mm !== undefined &&
+            mm('(video-dynamic-range: high)').matches &&
+            mm('(color-gamut: rec2020)').matches);
+    const hintFormats = hints === undefined ? undefined : hints.hdrFormats;
 
     return Object.freeze(
         HDR_FORMAT_ORDER.filter(
             (format) =>
                 (format === 'hdr10' && hasHdr10) ||
-                hints?.hdrFormats?.includes(format) === true
+                hintFormats?.includes(format) === true
         )
     );
 }
@@ -67,7 +70,7 @@ function resolveHdrFormats(
  * @returns Positive integer refresh rate in Hz.
  */
 function resolveRefreshRateHz(hints?: DisplayCapabilityHints): number {
-    const rate = hints?.maxRefreshRateHz;
+    const rate = hints === undefined ? undefined : hints.maxRefreshRateHz;
 
     return typeof rate === 'number' && Number.isSafeInteger(rate) && rate > 0
         ? rate

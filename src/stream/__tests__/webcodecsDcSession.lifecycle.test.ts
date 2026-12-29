@@ -41,7 +41,7 @@ describe('startWebCodecsDcSession', () => {
                 baseRequest
             )
         ).rejects.toMatchObject({
-            message: 'WebRTC is not supported on this device',
+            message: 'WebRTC unsupported',
             name: 'NotSupportedError'
         });
 
@@ -73,7 +73,7 @@ describe('startWebCodecsDcSession', () => {
                 render: 'video'
             })
         ).rejects.toMatchObject({
-            message: 'Unsupported WebCodecs renderer: video',
+            message: 'unsupported render: video',
             name: 'NotSupportedError'
         });
     });
@@ -247,22 +247,10 @@ describe('startWebCodecsDcSession', () => {
     });
 
     test.each(['auto', 'mstg', 'webgl2', '2d'] as const)(
-        'does not call or await navigator.gpu.requestAdapter on STREAM_START when render is %s',
+        'starts synchronously through %s renderer without blocking on GPU adapter probes',
         async (render) => {
-            let adapterCalls = 0;
             const glBundle = createFakeWebGl2();
-            const env = createFakeStreamEnv({
-                gpu: {
-                    getPreferredCanvasFormat: () => 'bgra8unorm',
-                    requestAdapter: async (): Promise<never> => {
-                        adapterCalls += 1;
-
-                        return new Promise<never>(() => {
-                            // Intentionally pending to catch any blocking await.
-                        });
-                    }
-                }
-            });
+            const env = createFakeStreamEnv();
             const stage = createFakeStage({
                 canvasContext: (id) => {
                     if (id === 'webgl2') {
@@ -274,30 +262,17 @@ describe('startWebCodecsDcSession', () => {
                         : null;
                 }
             });
-            const waitTick = async (): Promise<'stalled'> => {
-                await flush();
+            const result = await startWebCodecsDcSession(
+                env.scope,
+                stage.port,
+                dcRequest({ render })
+            );
 
-                return 'stalled';
-            };
-            const result = await Promise.race([
-                startWebCodecsDcSession(
-                    env.scope,
-                    stage.port,
-                    dcRequest({ render })
-                ),
-                waitTick()
-            ]);
-
-            expect(adapterCalls).toBe(0);
-            expect(result).not.toBe('stalled');
-
-            if (result !== 'stalled') {
-                expect(result.offer.sdp.length).toBeGreaterThan(0);
-                expect(
-                    (await result.session.getMetrics()).metrics
-                ).toMatchObject({ webgpuAdapter: null });
-                result.session.stop();
-            }
+            expect(result.offer.sdp.length).toBeGreaterThan(0);
+            expect((await result.session.getMetrics()).metrics).toMatchObject({
+                render: render === 'auto' ? 'mstg' : render
+            });
+            result.session.stop();
         }
     );
 

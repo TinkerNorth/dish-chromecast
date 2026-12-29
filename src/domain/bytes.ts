@@ -79,7 +79,7 @@ export function hasHeaderMagic(
  * @returns Unsigned 8-bit integer.
  */
 export function readUint8(bytes: Uint8Array, offset: number): number {
-    return expectDefined(bytes[offset], 'byte');
+    return expectDefined(bytes[offset]);
 }
 
 /**
