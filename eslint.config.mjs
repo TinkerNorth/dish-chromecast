@@ -190,8 +190,11 @@ export default [
         }
     },
     {
-        files: ['eslint.config.mjs'],
-        ...tsConfigs.disableTypeChecked
+        files: ['eslint.config.mjs', 'scripts/*.mjs'],
+        ...tsConfigs.disableTypeChecked,
+        languageOptions: {
+            globals: globals.node
+        }
     },
     {
         files: ['**/*.ts'],
