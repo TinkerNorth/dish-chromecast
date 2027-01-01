@@ -1,6 +1,7 @@
 export default {
     checkers: ['typescript'],
     coverageAnalysis: 'perTest',
+    incrementalFile: 'reports/mutation/tools-incremental.json',
     jsonReporter: {
         fileName: 'reports/mutation/tools.json'
     },
