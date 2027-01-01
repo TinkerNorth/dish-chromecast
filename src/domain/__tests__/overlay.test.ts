@@ -116,6 +116,7 @@ describe('overlay phase and resolution formatting', () => {
         expect(formatOverlayResolution(null, 1080)).toBeNull();
         expect(formatOverlayResolution(1920, null)).toBeNull();
         expect(formatOverlayResolution(0, 1080)).toBeNull();
+        expect(formatOverlayResolution(1920, 0)).toBeNull();
         expect(formatOverlayResolution(1920, -1)).toBeNull();
         expect(formatOverlayResolution(Number.NaN, 1080)).toBeNull();
         expect(
@@ -336,6 +337,49 @@ describe('buildOverlayViewModel', () => {
         );
 
         expect(noAudioModel.lines).toHaveLength(2);
+
+        // Each non-idle DC audio field independently activates the AUD line.
+        for (const partial of [
+            { audioRender: 'mstg' as const },
+            { audioFramesDecoded: 1 },
+            { audioFramesDropped: 2 }
+        ]) {
+            expect(
+                buildOverlayViewModel(
+                    'pinned',
+                    {
+                        metrics: { ...BASE_WC_METRICS, ...partial },
+                        mode: 'webcodecs-dc',
+                        state: 'connected'
+                    },
+                    0
+                ).lines
+            ).toHaveLength(3);
+        }
+
+        // Exact bitrate boundary values: 0 kbps and 1000 kbps (1.0Mbps).
+        expect(
+            buildOverlayViewModel(
+                'pinned',
+                {
+                    metrics: { ...BASE_WC_METRICS, bitrateKbps: 0 },
+                    mode: 'webcodecs-dc',
+                    state: 'connected'
+                },
+                0
+            ).lines[0]
+        ).toContain('BIT 0kbps');
+        expect(
+            buildOverlayViewModel(
+                'pinned',
+                {
+                    metrics: { ...BASE_WC_METRICS, bitrateKbps: 1000 },
+                    mode: 'webcodecs-dc',
+                    state: 'connected'
+                },
+                0
+            ).lines[0]
+        ).toContain('BIT 1.0Mbps');
     });
 
     test('renders webrtc-media metrics with and without optional codec, resolution, audio JB and audio playout OUT', () => {

@@ -72,6 +72,15 @@ describe('CastMessage codec', () => {
         ).toEqual({ ...PING, namespace: 'x' });
     });
 
+    test('accepts protocol version up to the maximum defined version (3)', () => {
+        const versionThree = Buffer.concat([
+            Buffer.from('0803', 'hex'),
+            PING_BYTES.subarray(2)
+        ]);
+
+        expect(decodeCastMessage(versionThree)).toEqual(PING);
+    });
+
     test.each([
         ['an empty body', ''],
         ['a protocol version nobody defined', '0804'],

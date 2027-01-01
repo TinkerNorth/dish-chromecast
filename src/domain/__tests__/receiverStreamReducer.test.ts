@@ -912,4 +912,64 @@ describe('receiver machine: a running stream', () => {
             reduceReceiver(live, { generation: 1, type: 'StreamStallTimedOut' })
         ).toEqual({ effects: [], state: live });
     });
+
+    test('preserves prepared launchApp only for the preparing sender, keeps pcName on failure, and avoids redundant viewerCount clones', () => {
+        const app = Object.freeze({
+            artDataUrl: null,
+            badge: 'LIVING-PC',
+            subtitle: null,
+            title: 'Hades'
+        });
+        const prepared = run(readyState(), [
+            received('s1', { app, requestId: 'prep', type: 'APP_PREPARE' })
+        ]).state;
+
+        // Different sender starting without app drops s1's prepared launchApp.
+        const otherStart = reduceReceiver(
+            prepared,
+            received('s2', START_COMMAND)
+        );
+
+        expect(otherStart.state.launchApp).toBeNull();
+        expect(otherStart.state.launchAppSenderId).toBeNull();
+        expect(otherStart.state.pcName).toBeNull();
+
+        // Preparing sender starting without app inherits its own launchApp, and failure keeps pcName while clean stop clears it.
+        const sameStart = reduceReceiver(
+            prepared,
+            received('s1', START_COMMAND)
+        );
+
+        expect(sameStart.state.launchApp).toEqual(app);
+        expect(sameStart.state.launchAppSenderId).toBe('s1');
+        expect(sameStart.state.pcName).toBe('LIVING-PC');
+
+        const failed = reduceReceiver(sameStart.state, {
+            type: 'StreamStartTimedOut'
+        });
+
+        expect(failed.state.pcName).toBe('LIVING-PC');
+        expect(failed.state.launchApp).toBeNull();
+
+        const cleanStopped = reduceReceiver(
+            sameStart.state,
+            received('s1', STOP)
+        );
+
+        expect(cleanStopped.state.pcName).toBeNull();
+
+        // STREAM_NOTICE with unchanged viewerCount keeps session object identity on non-live stage.
+        const sameViewer = reduceReceiver(
+            sameStart.state,
+            received('s1', {
+                kind: 'viewer-joined',
+                label: null,
+                requestId: 'nv',
+                type: 'STREAM_NOTICE',
+                viewerCount: 1
+            })
+        );
+
+        expect(sameViewer.state).toBe(sameStart.state);
+    });
 });

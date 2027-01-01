@@ -114,7 +114,23 @@ describe('DHWA audio framing, ADTS detection and AAC-LC AudioSpecificConfig', ()
         }
     });
 
-    test('throws RangeError when encoding DHWA payload above 65535 bytes', () => {
+    test('throws RangeError when encoding DHWA payload above 65535 bytes and accepts exact max and high-bit frameId', () => {
+        const maxPayload = encodeDhwaPacket(
+            {
+                channels: 2,
+                codec: DHWA_CODEC_ID.OPUS,
+                flags: DHWA_FLAG.KEY,
+                frameId: 0x8000_0001,
+                hostCaptureMs: 10,
+                sampleRate: 48_000
+            },
+            new Uint8Array(DHWA_MAX_PAYLOAD_BYTES)
+        );
+        const decodedMax = decodeDhwaPacket(maxPayload);
+
+        expect(decodedMax?.payloadLen).toBe(DHWA_MAX_PAYLOAD_BYTES);
+        expect(decodedMax?.frameId).toBe(0x8000_0001);
+
         expect(() =>
             encodeDhwaPacket(
                 {

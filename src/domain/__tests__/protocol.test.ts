@@ -1147,5 +1147,44 @@ describe('parseCommand', () => {
             ok: false,
             requestId: 'start-bad-app'
         });
+
+        // Exact boundary caps are accepted cleanly.
+        expect(
+            parseCommand({
+                app: null,
+                hintMs: 1000,
+                mode: 'webcodecs-dc',
+                type: 'STREAM_START',
+                viewerCount: 1
+            })
+        ).toMatchObject({
+            command: { app: null, hintMs: 1000, viewerCount: 1 },
+            ok: true
+        });
+        expect(
+            parseCommand({
+                kind: 'controller',
+                label: `${'a'.repeat(31)}  b`,
+                type: 'STREAM_NOTICE'
+            })
+        ).toMatchObject({
+            command: { label: 'a'.repeat(31) },
+            ok: true
+        });
+        expect(
+            parseCommand({
+                sdp: 's'.repeat(65_536),
+                sessionId: 's-1',
+                type: 'STREAM_ANSWER'
+            })
+        ).toMatchObject({ ok: true });
+        expect(
+            parseCommand({
+                candidate: 'c'.repeat(2048),
+                sdpMid: 'm'.repeat(64),
+                sessionId: 's-1',
+                type: 'STREAM_ICE'
+            })
+        ).toMatchObject({ ok: true });
     });
 });

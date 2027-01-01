@@ -9,12 +9,14 @@ import {
 describe('computeDeltaPerCount', () => {
     test('returns scaled per-item delta and rejects missing or non-monotonic inputs', () => {
         expect(computeDeltaPerCount(1.5, 1.0, 100, 50, 1000)).toBe(10);
+        expect(computeDeltaPerCount(10, 10, 5, 4, 1000)).toBe(0);
         expect(computeDeltaPerCount(2, 1, 5, 3)).toBe(0.5);
         expect(computeDeltaPerCount(null, 1, 2, 1, 1000)).toBeNull();
         expect(computeDeltaPerCount(1, null, 2, 1, 1000)).toBeNull();
         expect(computeDeltaPerCount(1, 0, null, 1, 1000)).toBeNull();
         expect(computeDeltaPerCount(1, 0, 2, null, 1000)).toBeNull();
         expect(computeDeltaPerCount(1, 0, 10, 10, 1000)).toBeNull();
+        expect(computeDeltaPerCount(1, 0, 9, 10, 1000)).toBeNull();
         expect(computeDeltaPerCount(0.5, 1.0, 20, 10, 1000)).toBeNull();
     });
 
@@ -590,6 +592,136 @@ describe('extractWebRtcStats', () => {
             ).rttMs
         ).toBeNull();
     });
+
+    test('prefers transport.selectedCandidatePairId over succeeded pairs, rejects NaN/empty strings and extracts audio without media-playout', () => {
+        const selectedWins = extractWebRtcStats(
+            new Map<string, unknown>([
+                [
+                    'pair-other',
+                    {
+                        currentRoundTripTime: 0.05,
+                        nominated: true,
+                        state: 'succeeded',
+                        type: 'candidate-pair'
+                    }
+                ],
+                [
+                    'pair-selected',
+                    {
+                        currentRoundTripTime: 0.007,
+                        nominated: false,
+                        state: 'in-progress',
+                        type: 'candidate-pair'
+                    }
+                ],
+                [
+                    'transport-1',
+                    {
+                        selectedCandidatePairId: 'pair-selected',
+                        type: 'transport'
+                    }
+                ],
+                ['codec-empty', { mimeType: '', type: 'codec' }],
+                [
+                    'v-in',
+                    {
+                        codecId: 'codec-empty',
+                        frameWidth: Number.NaN,
+                        kind: 'video',
+                        type: 'inbound-rtp'
+                    }
+                ]
+            ]),
+            null,
+            1000
+        );
+
+        expect(selectedWins.rttMs).toBe(7);
+        expect(selectedWins.codec).toBeNull();
+        expect(selectedWins.frameWidth).toBeNull();
+
+        // Nominated candidate-pair wins over succeeded regardless of iteration order.
+        const nominatedFirst = extractWebRtcStats(
+            new Map<string, unknown>([
+                [
+                    'p1',
+                    {
+                        currentRoundTripTime: 0.003,
+                        nominated: true,
+                        state: 'in-progress',
+                        type: 'candidate-pair'
+                    }
+                ],
+                [
+                    'p2',
+                    {
+                        currentRoundTripTime: 0.009,
+                        nominated: false,
+                        state: 'succeeded',
+                        type: 'candidate-pair'
+                    }
+                ]
+            ]),
+            null,
+            1000
+        );
+
+        expect(nominatedFirst.rttMs).toBe(3);
+
+        // Inbound-rtp audio without media-playout still extracts jitter-buffer deltas.
+        const aud1 = extractWebRtcStats(
+            new Map<string, unknown>([
+                [
+                    'a-in',
+                    {
+                        jitterBufferDelay: 0.1,
+                        jitterBufferEmittedCount: 10,
+                        kind: 'audio',
+                        type: 'inbound-rtp'
+                    }
+                ]
+            ]),
+            null,
+            1000
+        );
+        const aud2 = extractWebRtcStats(
+            new Map<string, unknown>([
+                [
+                    'a-in',
+                    {
+                        jitterBufferDelay: 0.3,
+                        jitterBufferEmittedCount: 20,
+                        kind: 'audio',
+                        type: 'inbound-rtp'
+                    }
+                ]
+            ]),
+            aud1.cursor,
+            2000
+        );
+
+        expect(aud2.audioJbDelayMs).toBe(20);
+        expect(aud2.audioPlayoutDelayMs).toBeNull();
+
+        // Same count with rolled-back total resets cumulative rate to null.
+        const audRollback = extractWebRtcStats(
+            new Map<string, unknown>([
+                [
+                    'a-in',
+                    {
+                        jitterBufferDelay: 0.2,
+                        jitterBufferEmittedCount: 20,
+                        kind: 'audio',
+                        type: 'inbound-rtp'
+                    }
+                ]
+            ]),
+            aud2.cursor,
+            3000
+        );
+
+        expect(audRollback.audioJbDelayMs).toBeNull();
+    });
 });
 
 describe('parseMetaChannelMessage', () => {
@@ -621,6 +753,20 @@ describe('parseMetaChannelMessage', () => {
         ).toEqual({
             drawMs: 100.5,
             rtpTs: null,
+            t: 'frame'
+        });
+
+        expect(
+            parseMetaChannelMessage(
+                JSON.stringify({
+                    drawMs: 100.5,
+                    rtpTs: 0x8000_0001,
+                    t: 'frame'
+                })
+            )
+        ).toEqual({
+            drawMs: 100.5,
+            rtpTs: 0x8000_0001,
             t: 'frame'
         });
 
@@ -667,5 +813,21 @@ describe('createMetaFrameTable', () => {
         table.record(60.0, 93_000);
         expect(table.matchDrawMs(90_000)).toBeNull();
         expect(table.matchDrawMs(93_000)).toBe(60.0);
+
+        // Unsigned 32-bit RTP timestamps with bit 31 set match cleanly.
+        table.record(75.0, 0x8000_0001);
+        expect(table.matchDrawMs(0x8000_0001)).toBe(75.0);
+        expect(table.matchDrawMs(Number.POSITIVE_INFINITY)).toBeNull();
+
+        // Search window is strictly bounded to the 64 most recent entries.
+        const large = createMetaFrameTable(80);
+
+        for (let idx = 1; idx <= 70; idx += 1) {
+            large.record(idx * 10, idx);
+        }
+
+        expect(large.matchDrawMs(7)).toBe(70);
+        expect(large.matchDrawMs(6)).toBeNull();
+        expect(large.matchDrawMs(70)).toBe(700);
     });
 });

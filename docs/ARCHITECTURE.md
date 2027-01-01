@@ -221,14 +221,16 @@ tsconfig.node.json           # Node ES2021 check for e2e/, tools/ and Vite/Vites
 vitest.tools.config.ts       # Unit tests of tools/, with the same coverage thresholds as src/
 docs/
 ├── ARCHITECTURE.md          # Module boundaries, data flows and runtime invariants
+├── TEST_MAP.md              # Generated layer/unit/suite/floor and hot-path verification map
 ├── WEBCODECS_DC.md          # For whoever writes a webcodecs-dc sender: channels, messages byte by byte, duties, an example
 ├── dish-icon.svg            # Cast application icon source (vector)
 └── dish-icon-512.png        # 512x512 Cast Developer Console icon
 scripts/
 ├── check-bundle-budget.mjs  # Fast post-build verifier for gzip budgets, HTML preconnect/script ordering and chunk isolation
-├── check_no_suppressions.py # Zero-suppression gate (lint/type/coverage ignores, `as any`, `as unknown as`)
+├── check_no_suppressions.py # Zero-suppression gate (lint/type/coverage/mutation ignores, `as any`, `as unknown as`)
 ├── check_version_consistency.py # CHANGELOG.md, package.json and release tag checks
-├── requirements-lint.txt    # Hash-pinned ruff and mypy for the helper-script lint
+├── generate-test-map.mjs    # Generates and checks freshness of docs/TEST_MAP.md
+├── requirements-lint.txt    # Hash-pinned ruff, mypy, coverage and pyyaml for helper-script lint and tests
 └── ci-local.sh              # Local mirror of the CI gates
 src/
 ├── main.ts                  # Receiver composition root: CAF adapter, screen, lazy probe/stream imports, timers, pagehide
@@ -355,7 +357,9 @@ tools/
 │   ├── htmlDoc.ts           # Detached happy-dom HTML parsing and serialization helpers for build checks
 │   ├── inlineDynamicFacades.ts # Build plugin: folds 1-line dynamic-entry re-export facades into their target chunks
 │   ├── mangleAllowlist.ts   # Allowlisted chunk-local private property names for OXC property mangling
-│   └── plugins.ts           # Vite plugins (dev CSP relaxation, token pruning, notices, preload stripping, property mangling, LightningCSS cleanup)
+│   ├── plugins.ts           # Vite plugins (dev CSP relaxation, token pruning, notices, preload stripping, property mangling, LightningCSS cleanup)
+│   ├── testMap.ts           # Static AST test enumerator and docs/TEST_MAP.md freshness verifier
+│   └── testMapRender.ts     # Prettier-aligned Markdown renderer for docs/TEST_MAP.md
 ├── design-tokens/
 │   └── pruneTokens.ts       # Build step: keeps the custom properties of dish-tokens.css that screen.css uses
 ├── notices/

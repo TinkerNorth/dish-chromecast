@@ -22,8 +22,11 @@ DEFAULT_TARGETS = (
     Path("vite.config.ts"),
     Path("vitest.config.ts"),
     Path("vitest.tools.config.ts"),
+    Path("vitest.tools.mutation.config.ts"),
     Path("playwright.config.ts"),
     Path("eslint.config.mjs"),
+    Path("stryker.config.mjs"),
+    Path("stryker.tools.config.mjs"),
 )
 
 SCAN_EXTENSIONS = frozenset(
@@ -67,6 +70,7 @@ FORBIDDEN_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("v8 ignore", re.compile(r"\bv8\s+ignore\b")),
     ("c8 ignore", re.compile(r"\bc8\s+ignore\b")),
     ("istanbul ignore", re.compile(r"\bistanbul\s+ignore\b")),
+    ("Stryker disable", re.compile(r"\bstryker\s+disable\b", re.IGNORECASE)),
     ("@ts-expect-error", re.compile(r"@ts-expect-error")),
     ("@ts-ignore", re.compile(r"@ts-ignore")),
     ("@ts-nocheck", re.compile(r"@ts-nocheck")),

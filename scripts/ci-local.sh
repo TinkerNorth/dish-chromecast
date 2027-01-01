@@ -38,8 +38,19 @@ python3 scripts/check_no_suppressions.py
 step "Version and CHANGELOG consistency check"
 python3 scripts/check_version_consistency.py
 
-step "Python helper script unit tests"
-python3 -m unittest discover -s scripts -p '*_test.py'
+step "Python helper script unit tests with >=95% branch coverage"
+if python3 -m coverage --version >/dev/null 2>&1; then
+  python3 -m coverage run --branch --include='scripts/*.py' --omit='scripts/*_test.py' -m unittest discover -s scripts -p '*_test.py'
+  python3 -m coverage report -m --fail-under=95
+elif [ "$allow_missing" -eq 1 ]; then
+  echo "WARNING: coverage is not installed; running unittest without branch coverage (--allow-missing)."
+  python3 -m unittest discover -s scripts -p '*_test.py'
+else
+  echo "ERROR: coverage is not installed. Run:" >&2
+  echo "  python3 -m pip install --only-binary :all: --require-hashes -r scripts/requirements-lint.txt" >&2
+  echo "or pass --allow-missing." >&2
+  exit 1
+fi
 
 step "Shellcheck helper scripts and git hook"
 if command -v shellcheck >/dev/null 2>&1; then
@@ -53,9 +64,9 @@ fi
 
 step "Ruff and mypy --strict for Python helper scripts"
 if python3 -m ruff --version >/dev/null 2>&1 && python3 -m mypy --version >/dev/null 2>&1; then
-  python3 -m ruff check scripts/check_*.py
-  python3 -m ruff format --check scripts/check_*.py
-  MYPYPATH=scripts python3 -m mypy --strict --explicit-package-bases scripts/check_*.py
+  python3 -m ruff check scripts/check_*.py scripts/security_allowlist_test.py
+  python3 -m ruff format --check scripts/check_*.py scripts/security_allowlist_test.py
+  MYPYPATH=scripts python3 -m mypy --strict --explicit-package-bases scripts/check_*.py scripts/security_allowlist_test.py
 elif [ "$allow_missing" -eq 1 ]; then
   echo "WARNING: ruff or mypy is not installed; skipping Python lint (--allow-missing)."
 else
@@ -85,6 +96,9 @@ npm run build
 
 step "Bundle gzip budget and isolation check"
 npm run check:bundle
+
+step "Generated docs/TEST_MAP.md freshness check"
+npm run check:test-map
 
 if [ "$quick" -eq 1 ]; then
   echo ""

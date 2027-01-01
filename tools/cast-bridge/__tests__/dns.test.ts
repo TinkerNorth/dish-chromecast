@@ -5,6 +5,7 @@ import {
     encodeName,
     encodeSrvData,
     encodeTxtData,
+    isDnsResponse,
     parseDnsQuery,
     sameName
 } from '../dns.ts';
@@ -105,10 +106,17 @@ describe('mDNS packets', () => {
     test.each([
         ['a short header', '0000'],
         ['a response', '000084000001000000000000'.concat('00000c0001')],
+        [
+            'a response with only the QR bit set',
+            '000080000001000000000000'.concat('00000c0001')
+        ],
         ['a question that is not there', '000000000001000000000000'],
         ['a question cut short', '000000000001000000000000'.concat('00000c')],
         ['a label that runs out', '000000000001000000000000'.concat('0561')],
-        ['a reserved label type', '000000000001000000000000'.concat('4000')],
+        [
+            'a reserved label type with trailing question bytes',
+            '000000000001000000000000'.concat('4000000c0001')
+        ],
         ['a pointer cut short', '000000000001000000000000'.concat('c0')],
         [
             'a pointer to itself',
@@ -116,6 +124,82 @@ describe('mDNS packets', () => {
         ]
     ])('refuses %s', (_case, hex) => {
         expect(parseDnsQuery(Buffer.from(hex, 'hex'))).toBeNull();
+    });
+
+    test('handles exact header/packet size, pointer jump, QU bit, BOM and response-bit boundaries', () => {
+        // Exact 12-byte query with 0 questions is accepted.
+        expect(parseDnsQuery(Buffer.alloc(12))).toEqual({
+            id: 0,
+            questions: []
+        });
+
+        // Exact 9000-byte packet is accepted; 9001-byte packet is refused.
+        const maxPacket = Buffer.alloc(9000);
+
+        maxPacket.writeUInt16BE(5, 0);
+        expect(parseDnsQuery(maxPacket)).toEqual({ id: 5, questions: [] });
+        expect(parseDnsQuery(Buffer.alloc(9001))).toBeNull();
+
+        // Exact 0x8000 class field marks unicast true.
+        const exactQu = Buffer.from(
+            '000100000001000000000000016100000c8000',
+            'hex'
+        );
+
+        expect(parseDnsQuery(exactQu)?.questions[0]?.unicast).toBe(true);
+
+        // Exact 0x80 response bit in header byte 2 is detected by isDnsResponse.
+        expect(isDnsResponse(Uint8Array.of(0, 0, 0x80))).toBe(true);
+        expect(isDnsResponse(Uint8Array.of(0, 0, 0x7f))).toBe(false);
+
+        // UTF-8 BOM in a label is preserved (ignoreBOM: true) so roundtrip matches bytes.
+        const bomQuery = Buffer.from(
+            '00020000000100000000000004efbbbf6100000c0001',
+            'hex'
+        );
+
+        expect(parseDnsQuery(bomQuery)?.questions[0]?.name).toEqual([
+            '\ufeffa'
+        ]);
+
+        // Pointer chain of exact 16 jumps (including a pointer at the very last 2 bytes) succeeds;
+        // 17 jumps fails.
+        const buildJumpPacket = (jumps: number): Buffer => {
+            const head = Buffer.alloc(12);
+
+            head.writeUInt16BE(1, 4);
+
+            // Question starts at offset 12: pointer to chain start (offset 18), followed by type+class.
+            const question = Buffer.from([0xc0, 18, 0, 12, 0, 1]);
+            // Offset 18..18+2*(jumps-1)-1: chain pointers, ending at terminating label `01 61 00` or final pointer at packet end.
+            // Place the label right after question (offset 18: `01 61 00`), then chain backwards so the final hop sits at the last 2 bytes!
+            const labelOffset = 18;
+            const label = Buffer.from([1, 0x61, 0]);
+            const chainStart = labelOffset + label.byteLength;
+            const hops: Buffer[] = [];
+
+            for (let idx = 0; idx < jumps - 1; idx += 1) {
+                const target =
+                    idx === jumps - 2
+                        ? labelOffset
+                        : chainStart + (idx + 1) * 2;
+
+                hops.push(Buffer.from([0xc0 | (target >> 8), target & 0xff]));
+            }
+
+            // Rewrite question's initial pointer (jump #1) to point at chainStart (or labelOffset if jumps === 1).
+            const firstTarget = jumps === 1 ? labelOffset : chainStart;
+
+            question[0] = 0xc0 | (firstTarget >> 8);
+            question[1] = firstTarget & 0xff;
+
+            return Buffer.concat([head, question, label, ...hops]);
+        };
+
+        expect(parseDnsQuery(buildJumpPacket(16))?.questions[0]?.name).toEqual([
+            'a'
+        ]);
+        expect(parseDnsQuery(buildJumpPacket(17))).toBeNull();
     });
 
     test('drops a question whose name is not text, and keeps the others', () => {

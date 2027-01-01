@@ -9,11 +9,15 @@ tags
 __pycache__/
 *.pyc
 .pytest_cache/
+.coverage
+htmlcov/
 
 # npm/yarn
 node_modules
 dist
 coverage
+reports
+.stryker-tmp
 test-results
 playwright-report
 yarn-error.log

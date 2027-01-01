@@ -481,6 +481,37 @@ describe('createFrameReassembler', () => {
         expect(skipped?.frameId).toBe(31);
         expect(skipped?.payload.byteLength).toBe(0);
     });
+
+    test('distinguishes concurrent frames by frameId+flags, clears stale pending on single-chunk release, and enforces exact arriving-keyframe window', () => {
+        const reassembler = createFrameReassembler(8, 80);
+
+        // Two incomplete frames with same frameId and different flags do not collide in pending map.
+        expect(reassembler.push(chunk(10, [0, 2], 0), 100)).toBeNull();
+        expect(
+            reassembler.push(chunk(10, [0, 2], DHWC_FLAG.KEY), 100)
+        ).toBeNull();
+
+        // Exact 250 ms arriving-keyframe boundary: 350 is arriving, 351 is not.
+        expect(reassembler.isKeyframeArriving(null, 350)).toBe(true);
+        expect(reassembler.isKeyframeArriving(null, 351)).toBe(false);
+
+        // Single-chunk frame parked behind incomplete frame 10 releases zero-copy payload on takeNext.
+        const parkedSingle = chunk(11, [0, 1], 0);
+
+        expect(reassembler.push(parkedSingle, 110)).toBeNull();
+        expect(reassembler.push(chunk(10, [1, 2], 0), 120)?.frameId).toBe(10);
+
+        const nextSingle = reassembler.takeNext();
+
+        expect(nextSingle?.frameId).toBe(11);
+        expect(nextSingle?.payload).toBe(parkedSingle.payload);
+
+        // Single-chunk keyframe for the same (frameId, flags) clears any stale pending entry.
+        expect(
+            reassembler.push(chunk(10, [0, 1], DHWC_FLAG.KEY), 130)?.frameId
+        ).toBe(10);
+        expect(reassembler.isKeyframeArriving(null, 130)).toBe(false);
+    });
 });
 
 describe('createKeyframeRequestGate', () => {

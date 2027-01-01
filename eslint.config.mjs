@@ -162,6 +162,8 @@ export default [
         ignores: [
             'dist/**',
             'coverage/**',
+            'reports/**',
+            '.stryker-tmp/**',
             'test-results/**',
             'playwright-report/**'
         ]
@@ -190,7 +192,7 @@ export default [
         }
     },
     {
-        files: ['eslint.config.mjs', 'scripts/*.mjs'],
+        files: ['eslint.config.mjs', 'scripts/*.mjs', 'stryker*.config.mjs'],
         ...tsConfigs.disableTypeChecked,
         languageOptions: {
             globals: globals.node

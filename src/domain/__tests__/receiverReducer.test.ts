@@ -744,6 +744,54 @@ describe('receiver machine: commands', () => {
             });
         }
     });
+
+    test('clears launchApp on idle STREAM_STOP and only on owner or last-sender disconnect', () => {
+        const app = Object.freeze({
+            artDataUrl: null,
+            badge: 'PC',
+            subtitle: null,
+            title: 'Game'
+        });
+        const prepared = run(readyState(), [
+            received('s1', { app, requestId: 'p1', type: 'APP_PREPARE' })
+        ]).state;
+
+        // Idle STREAM_STOP clears prepared launchApp; when already null, state identity is unchanged.
+        const stoppedWithApp = reduceReceiver(
+            prepared,
+            received('s1', { requestId: 'st1', type: 'STREAM_STOP' })
+        );
+
+        expect(stoppedWithApp.state.launchApp).toBeNull();
+        expect(stoppedWithApp.state.pcName).toBeNull();
+
+        const idle = readyState();
+        const stoppedIdle = reduceReceiver(
+            idle,
+            received('s1', { requestId: 'st2', type: 'STREAM_STOP' })
+        );
+
+        expect(stoppedIdle.state).toBe(idle);
+
+        // Non-owner disconnect with remaining senders keeps launchApp; owner disconnect clears it.
+        const otherLeft = reduceReceiver(prepared, {
+            reason: 'requested',
+            remainingSenders: 1,
+            senderId: 's2',
+            type: 'SenderDisconnected'
+        });
+
+        expect(otherLeft.state.launchApp).toEqual(app);
+
+        const ownerLeft = reduceReceiver(prepared, {
+            reason: 'requested',
+            remainingSenders: 1,
+            senderId: 's1',
+            type: 'SenderDisconnected'
+        });
+
+        expect(ownerLeft.state.launchApp).toBeNull();
+    });
 });
 
 describe('receiver machine: totality', () => {

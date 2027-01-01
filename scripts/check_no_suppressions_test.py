@@ -27,6 +27,7 @@ class CheckNoSuppressionsTest(unittest.TestCase):
         (tmp / "clean.ts").write_text(
             "export const answer: number = 42;\n"
             "// The receiver has any number of probes.\n"
+            "// Stryker runs mutation tests on pure domain modules.\n"
             "const label = 'as anything';\n"
             "/* eslint no-console: 'error' */\n",
             encoding="utf-8",
@@ -153,6 +154,8 @@ class CheckNoSuppressionsTest(unittest.TestCase):
             "/* v8 ignore next */\n"
             "/* c8 ignore start */\n"
             "/* istanbul ignore else */\n"
+            "// Stryker disable next-line ArithmeticOperator\n"
+            "/* stryker disable all */\n"
             "const token = 'demo'; // gitleaks:allow\n",
             encoding="utf-8",
         )
@@ -163,7 +166,9 @@ class CheckNoSuppressionsTest(unittest.TestCase):
                 f"{bad_cjs}:1: forbidden suppression 'v8 ignore'",
                 f"{bad_cjs}:2: forbidden suppression 'c8 ignore'",
                 f"{bad_cjs}:3: forbidden suppression 'istanbul ignore'",
-                f"{bad_cjs}:4: forbidden suppression 'gitleaks:allow'",
+                f"{bad_cjs}:4: forbidden suppression 'Stryker disable'",
+                f"{bad_cjs}:5: forbidden suppression 'Stryker disable'",
+                f"{bad_cjs}:6: forbidden suppression 'gitleaks:allow'",
             ],
         )
 
