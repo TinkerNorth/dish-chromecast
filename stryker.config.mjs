@@ -8,6 +8,8 @@ export default {
     mutate: [
         'src/domain/**/*.ts',
         '!src/domain/**/__tests__/**',
+        // Exclude localized UI copy tables (noisy string-literal mutants);
+        // words.ts language matching (chooseScreenWords) is covered by words.test.ts at 100% V8.
         '!src/domain/words.ts',
         '!src/domain/streamWords.ts'
     ],

@@ -146,11 +146,23 @@ describe('monotonicTimestamp property laws', () => {
                 fc.double({ max: 10_000, min: 0.001, noNaN: true }),
                 (baseMs, deltaMs) => {
                     const anchor = createMonotonicTimestampAnchor();
-
-                    expect(anchor.next(baseMs, 16_667)).toBe(0);
-                    expect(anchor.next(baseMs + deltaMs, 16_667)).toBe(
-                        Math.max(1, Math.round(deltaMs * 1000))
+                    const nextMs = baseMs + deltaMs;
+                    const expectedUs = Math.max(
+                        1,
+                        Math.round((nextMs - baseMs) * 1000)
                     );
+                    const actualUs = anchor.next(baseMs, 16_667);
+
+                    expect(actualUs).toBe(0);
+
+                    const nextUs = anchor.next(nextMs, 16_667);
+
+                    expect(nextUs).toBe(expectedUs);
+                    expect(
+                        Math.abs(
+                            nextUs - Math.max(1, Math.round(deltaMs * 1000))
+                        )
+                    ).toBeLessThanOrEqual(1);
                 }
             ),
             FC_OPTS

@@ -70,7 +70,12 @@ FORBIDDEN_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("v8 ignore", re.compile(r"\bv8\s+ignore\b")),
     ("c8 ignore", re.compile(r"\bc8\s+ignore\b")),
     ("istanbul ignore", re.compile(r"\bistanbul\s+ignore\b")),
+    ("node:coverage", re.compile(r"\bnode:coverage\b", re.IGNORECASE)),
     ("Stryker disable", re.compile(r"\bstryker\s+disable\b", re.IGNORECASE)),
+    (
+        "pragma: no cover/branch",
+        re.compile(r"\bpragma:\s*no\s*(?:cover|branch)\b", re.IGNORECASE),
+    ),
     ("@ts-expect-error", re.compile(r"@ts-expect-error")),
     ("@ts-ignore", re.compile(r"@ts-ignore")),
     ("@ts-nocheck", re.compile(r"@ts-nocheck")),

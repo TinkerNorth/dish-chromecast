@@ -28,12 +28,13 @@ class CheckNoSuppressionsTest(unittest.TestCase):
             "export const answer: number = 42;\n"
             "// The receiver has any number of probes.\n"
             "// Stryker runs mutation tests on pure domain modules.\n"
+            "// Node coverage runs via Vitest V8.\n"
             "const label = 'as anything';\n"
             "/* eslint no-console: 'error' */\n",
             encoding="utf-8",
         )
         (tmp / "clean.py").write_text(
-            "noqa_var = 'safe'\ndef answer() -> int:\n    return 42\n",
+            "noqa_var = 'safe'\n# pragma: strict\ndef answer() -> int:\n    return 42\n",
             encoding="utf-8",
         )
         (tmp / "clean.html").write_text(
@@ -154,6 +155,8 @@ class CheckNoSuppressionsTest(unittest.TestCase):
             "/* v8 ignore next */\n"
             "/* c8 ignore start */\n"
             "/* istanbul ignore else */\n"
+            "/* node:coverage ignore next */\n"
+            "/* node:coverage disable */\n"
             "// Stryker disable next-line ArithmeticOperator\n"
             "/* stryker disable all */\n"
             "const token = 'demo'; // gitleaks:allow\n",
@@ -166,9 +169,11 @@ class CheckNoSuppressionsTest(unittest.TestCase):
                 f"{bad_cjs}:1: forbidden suppression 'v8 ignore'",
                 f"{bad_cjs}:2: forbidden suppression 'c8 ignore'",
                 f"{bad_cjs}:3: forbidden suppression 'istanbul ignore'",
-                f"{bad_cjs}:4: forbidden suppression 'Stryker disable'",
-                f"{bad_cjs}:5: forbidden suppression 'Stryker disable'",
-                f"{bad_cjs}:6: forbidden suppression 'gitleaks:allow'",
+                f"{bad_cjs}:4: forbidden suppression 'node:coverage'",
+                f"{bad_cjs}:5: forbidden suppression 'node:coverage'",
+                f"{bad_cjs}:6: forbidden suppression 'Stryker disable'",
+                f"{bad_cjs}:7: forbidden suppression 'Stryker disable'",
+                f"{bad_cjs}:8: forbidden suppression 'gitleaks:allow'",
             ],
         )
 
@@ -181,7 +186,10 @@ class CheckNoSuppressionsTest(unittest.TestCase):
             "a: int = 'oops'  # type: ignore[assignment]\n"
             "b: int = 'oops'  # pyright: ignore[reportAssignmentType]\n"
             "# mypy: ignore-errors\n"
-            "# mypy: disable-error-code=assignment\n",
+            "# mypy: disable-error-code=assignment\n"
+            "if False:  # pragma: no cover\n"
+            "    pass  # pragma: no branch\n"
+            "x = 1  # PRAGMA: NOCOVER\n",
             encoding="utf-8",
         )
         bad_sh = tmp / "bad.sh"
@@ -204,13 +212,16 @@ class CheckNoSuppressionsTest(unittest.TestCase):
                 f"{bad_py}:4: forbidden suppression 'pyright: ignore'",
                 f"{bad_py}:5: forbidden suppression 'mypy: ignore-errors'",
                 f"{bad_py}:6: forbidden suppression 'mypy: disable-error-code'",
+                f"{bad_py}:7: forbidden suppression 'pragma: no cover/branch'",
+                f"{bad_py}:8: forbidden suppression 'pragma: no cover/branch'",
+                f"{bad_py}:9: forbidden suppression 'pragma: no cover/branch'",
                 f"{bad_sh}:2: forbidden suppression 'shellcheck disable'",
                 f"{workflow}:3: forbidden suppression 'shellcheck disable'",
             ],
         )
         exit_code, _, stderr = self._run_main([str(tmp)])
         self.assertEqual(exit_code, 1)
-        self.assertIn("found 8 forbidden suppression(s)", stderr)
+        self.assertIn("found 11 forbidden suppression(s)", stderr)
 
     def test_scans_additional_js_ts_extensions_and_skips_node_modules(self) -> None:
         tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))

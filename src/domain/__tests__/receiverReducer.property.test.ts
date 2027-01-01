@@ -49,6 +49,7 @@ interface MachineModel {
     readonly activeTimers: Set<TimerName>;
     castReadyFired: boolean;
     closed: boolean;
+    hasSession: boolean;
     maxGeneration: number;
     probeRunning: boolean;
 }
@@ -104,6 +105,7 @@ function stepAndAssert(
             expect(model.probeRunning).toBe(true);
             model.probeRunning = false;
         } else if (effect.type === 'StopApplication') {
+            expect(model.closed).toBe(false);
             model.closed = true;
         }
     }
@@ -112,7 +114,12 @@ function stepAndAssert(
         model.probeRunning = false;
     }
 
+    model.hasSession = state.session !== null;
     real.state = state;
+
+    if (model.closed) {
+        expect(state.lifecycle).toBe('stopped');
+    }
 
     // Probe invariants.
     expect(state.probeWaiters.length).toBeLessThanOrEqual(MAX_PROBE_WAITERS);
@@ -120,6 +127,10 @@ function stepAndAssert(
 
     // Session & failure mutual exclusion and timer invariants.
     if (state.lifecycle === 'stopped') {
+        if (event.type !== 'ShutdownRequested') {
+            expect(model.closed).toBe(true);
+        }
+
         expect(state.session).toBeNull();
         expect(state.cachedReport).toBeNull();
         expect(state.probe).toBe('idle');
@@ -191,7 +202,13 @@ class SystemEventCommand implements ReducerCommand {
 
     public check(model: Readonly<MachineModel>): boolean {
         if (this.event.type === 'CastReady') {
-            return !model.castReadyFired;
+            if (model.castReadyFired) {
+                return false;
+            }
+
+            if (model.hasSession && this.event.senders === 0) {
+                return false;
+            }
         }
 
         return true;
@@ -200,21 +217,16 @@ class SystemEventCommand implements ReducerCommand {
     public run(model: MachineModel, real: MachineReal): void {
         if (this.event.type === 'CastReady') {
             model.castReadyFired = true;
-
-            if (real.state.session !== null && this.event.senders === 0) {
-                stepAndAssert(model, real, {
-                    senders: 1,
-                    type: 'CastReady'
-                });
-
-                return;
-            }
         }
 
         stepAndAssert(model, real, this.event);
     }
 
     public toString(): string {
+        if (this.event.type === 'CastReady') {
+            return `Event(CastReady:${String(this.event.senders)})`;
+        }
+
         return `Event(${this.event.type})`;
     }
 }
@@ -282,22 +294,24 @@ class SenderCommand implements ReducerCommand {
     }
 }
 
-/** Dispatch a generation-stamped stream event (active or retired generation). */
+type GenerationTarget = 'current' | 'future' | 'past';
+
+/** Dispatch a generation-stamped stream event (active, retired past, or future generation). */
 class StreamWorkCommand implements ReducerCommand {
+    private readonly genTarget: GenerationTarget;
     private readonly health: StreamHealth;
     private readonly kind:
         'health' | 'rendering' | 'stall-timeout' | 'start-failed';
     private readonly unsupported: boolean;
-    private readonly useCurrentGen: boolean;
 
     public constructor(
         kind: 'health' | 'rendering' | 'stall-timeout' | 'start-failed',
-        useCurrentGen: boolean,
+        genTarget: GenerationTarget,
         health: StreamHealth,
         unsupported: boolean
     ) {
         this.kind = kind;
-        this.useCurrentGen = useCurrentGen;
+        this.genTarget = genTarget;
         this.health = health;
         this.unsupported = unsupported;
     }
@@ -308,9 +322,16 @@ class StreamWorkCommand implements ReducerCommand {
 
     public run(model: MachineModel, real: MachineReal): void {
         const prev = real.state;
-        const generation = this.useCurrentGen
-            ? prev.generation
-            : prev.generation + 100;
+        let generation: number;
+
+        if (this.genTarget === 'current') {
+            generation = prev.generation;
+        } else if (this.genTarget === 'past' && prev.generation > 0) {
+            generation = prev.generation - 1;
+        } else {
+            generation = prev.generation + 100;
+        }
+
         let event: ReceiverEvent;
 
         switch (this.kind) {
@@ -340,14 +361,14 @@ class StreamWorkCommand implements ReducerCommand {
 
         const effects = stepAndAssert(model, real, event);
 
-        if (prev.lifecycle !== 'stopped' && !this.useCurrentGen) {
+        if (prev.lifecycle !== 'stopped' && this.genTarget !== 'current') {
             expect(real.state).toBe(prev);
             expect(effects).toEqual([]);
         }
     }
 
     public toString(): string {
-        return `Work(${this.kind}, cur=${String(this.useCurrentGen)})`;
+        return `Work(${this.kind}, gen=${this.genTarget})`;
     }
 }
 
@@ -643,15 +664,19 @@ function receiverCommandsArb(): fc.Arbitrary<
                         | 'stall-timeout'
                         | 'start-failed'
                     >('rendering', 'health', 'stall-timeout', 'start-failed'),
-                    fc.boolean(),
+                    fc.constantFrom<GenerationTarget>(
+                        'current',
+                        'past',
+                        'future'
+                    ),
                     HEALTH_ARB,
                     fc.boolean()
                 )
                 .map(
-                    ([kind, useCurrentGen, health, unsupported]) =>
+                    ([kind, genTarget, health, unsupported]) =>
                         new StreamWorkCommand(
                             kind,
-                            useCurrentGen,
+                            genTarget,
                             health,
                             unsupported
                         )
@@ -677,6 +702,7 @@ describe('reduceReceiver stateful property model', () => {
                         activeTimers: new Set<TimerName>(),
                         castReadyFired: false,
                         closed: false,
+                        hasSession: false,
                         maxGeneration: 0,
                         probeRunning: false
                     },

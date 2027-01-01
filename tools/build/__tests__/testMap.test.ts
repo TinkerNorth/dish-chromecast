@@ -4,6 +4,7 @@ import { join, resolve } from 'node:path';
 import { afterEach, describe, expect, test } from 'vitest';
 import {
     buildTestMap,
+    compareAscii,
     countPyTests,
     countTsTests,
     formatMarkdownTable,
@@ -76,6 +77,25 @@ describe('testMap static counters and table formatter', () => {
                 'class T:\n    def test_one(self):\n        pass\n    def test_two_2(self):\n        pass\n'
             )
         ).toBe(2);
+    });
+
+    test('sorts strings deterministically by UTF-16 code unit independent of host locale', () => {
+        expect(compareAscii('a', 'b')).toBe(-1);
+        expect(compareAscii('b', 'a')).toBe(1);
+        expect(compareAscii('same', 'same')).toBe(0);
+        expect(
+            [
+                'tools/cast-bridge/htmlDoc.ts',
+                'tools/cast-bridge/chromeBrowser.ts',
+                'scripts/check_no_suppressions.py',
+                'scripts/check-bundle-budget.mjs'
+            ].sort(compareAscii)
+        ).toEqual([
+            'scripts/check-bundle-budget.mjs',
+            'scripts/check_no_suppressions.py',
+            'tools/cast-bridge/chromeBrowser.ts',
+            'tools/cast-bridge/htmlDoc.ts'
+        ]);
     });
 
     test('formats left- and right-aligned Markdown tables cleanly', () => {
@@ -182,8 +202,14 @@ describe('testMap repository enumeration and freshness verification', () => {
             'docs/TEST_MAP.md is stale; run npm run generate:test-map'
         ]);
 
-        // Write freshly generated map and verify zero errors.
+        // Write freshly generated map and verify zero errors (both LF and CRLF).
         writeFixture(root, 'docs/TEST_MAP.md', stale.markdown);
+        expect(verifyTestMap(root).errors).toEqual([]);
+        writeFixture(
+            root,
+            'docs/TEST_MAP.md',
+            stale.markdown.replace(/\n/gu, '\r\n')
+        );
         expect(verifyTestMap(root).errors).toEqual([]);
 
         // Also exercise Stryker config break threshold parsing.

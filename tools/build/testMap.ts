@@ -1,5 +1,5 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
-import { dirname, posix, resolve } from 'node:path';
+import { posix, resolve } from 'node:path';
 import {
     createSourceFile,
     forEachChild,
@@ -21,13 +21,14 @@ import {
     type SourceFile
 } from 'typescript';
 import {
+    compareAscii,
     formatMarkdownTable,
     renderTestMapMarkdown,
     type LayerSummary,
     type UnitRow
 } from './testMapRender.ts';
 
-export { formatMarkdownTable, type LayerSummary, type UnitRow };
+export { compareAscii, formatMarkdownTable, type LayerSummary, type UnitRow };
 
 export interface TestMapResult {
     readonly layers: readonly LayerSummary[];
@@ -157,7 +158,7 @@ function listFiles(
         }
     }
 
-    return found.sort((a, b) => a.localeCompare(b));
+    return found.sort(compareAscii);
 }
 
 /**
@@ -325,7 +326,9 @@ function resolveLocalModule(
     specifier: string,
     existing: ReadonlySet<string>
 ): string | null {
-    const base = posix.normalize(posix.join(dirname(fromFile), specifier));
+    const base = posix.normalize(
+        posix.join(posix.dirname(fromFile), specifier)
+    );
 
     if (existing.has(base)) {
         return base;
@@ -546,7 +549,7 @@ function collectTsLayer(
             (rel) => rel.endsWith('.ts') && !rel.includes('/__tests__/')
         ),
         ...(spec.extraUnits ?? []).filter((rel) => ctx.byPath.has(rel))
-    ].sort((a, b) => a.localeCompare(b));
+    ].sort(compareAscii);
     const layerDeps = new Map<string, readonly string[]>();
 
     for (const [path, info] of ctx.byPath) {
@@ -560,7 +563,7 @@ function collectTsLayer(
             (info) =>
                 info.path.startsWith(prefix) && info.path.endsWith('.test.ts')
         )
-        .sort((a, b) => a.path.localeCompare(b.path))
+        .sort((a, b) => compareAscii(a.path, b.path))
         .map((info) => ({
             ...info,
             reachable: reachableWithinLayer(info.imports, layerDeps)
@@ -593,7 +596,7 @@ function collectTsLayer(
                                   suite.path.endsWith('.property.test.ts')
                           )
                       ])
-                  ].sort((a, b) => a.path.localeCompare(b.path))
+                  ].sort((a, b) => compareAscii(a.path, b.path))
                 : directImporters;
         const matched =
             directMatched.length > 0
@@ -664,9 +667,7 @@ function collectScriptsLayer(repoRoot: string): {
     const units: UnitRow[] = [];
     const uncovered: string[] = [];
 
-    for (const script of [...pyScripts, ...mjsScripts].sort((a, b) =>
-        a.localeCompare(b)
-    )) {
+    for (const script of [...pyScripts, ...mjsScripts].sort(compareAscii)) {
         const stem = normalizedStem(script);
         const matched = pySuites.filter(
             (suite) => suite.stem === `${stem}_test`
@@ -739,7 +740,7 @@ export function buildTestMap(repoRoot: string): TestMapResult {
                 info.path.startsWith('src/__tests__/') &&
                 info.path.endsWith('.test.ts')
         )
-        .sort((a, b) => a.path.localeCompare(b.path));
+        .sort((a, b) => compareAscii(a.path, b.path));
 
     layerSummaries.push({
         floor: 'Architecture, CSP, CSS & docs contracts',
@@ -763,7 +764,7 @@ export function buildTestMap(repoRoot: string): TestMapResult {
             (info) =>
                 info.path.startsWith('e2e/') && info.path.endsWith('.spec.ts')
         )
-        .sort((a, b) => a.path.localeCompare(b.path));
+        .sort((a, b) => compareAscii(a.path, b.path));
 
     layerSummaries.push({
         floor: 'Real-Chromium dist/ E2E',
@@ -828,7 +829,10 @@ export function verifyTestMap(repoRoot: string): {
         errors.push(
             'docs/TEST_MAP.md does not exist; run npm run generate:test-map'
         );
-    } else if (readFileSync(mapPath, 'utf8') !== result.markdown) {
+    } else if (
+        readFileSync(mapPath, 'utf8').replace(/\r\n/gu, '\n') !==
+        result.markdown
+    ) {
         errors.push('docs/TEST_MAP.md is stale; run npm run generate:test-map');
     }
 

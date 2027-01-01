@@ -70,6 +70,20 @@ const HOT_PATH_ROWS: readonly (readonly string[])[] = Object.freeze([
 ]);
 
 /**
+ * Deterministic locale-independent UTF-16/ASCII code-unit string comparator.
+ * @param a - Left string.
+ * @param b - Right string.
+ * @returns -1, 0, or 1 in strict code-unit order.
+ */
+export function compareAscii(a: string, b: string): number {
+    if (a < b) {
+        return -1;
+    }
+
+    return a > b ? 1 : 0;
+}
+
+/**
  * Format a Prettier-aligned GitHub Flavored Markdown table.
  * @param headers - Column headings.
  * @param rows - Table body rows.
@@ -168,7 +182,7 @@ export function renderTestMapMarkdown(args: RenderTestMapInput): string {
     const exemptionTable = formatMarkdownTable(
         ['Unit', 'Reason'],
         Object.entries(args.exemptions)
-            .sort(([a], [b]) => a.localeCompare(b))
+            .sort(([a], [b]) => compareAscii(a, b))
             .map(([unit, reason]) => [`\`${unit}\``, reason])
     );
     const hotPathTable = formatMarkdownTable(
