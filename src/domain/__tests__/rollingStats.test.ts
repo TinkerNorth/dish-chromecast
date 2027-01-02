@@ -68,14 +68,15 @@ describe('computePercentiles and createSampleWindow', () => {
         win.push(20);
         win.push(30);
         win.push(40);
+        win.push(50);
 
         expect(win.percentiles()).toEqual({
             count: 3,
-            max: 40,
-            mean: 30,
-            min: 20,
-            p50: 30,
-            p95: 30
+            max: 50,
+            mean: 40,
+            min: 30,
+            p50: 40,
+            p95: 40
         });
     });
 });
@@ -122,6 +123,18 @@ describe('createFpsWindow', () => {
 
         // Stalling beyond the window clears stale timestamps and returns null.
         expect(win.fps(10_000)).toBeNull();
+
+        // A sample sitting on the exact cutoff edge (nowMs - windowMs) is retained.
+        win.reset();
+        win.push(1000);
+        win.push(2000);
+        expect(win.fps(2000)).toBe(1);
+
+        // Non-positive span (backward timestamps) returns null.
+        win.reset();
+        win.push(2000);
+        win.push(1500);
+        expect(win.fps()).toBeNull();
     });
 
     test('stays bounded under a 10,000-push same-millisecond burst and recovers to 60 fps', () => {

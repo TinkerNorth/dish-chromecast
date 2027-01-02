@@ -12,6 +12,7 @@
         "vite.config.ts",
         "vitest.config.ts",
         "vitest.tools.config.ts",
+        "vitest.tools.mutation.config.ts",
         "playwright.config.ts"
     ]
 }

@@ -512,7 +512,9 @@ describe('CI workflow contracts', () => {
             'ruff format --check scripts/check_*.py',
             'mypy --strict --explicit-package-bases scripts/check_*.py',
             "unittest discover -s scripts -p '*_test.py'",
-            'scripts/check_no_suppressions.py'
+            'coverage report -m --fail-under=95',
+            'scripts/check_no_suppressions.py',
+            'npm run check:test-map'
         ];
 
         for (const gate of sharedGates) {

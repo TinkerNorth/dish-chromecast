@@ -85,6 +85,7 @@ describe('parseLaunchApp', () => {
             'data:image/svg+xml;base64,PHN2Zz4=',
             'data:image/gif;base64,R0lGODlh',
             'data:image/png;base64,bad!chars',
+            'prefix data:image/png;base64,iVBORw0KGgo=',
             'javascript:alert(1)'
         ]) {
             expect(parseLaunchApp({ artDataUrl: badArt, title: 'Game' })).toBe(
@@ -122,6 +123,20 @@ describe('parseLaunchApp', () => {
                 'invalid app.badge'
             );
         }
+
+        // Exact maximum text lengths are accepted.
+        expect(
+            parseLaunchApp({
+                badge: 'c'.repeat(32),
+                subtitle: 'b'.repeat(96),
+                title: 'a'.repeat(120)
+            })
+        ).toEqual({
+            artDataUrl: null,
+            badge: 'c'.repeat(32),
+            subtitle: 'b'.repeat(96),
+            title: 'a'.repeat(120)
+        });
     });
 
     test('strips ASCII control characters and bidi overrides from text fields', () => {

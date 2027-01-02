@@ -36,6 +36,16 @@ describe('buildOpusHead', () => {
         );
 
         expect(view.getUint32(12, true)).toBe(44_100);
+
+        const highBit = buildOpusHead(OPUS_SURROUND_5_1, 0x8000_0001);
+
+        expect(
+            new DataView(
+                highBit.buffer,
+                highBit.byteOffset,
+                highBit.byteLength
+            ).getUint32(12, true)
+        ).toBe(0x8000_0001);
     });
 
     test('returns a fresh buffer on every call', () => {

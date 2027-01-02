@@ -378,6 +378,7 @@ describe('receiver view: the screen without a picture', () => {
         }
 
         expect(deriveNoticeText(readyState(), EN_STREAM)).toBe('');
+        expect(deriveNoticeText(startingState(), EN_STREAM)).toBe('');
         expect(deriveNoticeText(liveState(), null)).toBe('');
     });
 });
@@ -460,10 +461,45 @@ describe('receiver view: the status senders are told', () => {
         const live = deriveStatus(liveState());
 
         expect(sameStatus(null, live)).toBe(false);
+        expect(
+            sameStatus(deriveStatus(readyState()), deriveStatus(readyState()))
+        ).toBe(true);
+        expect(sameStatus(deriveStatus(readyState()), live)).toBe(false);
         expect(sameStatus(live, deriveStatus(liveState()))).toBe(true);
         expect(sameStatus(live, deriveStatus(stalledState()))).toBe(false);
         expect(sameStatus(live, deriveStatus(startingState()))).toBe(false);
         expect(sameStatus(live, deriveStatus(readyState()))).toBe(false);
+        expect(
+            sameStatus(
+                live,
+                Object.freeze({
+                    ...live,
+                    stream: Object.freeze({
+                        captureStrategy: null,
+                        mode: 'webcodecs-dc',
+                        overlayMode: 'off',
+                        sessionId: 's-99',
+                        stage: 'live'
+                    })
+                })
+            )
+        ).toBe(false);
+        expect(
+            sameStatus(
+                live,
+                Object.freeze({
+                    ...live,
+                    stream: Object.freeze({
+                        captureStrategy: null,
+                        hdr10: true,
+                        mode: 'webcodecs-dc',
+                        overlayMode: 'off',
+                        sessionId: 's-1',
+                        stage: 'live'
+                    })
+                })
+            )
+        ).toBe(false);
         expect(
             sameStatus(live, deriveStatus(probeRunningOn(liveState())))
         ).toBe(true);

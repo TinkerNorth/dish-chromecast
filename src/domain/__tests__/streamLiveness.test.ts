@@ -104,6 +104,18 @@ describe('stream liveness monitor', () => {
                 [1, 1, 5_500]
             ])
         ).toEqual(['unchanged', 'stalled', 'resumed']);
+
+        // First observation at nowMs=0 with frames=0 does not treat frames as advancing from +1.
+        expect(
+            observeAll(
+                [
+                    [0, 0, 0],
+                    [0, 0, 4999],
+                    [0, 0, 5000]
+                ],
+                true
+            )
+        ).toEqual(['unchanged', 'unchanged', 'stalled']);
     });
 
     test('a clock that runs backwards or a counter that is not a number never raises a stall', () => {

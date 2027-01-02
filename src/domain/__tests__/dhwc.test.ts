@@ -196,6 +196,18 @@ describe('DHWC codec lookup', () => {
                 deriveDhwcCodecCandidates(
                     hevcSpec,
                     makeHvcc({
+                        compat: 0x0012_3400,
+                        constraints: [0x01, 0x00, 0x00, 0x00, 0x00, 0x00],
+                        level: 120,
+                        profileIdc: 1
+                    })
+                )[0]
+            ).toBe('hvc1.1.2C4800.L120.01');
+
+            expect(
+                deriveDhwcCodecCandidates(
+                    hevcSpec,
+                    makeHvcc({
                         compat: 0,
                         constraints: [],
                         level: 120,
@@ -346,6 +358,20 @@ describe('encodeDhwcChunk, decodeDhwcChunk and chunkDhwcFrame', () => {
         expect(decodedFromView?.hostDrawMs).toBe(1234.5);
         expect([...(decodedFromView?.payload ?? [])]).toEqual([1, 2, 3, 4, 5]);
         expect(decodedFromBuffer?.frameId).toBe(42);
+
+        const highBitId = encodeDhwcChunk(
+            {
+                chunkCount: 1,
+                chunkIdx: 0,
+                codec: DHWC_CODEC_ID.VP9,
+                flags: DHWC_FLAG.KEY,
+                frameId: 0x8000_0001,
+                hostDrawMs: 10
+            },
+            payload
+        );
+
+        expect(decodeDhwcChunk(highBitId)?.frameId).toBe(0x8000_0001);
     });
 
     test('rejects truncated, bad-magic, invalid-chunk-index, length-overflow and non-finite packets', () => {

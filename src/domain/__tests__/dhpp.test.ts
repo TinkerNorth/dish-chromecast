@@ -14,7 +14,7 @@ describe('DHPP clock packets and createClockSync', () => {
             clientT0Ms: 120.5,
             hostNowMs: 0,
             kind: DHPP_KIND_PING,
-            seq: 7
+            seq: 0x8000_0007
         });
 
         expect(ping.byteLength).toBe(DHPP_PACKET_BYTES);
@@ -23,7 +23,7 @@ describe('DHPP clock packets and createClockSync', () => {
             clientT0Ms: 120.5,
             hostNowMs: 0,
             kind: DHPP_KIND_PING,
-            seq: 7
+            seq: 0x8000_0007
         });
 
         const pong = encodeClockPacket({
@@ -114,6 +114,12 @@ describe('DHPP clock packets and createClockSync', () => {
 
         expect(fifthTie?.rttMs).toBe(15);
         expect(sync.hostToClientMs(1300)).toBe(407.5);
+
+        // Zero RTT sample is valid and beats any positive RTT.
+        const zeroRtt = sync.recordSample(600, 1500, 600);
+
+        expect(zeroRtt?.rttMs).toBe(0);
+        expect(sync.rttMinMs()).toBe(0);
     });
 
     test('counts every accepted sample for the life of the tracker past its window', () => {

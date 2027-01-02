@@ -34,43 +34,49 @@ A verified CycloneDX Software Bill of Materials (`dish-chromecast-<version>.cdx.
 
 `src/__tests__/architecture.test.ts` keeps this table in 1:1 agreement with `devDependencies`.
 
-| Package                             | Role                                              | License      |
-| ----------------------------------- | ------------------------------------------------- | ------------ |
-| `@eslint/js`                        | Core ESLint JavaScript rule presets               | MIT          |
-| `@playwright/test`                  | Real-Chromium end-to-end test runner              | Apache-2.0   |
-| `@types/chromecast-caf-receiver`    | TypeScript definitions for the Cast CAF v3 SDK    | MIT          |
-| `@types/node`                       | TypeScript definitions for Node.js APIs           | MIT          |
-| `@types/ws`                         | TypeScript definitions for the `ws` library       | MIT          |
-| `@vitest/coverage-v8`               | V8 code coverage provider for Vitest              | MIT          |
-| `eslint`                            | JavaScript and TypeScript static linter           | MIT          |
-| `eslint-config-prettier`            | Disables ESLint rules that conflict with Prettier | MIT          |
-| `eslint-import-resolver-typescript` | TypeScript path resolver for `import-x`           | ISC          |
-| `eslint-plugin-import-x`            | Import ordering, layer zones and cycle detection  | MIT          |
-| `eslint-plugin-jsdoc`               | JSDoc syntax and completeness enforcement         | BSD-3-Clause |
-| `eslint-plugin-prettier`            | Runs Prettier formatting checks inside ESLint     | MIT          |
-| `eslint-plugin-promise`             | Best-practice linting for Promises                | ISC          |
-| `globals`                           | Browser and ES global identifier sets for ESLint  | MIT          |
-| `happy-dom`                         | Lightweight DOM for unit tests                    | MIT          |
-| `postcss`                           | CSS parser and AST tooling for build and tests    | MIT          |
-| `prettier`                          | Opinionated code formatter                        | MIT          |
-| `stylelint`                         | CSS linter                                        | MIT          |
-| `stylelint-config-standard`         | Standard Stylelint rule set                       | MIT          |
-| `typescript`                        | Strict type checker                               | Apache-2.0   |
-| `typescript-eslint`                 | TypeScript parser and rules for ESLint            | MIT          |
-| `vite`                              | Production bundler and dev server                 | MIT          |
-| `vitest`                            | Unit test runner                                  | MIT          |
-| `ws`                                | RFC 6455 WebSocket server for the Cast bridge     | MIT          |
+| Package                               | Role                                                        | License      |
+| ------------------------------------- | ----------------------------------------------------------- | ------------ |
+| `@eslint/js`                          | Core ESLint JavaScript rule presets                         | MIT          |
+| `@playwright/test`                    | Real-Chromium end-to-end test runner                        | Apache-2.0   |
+| `@stryker-mutator/core`               | Mutation testing framework for pure domain and wire modules | Apache-2.0   |
+| `@stryker-mutator/typescript-checker` | TypeScript mutant pre-filtering for StrykerJS               | Apache-2.0   |
+| `@stryker-mutator/vitest-runner`      | Vitest per-test runner adapter for StrykerJS                | Apache-2.0   |
+| `@types/chromecast-caf-receiver`      | TypeScript definitions for the Cast CAF v3 SDK              | MIT          |
+| `@types/node`                         | TypeScript definitions for Node.js APIs                     | MIT          |
+| `@types/ws`                           | TypeScript definitions for the `ws` library                 | MIT          |
+| `@vitest/coverage-v8`                 | V8 code coverage provider for Vitest                        | MIT          |
+| `eslint`                              | JavaScript and TypeScript static linter                     | MIT          |
+| `eslint-config-prettier`              | Disables ESLint rules that conflict with Prettier           | MIT          |
+| `eslint-import-resolver-typescript`   | TypeScript path resolver for `import-x`                     | ISC          |
+| `eslint-plugin-import-x`              | Import ordering, layer zones and cycle detection            | MIT          |
+| `eslint-plugin-jsdoc`                 | JSDoc syntax and completeness enforcement                   | BSD-3-Clause |
+| `eslint-plugin-prettier`              | Runs Prettier formatting checks inside ESLint               | MIT          |
+| `eslint-plugin-promise`               | Best-practice linting for Promises                          | ISC          |
+| `fast-check`                          | Property-based and stateful model-checking test library     | MIT          |
+| `globals`                             | Browser and ES global identifier sets for ESLint            | MIT          |
+| `happy-dom`                           | Lightweight DOM for unit tests                              | MIT          |
+| `postcss`                             | CSS parser and AST tooling for build and tests              | MIT          |
+| `prettier`                            | Opinionated code formatter                                  | MIT          |
+| `stylelint`                           | CSS linter                                                  | MIT          |
+| `stylelint-config-standard`           | Standard Stylelint rule set                                 | MIT          |
+| `typescript`                          | Strict type checker                                         | Apache-2.0   |
+| `typescript-eslint`                   | TypeScript parser and rules for ESLint                      | MIT          |
+| `vite`                                | Production bundler and dev server                           | MIT          |
+| `vitest`                              | Unit test runner                                            | MIT          |
+| `ws`                                  | RFC 6455 WebSocket server for the Cast bridge               | MIT          |
 
 ### Python Helper-Script Lint Tools (`scripts/requirements-lint.txt`)
 
 Installed by CI with `pip --require-hashes`; never shipped.
 
-| Package             | Role                             | License |
-| ------------------- | -------------------------------- | ------- |
-| `ruff`              | Python linter and formatter      | MIT     |
-| `mypy`              | Static type checker (`--strict`) | MIT     |
-| `mypy-extensions`   | mypy runtime dependency          | MIT     |
-| `typing-extensions` | mypy runtime dependency          | PSF-2.0 |
-| `pathspec`          | mypy runtime dependency          | MPL-2.0 |
-| `librt`             | mypy compiled-runtime dependency | MIT     |
-| `ast-serialize`     | mypy compiled-runtime dependency | MIT     |
+| Package             | Role                                       | License    |
+| ------------------- | ------------------------------------------ | ---------- |
+| `ruff`              | Python linter and formatter                | MIT        |
+| `mypy`              | Static type checker (`--strict`)           | MIT        |
+| `mypy-extensions`   | mypy runtime dependency                    | MIT        |
+| `typing-extensions` | mypy runtime dependency                    | PSF-2.0    |
+| `pathspec`          | mypy runtime dependency                    | MPL-2.0    |
+| `librt`             | mypy compiled-runtime dependency           | MIT        |
+| `ast-serialize`     | mypy compiled-runtime dependency           | MIT        |
+| `coverage`          | Branch coverage measurement for `scripts/` | Apache-2.0 |
+| `pyyaml`            | YAML parser for `security-allowlist.py`    | MIT        |

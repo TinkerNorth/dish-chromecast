@@ -7,6 +7,9 @@ on:
   pull_request:
     branches:
       - main
+  schedule:
+    # Weekly Monday 08:00 UTC extended fast-check property sweep (FAST_CHECK_RUNS=2000).
+    - cron: '0 8 * * 1'
   workflow_dispatch:
 
 concurrency:
@@ -53,15 +56,20 @@ jobs:
 
       - name: Lint, format-check and typecheck Python helper scripts
         run: |
-          python3 -m ruff check scripts/check_*.py
-          python3 -m ruff format --check scripts/check_*.py
-          MYPYPATH=scripts python3 -m mypy --strict --explicit-package-bases scripts/check_*.py
+          python3 -m ruff check scripts/check_*.py scripts/security_allowlist_test.py
+          python3 -m ruff format --check scripts/check_*.py scripts/security_allowlist_test.py
+          MYPYPATH=scripts python3 -m mypy --strict --explicit-package-bases scripts/check_*.py scripts/security_allowlist_test.py
 
-      - name: Run helper script tests
-        run: python3 -m unittest discover -s scripts -p '*_test.py' -v
+      - name: Run helper script tests with >=95% branch coverage
+        run: |
+          python3 -m coverage run --branch --include='scripts/*.py' --omit='scripts/*_test.py' -m unittest discover -s scripts -p '*_test.py' -v
+          python3 -m coverage report -m --fail-under=95
 
       - name: Check zero lint and type suppressions
         run: python3 scripts/check_no_suppressions.py
+
+      - name: Verify generated docs/TEST_MAP.md is up to date
+        run: npm run check:test-map
 
       - name: Run format, ESLint, Stylelint, and TypeScript checks
         shell: bash
@@ -101,6 +109,8 @@ jobs:
         run: npm ci --ignore-scripts
 
       - name: Run unit tests with 100% coverage gate
+        env:
+          FAST_CHECK_RUNS: ${{ github.event_name == 'schedule' && '2000' || '200' }}
         run: npm run test:coverage
 
       - name: Build production bundle
@@ -115,6 +125,206 @@ jobs:
         with:
           name: coverage-report
           path: coverage/
+          if-no-files-found: ignore
+
+  mutation-domain:
+    name: Mutation testing (domain)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: ${{ github.event_name == 'pull_request' && 0 || 1 }}
+
+      - name: Check whether domain mutation inputs changed
+        id: gate
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          if [ "${GITHUB_EVENT_NAME}" != "pull_request" ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ -z "${BASE_SHA}" ] || ! git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          changed="$(git diff --name-only "${BASE_SHA}...HEAD")"
+          if printf '%s\n' "$changed" | grep -Eq '^(src/domain/|src/test/|src/[^/]+/__tests__/|src/__tests__/|stryker\.config\.mjs$|vitest\.config\.ts$|tsconfig(\.(base|test))?\.json$|\.github/workflows/ci\.yml$)'; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if printf '%s\n' "$changed" | grep -Eq '^package(-lock)?\.json$'; then
+            if git diff -U0 "${BASE_SHA}...HEAD" -- package.json package-lock.json | grep -Eq '^[+-].*("(node_modules/)?(@stryker-mutator/[^"]+|@vitest/[^"]+|vitest|typescript|fast-check)"|/(@stryker-mutator|@vitest)/|/(vitest|typescript|fast-check)/-)'; then
+              echo "run=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          fi
+          echo "Skipping domain mutation gate: PR touches no domain modules, tests, or mutation toolchain files."
+          echo "run=false" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Node.js
+        if: ${{ steps.gate.outputs.run == 'true' }}
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Compute mutation toolchain cache key
+        if: ${{ steps.gate.outputs.run == 'true' }}
+        id: toolchain
+        run: |
+          node -e "
+            const fs = require('node:fs');
+            const crypto = require('node:crypto');
+            const lock = JSON.parse(fs.readFileSync('package-lock.json', 'utf8')).packages;
+            const pkgs = ['@stryker-mutator/core', '@stryker-mutator/vitest-runner', '@stryker-mutator/typescript-checker', 'vitest', 'typescript', 'fast-check'];
+            const stamp = [process.versions.node, ...pkgs.map((p) => p + '@' + (lock['node_modules/' + p]?.version ?? 'missing'))].join('|');
+            const id = crypto.createHash('sha256').update(stamp).digest('hex').slice(0, 16);
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, 'id=' + id + '\n');
+          "
+
+      - name: Install dependencies
+        if: ${{ steps.gate.outputs.run == 'true' }}
+        run: npm ci --ignore-scripts
+
+      - name: Restore StrykerJS incremental state (domain)
+        if: ${{ steps.gate.outputs.run == 'true' && github.event_name != 'schedule' }}
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: reports/mutation/domain-incremental.json
+          key: stryker-domain-${{ runner.os }}-${{ steps.toolchain.outputs.id }}-${{ hashFiles('stryker.config.mjs', 'vitest.config.ts', 'tsconfig.base.json', 'tsconfig.test.json') }}-${{ github.sha }}
+          restore-keys: |
+            stryker-domain-${{ runner.os }}-${{ steps.toolchain.outputs.id }}-${{ hashFiles('stryker.config.mjs', 'vitest.config.ts', 'tsconfig.base.json', 'tsconfig.test.json') }}-
+
+      - name: Run StrykerJS mutation gate on pure domain logic
+        if: ${{ steps.gate.outputs.run == 'true' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "${GITHUB_EVENT_NAME}" = "schedule" ]; then
+            npm run test:mutation:domain -- --incremental --force
+          else
+            npm run test:mutation:domain -- --incremental
+          fi
+
+      - name: Save StrykerJS incremental state (domain)
+        if: ${{ steps.gate.outputs.run == 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: reports/mutation/domain-incremental.json
+          key: stryker-domain-${{ runner.os }}-${{ steps.toolchain.outputs.id }}-${{ hashFiles('stryker.config.mjs', 'vitest.config.ts', 'tsconfig.base.json', 'tsconfig.test.json') }}-${{ github.sha }}-${{ github.run_id }}
+
+      - name: Upload domain mutation report
+        if: ${{ always() && steps.gate.outputs.run == 'true' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mutation-report-domain
+          path: reports/mutation/domain.json
+          if-no-files-found: ignore
+
+  mutation-tools:
+    name: Mutation testing (cast-bridge wire codecs)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: ${{ github.event_name == 'pull_request' && 0 || 1 }}
+
+      - name: Check whether cast-bridge mutation inputs changed
+        id: gate
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          if [ "${GITHUB_EVENT_NAME}" != "pull_request" ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ -z "${BASE_SHA}" ] || ! git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          changed="$(git diff --name-only "${BASE_SHA}...HEAD")"
+          if printf '%s\n' "$changed" | grep -Eq '^(tools/cast-bridge/|stryker\.tools\.config\.mjs$|vitest\.tools\.mutation\.config\.ts$|tsconfig(\.(base|node))?\.json$|\.github/workflows/ci\.yml$)'; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if printf '%s\n' "$changed" | grep -Eq '^package(-lock)?\.json$'; then
+            if git diff -U0 "${BASE_SHA}...HEAD" -- package.json package-lock.json | grep -Eq '^[+-].*("(node_modules/)?(@stryker-mutator/[^"]+|@vitest/[^"]+|vitest|typescript|fast-check)"|/(@stryker-mutator|@vitest)/|/(vitest|typescript|fast-check)/-)'; then
+              echo "run=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          fi
+          echo "Skipping cast-bridge mutation gate: PR touches no cast-bridge files or mutation toolchain files."
+          echo "run=false" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Node.js
+        if: ${{ steps.gate.outputs.run == 'true' }}
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Compute mutation toolchain cache key
+        if: ${{ steps.gate.outputs.run == 'true' }}
+        id: toolchain
+        run: |
+          node -e "
+            const fs = require('node:fs');
+            const crypto = require('node:crypto');
+            const lock = JSON.parse(fs.readFileSync('package-lock.json', 'utf8')).packages;
+            const pkgs = ['@stryker-mutator/core', '@stryker-mutator/vitest-runner', '@stryker-mutator/typescript-checker', 'vitest', 'typescript', 'fast-check'];
+            const stamp = [process.versions.node, ...pkgs.map((p) => p + '@' + (lock['node_modules/' + p]?.version ?? 'missing'))].join('|');
+            const id = crypto.createHash('sha256').update(stamp).digest('hex').slice(0, 16);
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, 'id=' + id + '\n');
+          "
+
+      - name: Install dependencies
+        if: ${{ steps.gate.outputs.run == 'true' }}
+        run: npm ci --ignore-scripts
+
+      - name: Restore StrykerJS incremental state (tools)
+        if: ${{ steps.gate.outputs.run == 'true' && github.event_name != 'schedule' }}
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: reports/mutation/tools-incremental.json
+          key: stryker-tools-${{ runner.os }}-${{ steps.toolchain.outputs.id }}-${{ hashFiles('stryker.tools.config.mjs', 'vitest.tools.mutation.config.ts', 'tsconfig.base.json', 'tsconfig.node.json') }}-${{ github.sha }}
+          restore-keys: |
+            stryker-tools-${{ runner.os }}-${{ steps.toolchain.outputs.id }}-${{ hashFiles('stryker.tools.config.mjs', 'vitest.tools.mutation.config.ts', 'tsconfig.base.json', 'tsconfig.node.json') }}-
+
+      - name: Run StrykerJS mutation gate on cast-bridge wire codecs
+        if: ${{ steps.gate.outputs.run == 'true' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "${GITHUB_EVENT_NAME}" = "schedule" ]; then
+            npm run test:mutation:tools -- --incremental --force
+          else
+            npm run test:mutation:tools -- --incremental
+          fi
+
+      - name: Save StrykerJS incremental state (tools)
+        if: ${{ steps.gate.outputs.run == 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: reports/mutation/tools-incremental.json
+          key: stryker-tools-${{ runner.os }}-${{ steps.toolchain.outputs.id }}-${{ hashFiles('stryker.tools.config.mjs', 'vitest.tools.mutation.config.ts', 'tsconfig.base.json', 'tsconfig.node.json') }}-${{ github.sha }}-${{ github.run_id }}
+
+      - name: Upload tools mutation report
+        if: ${{ always() && steps.gate.outputs.run == 'true' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mutation-report-tools
+          path: reports/mutation/tools.json
           if-no-files-found: ignore
 
   e2e:
