@@ -485,10 +485,10 @@ describe('CI workflow contracts', () => {
         expect(release).toMatch(
             /\(cd dist && zip -qrX "\.\.\/release-assets\/\$\{archive\}" \.\)/u
         );
-        expect(release).toMatch(
-            /uses: actions\/upload-pages-artifact@.*\n\s+with:\n\s+path: dist\n/u
-        );
         expect(release).toMatch(/name: dist-bundle\n\s+path: dist\/\n/u);
+        expect(release).toMatch(
+            /uses: actions\/download-artifact@.*\n\s+with:\n\s+name: dist-bundle\n\s+path: dist\n/u
+        );
     });
 
     it('has no way to run the Chrome of the stand-in without its sandbox', () => {
