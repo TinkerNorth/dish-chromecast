@@ -159,7 +159,7 @@ jobs:
             exit 0
           fi
           if printf '%s\n' "$changed" | grep -Eq '^package(-lock)?\.json$'; then
-            if git diff "${BASE_SHA}...HEAD" -- package.json package-lock.json | grep -Eq '"(@stryker-mutator/|vitest|@vitest/|typescript|fast-check)"'; then
+            if git diff -U0 "${BASE_SHA}...HEAD" -- package.json package-lock.json | grep -Eq '^[+-].*("(node_modules/)?(@stryker-mutator/[^"]+|@vitest/[^"]+|vitest|typescript|fast-check)"|/(@stryker-mutator|@vitest)/|/(vitest|typescript|fast-check)/-)'; then
               echo "run=true" >> "$GITHUB_OUTPUT"
               exit 0
             fi
@@ -259,7 +259,7 @@ jobs:
             exit 0
           fi
           if printf '%s\n' "$changed" | grep -Eq '^package(-lock)?\.json$'; then
-            if git diff "${BASE_SHA}...HEAD" -- package.json package-lock.json | grep -Eq '"(@stryker-mutator/|vitest|@vitest/|typescript|fast-check)"'; then
+            if git diff -U0 "${BASE_SHA}...HEAD" -- package.json package-lock.json | grep -Eq '^[+-].*("(node_modules/)?(@stryker-mutator/[^"]+|@vitest/[^"]+|vitest|typescript|fast-check)"|/(@stryker-mutator|@vitest)/|/(vitest|typescript|fast-check)/-)'; then
               echo "run=true" >> "$GITHUB_OUTPUT"
               exit 0
             fi
