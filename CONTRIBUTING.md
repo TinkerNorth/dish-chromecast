@@ -127,13 +127,12 @@ What it is not:
     git tag -a X.Y.Z -m "Release X.Y.Z"
     git push origin X.Y.Z
     ```
-4. `.github/workflows/release.yml` runs the security gates, resolves the tag to an immutable commit SHA, runs every check on the version-stamped build, runs isolated Playwright Chromium E2E verification against `dist/`, deploys `dist/` to GitHub Pages and publishes the GitHub Release with the archive, the verified CycloneDX SBOM and `SHA256SUMS.txt`.
+4. `.github/workflows/release.yml` runs the security gates, resolves the tag to an immutable commit SHA, runs every check on the version-stamped build, runs isolated Playwright Chromium E2E verification against `dist/`, deploys `dist/` to Google Cloud Storage via Direct Workload Identity Federation and publishes the GitHub Release with the archive, the verified CycloneDX SBOM and `SHA256SUMS.txt`.
 
 ## Custom Domain (Maintainers)
 
-The pages are served over HTTPS at `https://dish-cast.tinkernorth.com/` via GitHub Pages (`src/public/CNAME` is copied into `dist/CNAME` on every build so deployments keep the custom domain). To change the domain later:
+The pages are served over HTTPS at `https://dish-cast.tinkernorth.com/` from Google Cloud Storage (`tinkernorth-web-dish-cast-tinkernorth-com`) behind Cloudflare. To change the domain later:
 
-1. Update the DNS `CNAME` record for the new host pointing to `tinkernorth.github.io`.
-2. Update `src/public/CNAME` with the new host name.
-3. Update the custom domain in the repository's Pages settings and verify Enforce HTTPS is enabled once the certificate is issued.
-4. Update the receiver URL of the Cast application in the Google Cast SDK Developer Console, and the `homepage` in `package.json`.
+1. Update the DNS and Cloudflare Cloud Connector / serving rules for the new host.
+2. Update `src/public/CNAME` and `homepage` in `package.json` with the new host name.
+3. Update the receiver URL of the Cast application in the Google Cast SDK Developer Console.

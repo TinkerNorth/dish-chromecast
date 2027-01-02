@@ -16,7 +16,7 @@ The Dish Cast receiver and capability probe maintained by TinkerNorth collect no
 
 ## Third-Party Runtime Services
 
-- **Static hosting (GitHub Pages)**: The Cast device downloads the static HTML, JavaScript and CSS from GitHub Pages, subject to [GitHub's Privacy Statement](https://docs.github.com/en/site-policy/privacy-policies/github-privacy-statement). You can avoid this by serving `dist/` from your own HTTPS server.
+- **Static hosting (Google Cloud Storage + Cloudflare)**: The Cast device downloads the static HTML, JavaScript and CSS from Google Cloud Storage fronted by Cloudflare. You can avoid this by serving `dist/` from your own HTTPS server.
 - **Google Cast Receiver SDK**: The receiver page (not the probe page) loads Google's official Cast Application Framework Web Receiver runtime (`https://www.gstatic.com/cast/sdk/libs/caf_receiver/v3/cast_receiver_framework.js`), which operates under Google's Cast platform terms and privacy policy.
 
 ## Contact

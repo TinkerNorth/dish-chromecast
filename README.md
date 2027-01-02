@@ -20,7 +20,7 @@ The receiver speaks the Dish Cast namespace for capability probing and low-laten
 | Custom namespace    | `urn:x-cast:com.tinkernorth.dish`              |
 | Cast application ID | `504F4E7F`                                     |
 
-Both pages are served over HTTPS by GitHub Pages. HTTPS matters on a Cast device: WebCodecs, the user-agent hints and other newer APIs exist only on secure pages, and a registered Cast receiver must be served over HTTPS.
+Both pages are served over HTTPS from Google Cloud Storage behind Cloudflare. HTTPS matters on a Cast device: WebCodecs, the user-agent hints and other newer APIs exist only on secure pages, and a registered Cast receiver must be served over HTTPS.
 
 ## Capability probe
 
@@ -150,7 +150,7 @@ npm start
 
 ## Releases
 
-Releases are cut from semantic version tags (`X.Y.Z`) that match an entry in [`CHANGELOG.md`](CHANGELOG.md). Pushing a tag runs [`.github/workflows/release.yml`](.github/workflows/release.yml), which runs the shared TinkerNorth security gates, resolves the tag to an immutable commit SHA, checks the tag against the changelog, runs every check on the version-stamped build, packages `dish-chromecast-<version>.zip` with a verified CycloneDX SBOM and `SHA256SUMS.txt`, runs isolated Playwright Chromium end-to-end verification against the built `dist/` bundle, deploys `dist/` to GitHub Pages and publishes the GitHub Release.
+Releases are cut from semantic version tags (`X.Y.Z`) that match an entry in [`CHANGELOG.md`](CHANGELOG.md). Pushing a tag runs [`.github/workflows/release.yml`](.github/workflows/release.yml), which runs the shared TinkerNorth security gates, resolves the tag to an immutable commit SHA, checks the tag against the changelog, runs every check on the version-stamped build, packages `dish-chromecast-<version>.zip` with a verified CycloneDX SBOM and `SHA256SUMS.txt`, runs isolated Playwright Chromium end-to-end verification against the built `dist/` bundle, deploys `dist/` to Google Cloud Storage via Direct Workload Identity Federation and publishes the GitHub Release. Emergency rollbacks to a prior stable release archive run via [`.github/workflows/rollback.yml`](.github/workflows/rollback.yml).
 
 ## Documentation
 

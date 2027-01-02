@@ -116,7 +116,7 @@ jobs:
           trap 'rm -f "${view_err}"' EXIT
           if is_draft="$(gh release view "${RELEASE_TAG}" --json isDraft --jq .isDraft 2>"${view_err}")"; then
             if [ "${is_draft}" = "false" ]; then
-              echo "::error::Release ${RELEASE_TAG} is already published; refusing to overwrite immutable release assets or redeploy Pages." >&2
+              echo "::error::Release ${RELEASE_TAG} is already published; refusing to overwrite immutable release assets or redeploy production." >&2
               exit 1
             fi
             if [ "${is_draft}" != "true" ]; then
@@ -261,18 +261,12 @@ jobs:
           path: release-assets/
           if-no-files-found: error
 
-      - name: Upload built dist artifact for E2E verification
+      - name: Upload built dist artifact for E2E verification and deployment
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dist-bundle
           path: dist/
           if-no-files-found: error
-
-      - name: Upload GitHub Pages artifact
-        if: ${{ !contains(needs.version-consistency.outputs.tag, '-') }}
-        uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
-        with:
-          path: dist
 
   e2e-verify:
     name: Playwright Chromium E2E
@@ -313,8 +307,8 @@ jobs:
       - name: Run Playwright E2E suite
         run: npm run test:e2e
 
-  deploy-pages:
-    name: Deploy Cast Receiver to GitHub Pages
+  deploy-production:
+    name: Deploy Cast Receiver to Google Cloud Storage
     needs:
       - version-consistency
       - build-and-verify
@@ -323,15 +317,132 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
+      contents: read
       id-token: write
-      pages: write
     environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+      name: production
+      url: https://dish-cast.tinkernorth.com/
     steps:
-      - name: Deploy to GitHub Pages
-        id: deployment
-        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+      - name: Download built dist artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist-bundle
+          path: dist
+
+      - name: Authenticate to Google Cloud via Workload Identity
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
+        with:
+          project_id: ${{ vars.GCP_PROJECT_ID }}
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+
+      - name: Sync production bundle to GCS with split Cache-Control
+        shell: bash
+        env:
+          GCP_GCS_BUCKET: ${{ vars.GCP_GCS_BUCKET }}
+          RELEASE_TAG: ${{ needs.version-consistency.outputs.tag }}
+        run: |
+          set -euo pipefail
+          GCS_ACCESS_TOKEN="$(gcloud auth print-access-token)"
+          echo "::add-mask::${GCS_ACCESS_TOKEN}"
+          export GCS_ACCESS_TOKEN
+          python3 - <<'PY'
+          import base64, hashlib, json, mimetypes, os, pathlib, urllib.error, urllib.parse, urllib.request
+
+          bucket = os.environ["GCP_GCS_BUCKET"]
+          token = os.environ["GCS_ACCESS_TOKEN"].strip()
+          base = "https://storage.googleapis.com"
+          hdr = {"Authorization": f"Bearer {token}"}
+          ctypes = {
+              ".css": "text/css", ".html": "text/html", ".ico": "image/vnd.microsoft.icon",
+              ".js": "text/javascript", ".json": "application/json", ".map": "application/json",
+              ".mjs": "text/javascript", ".png": "image/png", ".svg": "image/svg+xml",
+              ".txt": "text/plain", ".webmanifest": "application/manifest+json",
+              ".webp": "image/webp", ".woff2": "font/woff2", ".xml": "text/xml",
+          }
+
+          def request(req, timeout=30):
+              try:
+                  with urllib.request.urlopen(req, timeout=timeout) as r:
+                      return r.read()
+              except urllib.error.HTTPError as exc:
+                  detail = exc.read().decode("utf-8", errors="replace")
+                  raise SystemExit(f"GCS {req.get_method()} failed with HTTP {exc.code}: {detail}") from None
+
+          def list_objects():
+              out, page = {}, ""
+              while True:
+                  q = {"fields": "nextPageToken,items(name,md5Hash,cacheControl,contentType)"}
+                  if page:
+                      q["pageToken"] = page
+                  req = urllib.request.Request(f"{base}/storage/v1/b/{urllib.parse.quote(bucket, safe='')}/o?{urllib.parse.urlencode(q)}", headers=hdr)
+                  data = json.loads(request(req).decode())
+                  for item in data.get("items", []):
+                      out[item["name"]] = item
+                  page = data.get("nextPageToken", "")
+                  if not page:
+                      return out
+
+          def upload(rel, path, cache_control, existing):
+              raw = path.read_bytes()
+              md5 = base64.b64encode(hashlib.md5(raw).digest()).decode()
+              ct = ctypes.get(path.suffix.lower()) or mimetypes.guess_type(rel)[0] or "application/octet-stream"
+              cur = existing.get(rel)
+              if cur and cur.get("md5Hash") == md5 and cur.get("cacheControl") == cache_control and cur.get("contentType") == ct:
+                  return "skipped"
+              boundary = f"gcs-{hashlib.sha256(rel.encode()).hexdigest()[:24]}"
+              meta = json.dumps({"name": rel, "contentType": ct, "cacheControl": cache_control, "md5Hash": md5}).encode()
+              body = (
+                  f"--{boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n".encode()
+                  + meta
+                  + f"\r\n--{boundary}\r\nContent-Type: {ct}\r\n\r\n".encode()
+                  + raw
+                  + f"\r\n--{boundary}--\r\n".encode()
+              )
+              req = urllib.request.Request(
+                  f"{base}/upload/storage/v1/b/{urllib.parse.quote(bucket, safe='')}/o?uploadType=multipart",
+                  data=body,
+                  method="POST",
+                  headers={**hdr, "Content-Type": f"multipart/related; boundary={boundary}", "Content-Length": str(len(body))},
+              )
+              request(req, timeout=60)
+              return "uploaded"
+
+          def delete_obj(name):
+              req = urllib.request.Request(
+                  f"{base}/storage/v1/b/{urllib.parse.quote(bucket, safe='')}/o/{urllib.parse.quote(name, safe='')}",
+                  method="DELETE",
+                  headers=hdr,
+              )
+              request(req)
+
+          dist = pathlib.Path("dist")
+          existing = list_objects()
+          files = sorted(
+              (p.relative_to(dist).as_posix(), p)
+              for p in dist.rglob("*")
+              if p.is_file() and p.relative_to(dist).as_posix() not in {"_headers", "CNAME"}
+          )
+          assets = [(rel, p) for rel, p in files if rel.startswith("assets/")]
+          roots = [(rel, p) for rel, p in files if not rel.startswith("assets/")]
+
+          a_res = [upload(rel, p, "public, max-age=31536000, immutable", existing) for rel, p in assets]
+          r_res = [upload(rel, p, "no-cache", existing) for rel, p in roots]
+          keep = {rel for rel, _ in files}
+          retired = sorted(name for name in existing if name not in keep)
+          for name in retired:
+              delete_obj(name)
+          print(f"assets: {a_res.count('uploaded')} uploaded, {a_res.count('skipped')} unchanged")
+          print(f"root: {r_res.count('uploaded')} uploaded, {r_res.count('skipped')} unchanged")
+          print(f"retired: {len(retired)} deleted")
+          PY
+
+          {
+            echo "### Dish Cast Receiver Production Deployment"
+            echo ""
+            echo "- **Release tag**: \`${RELEASE_TAG}\`"
+            echo "- **Production URL**: https://dish-cast.tinkernorth.com/"
+            echo "- **GCS bucket**: \`gs://${GCP_GCS_BUCKET}\`"
+          } >> "${GITHUB_STEP_SUMMARY}"
 
   publish-release:
     name: Publish GitHub Release
@@ -339,8 +450,8 @@ jobs:
       - version-consistency
       - build-and-verify
       - e2e-verify
-      - deploy-pages
-    if: ${{ !failure() && !cancelled() && needs.version-consistency.result == 'success' && needs.build-and-verify.result == 'success' && needs.e2e-verify.result == 'success' && (needs.deploy-pages.result == 'success' || needs.deploy-pages.result == 'skipped') }}
+      - deploy-production
+    if: ${{ !failure() && !cancelled() && needs.version-consistency.result == 'success' && needs.build-and-verify.result == 'success' && needs.e2e-verify.result == 'success' && (needs.deploy-production.result == 'success' || needs.deploy-production.result == 'skipped') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
