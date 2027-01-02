@@ -11,13 +11,14 @@ const TEXTS = {
 };
 const NOTICES = 'NOTICES.txt';
 
-test('ships the pages, their assets and the four license files, and nothing else', () => {
+test('ships the pages, their assets, robots.txt, and the four license files, and nothing else', () => {
     expect(readdirSync(DIST_DIR).sort()).toEqual(
         [
             'CNAME',
             'assets',
             'index.html',
             'probe.html',
+            'robots.txt',
             NOTICES,
             ...Object.keys(TEXTS)
         ].sort()

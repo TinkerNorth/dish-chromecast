@@ -384,7 +384,8 @@ describe('CastOS-safe stylesheets and assets', () => {
 
     it('ships only accounted-for public files', () => {
         expect(listRepoFiles('src/public', () => true)).toEqual([
-            'src/public/CNAME'
+            'src/public/CNAME',
+            'src/public/robots.txt'
         ]);
         expect(readRepoFile('src/public/CNAME').trim()).toBe(
             new URL(homepage).host
